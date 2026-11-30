@@ -1,0 +1,42 @@
+# Acceptance fixture: partial fill, then cancel of the remainder.
+# Format: tests/fixtures/acceptance/README.md. Schema 421 version 1
+# (schemas/trading.xml). Prices are integer ticks; quantities are integer units.
+#
+# Client 1 (A) sells 10 @ 100. After A's OrderAccepted, client 2 (B) buys
+# 4 @ 100. After both OrderExecuted reports, A cancels the remaining 6.
+# The book ends empty.
+
+scenario: name=partial_fill_then_cancel schemaId=421 version=1 symbolId=1
+
+requires: id=B-1 rule=version-1-wire-layout status=pending-review
+requires: id=B-2 rule=cancel-targets-origClientOrderId status=pending-review
+requires: id=B-4 rule=cancelClientOrderId-required status=pending-review
+requires: id=Q-6 rule=accept-before-fill status=pending-review source=origin/keshav-issue-4
+requires: id=Q-7 rule=fill-at-resting-price status=pending-review source=origin/keshav-issue-4
+requires: id=Q-8 rule=maker-report-first status=pending-review source=origin/keshav-issue-4
+requires: id=Q-17 rule=cancel-reports-open-quantity-only status=pending-review
+
+# Step 1: A rests a sell order.
+step: n=1
+cmd: from=1 msg=NewOrder clientId=1 clientOrderId=101 symbolId=1 side=Sell priceTicks=100 quantity=10
+expect: ref=1a to=1 msg=OrderAccepted clientId=1 clientOrderId=101 orderId=1 symbolId=1 side=Sell priceTicks=100 quantity=10
+gate: wait=1a
+book: symbolId=1 resting=1
+resting: side=Sell priceTicks=100 orderId=1 clientId=1 clientOrderId=101 leavesQuantity=10
+
+# Step 2: B buys 4 at the same price and partly fills A.
+step: n=2
+cmd: from=2 msg=NewOrder clientId=2 clientOrderId=201 symbolId=1 side=Buy priceTicks=100 quantity=4
+expect: ref=2a to=2 msg=OrderAccepted clientId=2 clientOrderId=201 orderId=2 symbolId=1 side=Buy priceTicks=100 quantity=4 pending=Q-6
+expect: ref=2b to=1 msg=OrderExecuted clientId=1 clientOrderId=101 orderId=1 symbolId=1 side=Sell tradeId=1 fillPriceTicks=100 fillQuantity=4 leavesQuantity=6 liquidity=Maker pending=Q-7,Q-8
+expect: ref=2c to=2 msg=OrderExecuted clientId=2 clientOrderId=201 orderId=2 symbolId=1 side=Buy tradeId=1 fillPriceTicks=100 fillQuantity=4 leavesQuantity=0 liquidity=Taker pending=Q-6,Q-7,Q-8
+gate: wait=2a,2b,2c
+book: symbolId=1 resting=1
+resting: side=Sell priceTicks=100 orderId=1 clientId=1 clientOrderId=101 leavesQuantity=6
+
+# Step 3: A cancels the remaining 6.
+step: n=3
+cmd: from=1 msg=CancelOrder clientId=1 clientOrderId=102 origClientOrderId=101 symbolId=1 pending=B-2
+expect: ref=3a to=1 msg=OrderCancelled clientId=1 cancelClientOrderId=102 origClientOrderId=101 orderId=1 symbolId=1 cancelledQuantity=6 pending=B-2,B-4,Q-17
+gate: wait=3a
+book: symbolId=1 resting=0
