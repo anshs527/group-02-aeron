@@ -14,7 +14,6 @@
 #include <vector>
 
 namespace hft {
-using OrderEvent = std::variant<OrderAccepted, OrderRejected, OrderCancelled, OrderExecuted>;
 
 struct RestingOrder {
     std::uint32_t client_id;
@@ -47,6 +46,7 @@ class OrderBook {
     std::size_t live_order_count() const;
 
   private:
+    friend struct OrderBookTestAccess;
     struct Key {
         std::uint32_t client_id;
         std::uint64_t client_order_id;

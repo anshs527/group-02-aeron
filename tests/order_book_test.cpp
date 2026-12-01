@@ -12,6 +12,15 @@
 #include <variant>
 #include <vector>
 
+namespace hft {
+struct OrderBookTestAccess {
+    static void set_ids(OrderBook& book, std::uint64_t order, std::uint64_t trade) {
+        book.next_order_id_ = order;
+        book.next_trade_id_ = trade;
+    }
+};
+} // namespace hft
+
 namespace {
 using hft::Liquidity;
 using hft::OrderEvent;
@@ -490,4 +499,37 @@ TEST(OrderBookReconciliation, RandomCommandsReconcileAndReplayDeterministically)
     EXPECT_EQ(replay.resting(Side::buy), book.resting(Side::buy));
     EXPECT_EQ(replay.resting(Side::sell), book.resting(Side::sell));
 }
+TEST(OrderBook, InvalidInspectionSideIsRejected) {
+    hft::OrderBook book(symbol);
+    const auto invalid = static_cast<Side>(255);
+    EXPECT_THROW(book.side_quantity(invalid), std::invalid_argument);
+    EXPECT_THROW(book.level_quantity(invalid, 100), std::invalid_argument);
+    EXPECT_THROW(book.resting(invalid), std::invalid_argument);
+}
+
+TEST(OrderBook, IdentifierExhaustionIsAtomicAndNeverEmitsNullOrWrappedIds) {
+    hft::OrderBook book(symbol);
+    Events events;
+    book.submit(sell(1, 1, 100, 2), events);
+    book.submit(sell(1, 2, 100, 2), events);
+    events.clear();
+    hft::OrderBookTestAccess::set_ids(book, u64_max - 1, u64_max - 1);
+    const auto sweeping = buy(2, 1, 100, 4);
+    EXPECT_THROW(book.submit(sweeping, events), std::overflow_error);
+    EXPECT_TRUE(events.empty());
+    EXPECT_EQ(book.side_quantity(Side::sell), 4U);
+    EXPECT_EQ(book.live_order_count(), 2U);
+    // The failed sweep consumed neither the command ID nor the last valid IDs.
+    book.submit(buy(2, 1, 100, 2), events);
+    ASSERT_EQ(events.size(), 3U);
+    EXPECT_EQ(std::get<hft::OrderAccepted>(events[0]).order_id, u64_max - 1);
+    EXPECT_EQ(std::get<hft::OrderExecuted>(events[1]).trade_id, u64_max - 1);
+    events.clear();
+    EXPECT_THROW(book.submit(buy(2, 2, 100, 1), events), std::overflow_error);
+    EXPECT_TRUE(events.empty());
+    // Cancellations remain possible when order/trade IDs are exhausted.
+    book.cancel(cancel_of(1, 3, 2), events);
+    EXPECT_EQ(book.live_order_count(), 0U);
+}
+
 } // namespace

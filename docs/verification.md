@@ -359,3 +359,145 @@ The injected-bug and macOS sanitizer results in the 2026-11-15 entry predate the
 reduction from 5000 to 2000 commands. The injected-bug checks are repeated
 above. The macOS sanitizer build was not rerun. x86-64 and CI were not run on
 this change.
+
+## Trading IPC adapters, issue #8 — 2026-12-01
+
+Implemented typed command/event transport using existing schema v1 codecs,
+without changing the wire contract or its pending joint-review decisions.
+The native-driver tests use separate Aeron client connections in one test
+process; they do not implement a gateway or matching service.
+
+Host: native x86-64 Ubuntu 26.04.1 LTS, GCC 15.2.0, CMake 4.2.3,
+OpenJDK 17.0.21.1, clang-format 18.1.8. No sanitizer environment overrides
+were added. Dependency pins are unchanged.
+
+Executed commands and final results (each `<preset>` is `debug`, `release`,
+and `asan`):
+
+| Exact command | Result |
+| --- | --- |
+| `bash scripts/format.sh --fix` | PASS; formatted handwritten additions |
+| `bash scripts/format.sh --check` | PASS |
+| `for script in scripts/*.sh; do bash -n "$script" || exit; done` | PASS, every script checked separately |
+| `cmake --preset <preset>` | PASS for all three presets |
+| `cmake --build build/<preset> --target sbe_codecs` | PASS for all three presets |
+| `cmake --build --preset <preset>` | PASS for all three presets |
+| `ctest --preset <preset> --output-on-failure --no-tests=error` | PASS, 11/11 CTest entries in each preset |
+| `ctest --preset debug -R 'ipc_trading\|unit' --output-on-failure` | PASS, 2/2 during development; the full matrix above includes the strengthened fragmentation test added afterwards |
+| `git diff --check` | PASS |
+
+Fresh codec generation, with pinned sources and the existing generator jar
+reused locally (output directory did not previously exist):
+
+```bash
+cmake -S . -B build/issue8-codecs-fresh -G Ninja -DBUILD_TESTING=OFF \
+  -DFETCHCONTENT_SOURCE_DIR_AERON_DEP="$PWD/build/debug/_deps/aeron_dep-src" \
+  -DHFT_SBE_JAR="$PWD/build/debug/_deps/sbe-all-1.35.0.jar"
+cmake --build build/issue8-codecs-fresh --target sbe_codecs
+```
+
+Both commands passed; the build printed
+`[1/1] Generating C++ codecs with SBE 1.35.0`.
+
+The new `ipc_trading` entry passed all five GoogleTest cases in every preset:
+all six typed messages and correlation fields; endpoint roles; malformed
+headers/lengths/fields and wrong-direction frames; compatible future-version
+frames; fragmented input; actual Aeron BACK_PRESSURED and bounded send failure;
+invalid stream configuration. The fragmentation test constructs a first
+fragment that would decode as a valid future-version message without the
+transport flag check. Backpressure checks retain a connected, unpolled
+subscriber, assert an actual BACK_PRESSURED offer status, and verify both the
+retry helper and typed send report timeout after 100 ms and before 2 s.
+The other seven native-driver IPC scenarios and all protocol, gateway, matching,
+and retry unit tests remain enabled and passed.
+
+Failures found and fixed before the final matrix:
+
+- The first transport compile lacked the explicit FrameDescriptor header.
+- The raw test peer repeatedly resolved an already-consumed Aeron registration
+  ID, producing `Unknown registration id`; it now retains each resolved handle.
+- Strengthening the fragment test introduced a signed-to-unsigned conversion
+  rejected by `-Werror`; an explicit size conversion fixed it.
+
+Configure/build/codec/test logs are under `build/issue8-verification/`.
+Native-driver logs are under each preset's `logs/trading-ipc.*` and `logs/ipc-*`.
+No current local checks are blocked. Ubuntu 24.04 validation of these changes
+and remote CI were not run; Ubuntu 26.04 results are not reference-platform
+validation. No packages installed, commits, pushes, remote edits, or resources
+provisioned. This is functional verification, not a latency benchmark.
+
+## C++ correctness review — 2026-12-01
+
+Reviewed handwritten transport, protocol, gateway, matching, option parsing,
+statistics, and tool code. Fixed the following substantiated issues:
+
+- Direct endpoint construction accepted arbitrarily large millisecond startup
+  timeouts, allowing signed overflow when converting to the steady clock's
+  duration. Apply the CLI's existing 1–60,000 ms limit before conversion.
+- Endpoint copy/move operations allowed shared subscription ownership and
+  moved-from wrappers with null handles. Delete copying, which also suppresses
+  implicit moves; assert these properties for both endpoint types.
+- Reject invalid trading roles before connecting, and invalid inspection sides
+  instead of silently treating them as sell.
+- Order-book allocations could throw after IDs, quantities or event output
+  changed. Preflight the fill count, reserve output, and stage container nodes
+  before matching. Roll back staged IDs/nodes on failure. Reserve cancellation
+  output before removing its target. Exceptions preserve logical book state
+  and existing events (container capacity may change).
+- Order/trade counters could emit the reserved null ID and later wrap. Check
+  the whole command's required ID range before mutation, including multi-fill
+  sweeps. Exhaustion throws `std::overflow_error`; cancellation remains usable.
+
+Same native x86-64 Ubuntu 26.04.1 host and toolchain as the issue #8 entry.
+No dependency/schema changes or sanitizer suppressions. Ubuntu 24.04 and remote
+CI were not run; these are local functional results, not a performance claim.
+
+| Exact command | Final result |
+| --- | --- |
+| `bash scripts/format.sh --fix` then `bash scripts/format.sh --check` | PASS |
+| `for script in scripts/*.sh; do bash -n "$script" || exit; done` | PASS |
+| `cmake --preset <preset>` | PASS for debug, release, asan |
+| `cmake --build build/<preset> --target sbe_codecs` | PASS for all three; existing schema/codecs unchanged |
+| `cmake --build --preset <preset>` | PASS for all three |
+| `ctest --preset <preset> --output-on-failure --no-tests=error` | PASS, 12/12 each, including all eight native-driver IPC entries |
+| `ctest --preset debug -R 'matching\|ipc_trading' --output-on-failure` | PASS, 3/3 during development |
+| `ctest --preset asan -R matching_exceptions --output-on-failure` | PASS after correcting the test allocator |
+| `git diff --check` | PASS |
+
+New allocation-failure tests run in an isolated executable. They exhaustively
+fail each allocation reached by the selected command scenarios, compare the
+unchanged state/output, retry the same command, and compare against clean
+execution. Cases cover both sides, partial/full fills, remainder placement,
+existing/new price levels, duplicate/overflow rejection, and successful/unknown
+cancellation. Boundary tests exercise the last valid order/trade IDs and an
+atomic refusal of a sweep needing too many trade IDs.
+
+Regression proof used the pre-change source from HEAD in build-tree copies:
+
+```bash
+git show HEAD:cpp/exchange/src/order_book.cpp > build/correctness-review/order_book-before.cpp
+c++ -std=c++20 -Icpp/common/include -Icpp/exchange/include \
+  -isystem build/debug/_deps/googletest-src/googletest/include \
+  tests/order_book_exception_test.cpp build/correctness-review/order_book-before.cpp \
+  build/debug/lib/libgtest_main.a build/debug/lib/libgtest.a -pthread \
+  -o build/correctness-review/before-exception-tests
+timeout 20s build/correctness-review/before-exception-tests
+c++ -std=c++20 -Icpp/common/include -Icpp/exchange/include \
+  -isystem build/debug/_deps/googletest-src/googletest/include \
+  tests/order_book_test.cpp build/correctness-review/order_book-before.cpp \
+  build/debug/lib/libgtest_main.a build/debug/lib/libgtest.a -pthread \
+  -o build/correctness-review/before-boundary-tests
+timeout 20s build/correctness-review/before-boundary-tests \
+  --gtest_filter='OrderBook.InvalidInspectionSideIsRejected:OrderBook.IdentifierExhaustionIsAtomicAndNeverEmitsNullOrWrappedIds'
+```
+
+Both regression binaries compiled; each exited 1 with both selected tests
+failing against the old implementation, as intended. The final tests pass with
+the corrected implementation.
+
+The first ASan run found an allocation/deallocation mismatch in the new test
+allocator because GoogleTest used nothrow allocation. Added matching nothrow
+new/delete overloads and reran the affected test and full matrix successfully.
+ASan checks were not disabled. Logs, including that initial failure and final
+runs, are retained in `build/correctness-review/`. Native-driver logs remain in
+each preset's `logs/` directory. All changes remain local; no commits or pushes.

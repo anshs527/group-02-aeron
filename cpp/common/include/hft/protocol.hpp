@@ -4,6 +4,7 @@
 #include <cstdint>
 #include <optional>
 #include <span>
+#include <variant>
 
 namespace hft {
 inline constexpr std::size_t header_size = 8;
@@ -112,6 +113,11 @@ struct OrderExecuted {
     Liquidity liquidity;
     bool operator==(const OrderExecuted&) const = default;
 };
+
+using OrderCommand = std::variant<NewOrder, CancelOrder>;
+using OrderEvent = std::variant<OrderAccepted, OrderRejected, OrderCancelled, OrderExecuted>;
+OrderCommand decode_command(std::span<char> bytes);
+OrderEvent decode_event(std::span<char> bytes);
 
 EchoFrame encode_echo(EchoKind kind, std::uint64_t correlation);
 std::uint64_t decode_echo(std::span<char> bytes, EchoKind expected);
