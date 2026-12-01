@@ -89,6 +89,12 @@ if(BUILD_TESTING)
   add_test(NAME matching COMMAND hft_matching_tests)
   set_tests_properties(matching PROPERTIES LABELS "unit;matching" TIMEOUT 20)
 
+  add_executable(hft_matching_exception_tests tests/order_book_exception_test.cpp)
+  target_link_libraries(hft_matching_exception_tests PRIVATE hft_matching GTest::gtest_main)
+  hft_target(hft_matching_exception_tests)
+  add_test(NAME matching_exceptions COMMAND hft_matching_exception_tests)
+  set_tests_properties(matching_exceptions PROPERTIES LABELS "unit;matching" TIMEOUT 20)
+
   add_executable(hft_gateway_tests tests/gateway_test.cpp)
   target_link_libraries(hft_gateway_tests PRIVATE hft_gateway GTest::gtest_main)
   hft_target(hft_gateway_tests)

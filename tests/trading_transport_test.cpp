@@ -4,8 +4,15 @@
 
 #include <cstdlib>
 #include <future>
+#include <limits>
 #include <thread>
+#include <type_traits>
 #include <vector>
+
+static_assert(!std::is_copy_constructible_v<hft::Endpoint>);
+static_assert(!std::is_move_constructible_v<hft::Endpoint>);
+static_assert(!std::is_copy_constructible_v<hft::TradingEndpoint>);
+static_assert(!std::is_move_constructible_v<hft::TradingEndpoint>);
 
 namespace {
 using namespace std::chrono_literals;
@@ -212,6 +219,15 @@ TEST(TradingIpc, RealBackpressureAndTypedSendDeadline) {
 
 TEST(TradingIpc, InvalidOptionsFailBeforeConnecting) {
     auto opts = options();
+    EXPECT_THROW((hft::TradingEndpoint(opts, static_cast<hft::TradingRole>(99))),
+                 std::invalid_argument);
+    opts.startup_timeout = std::chrono::milliseconds::max();
+    EXPECT_THROW((hft::TradingEndpoint(opts, hft::TradingRole::client)), std::invalid_argument);
+    opts.startup_timeout = 60001ms;
+    EXPECT_THROW((hft::TradingEndpoint(opts, hft::TradingRole::client)), std::invalid_argument);
+    opts.startup_timeout = 0ms;
+    EXPECT_THROW((hft::TradingEndpoint(opts, hft::TradingRole::client)), std::invalid_argument);
+    opts.startup_timeout = 5s;
     opts.event_stream = opts.command_stream;
     EXPECT_THROW((hft::TradingEndpoint(opts, hft::TradingRole::client)), std::invalid_argument);
 }

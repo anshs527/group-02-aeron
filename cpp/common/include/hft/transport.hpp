@@ -16,6 +16,8 @@ namespace hft {
 class Endpoint {
   public:
     Endpoint(const Options& options, bool ping, std::size_t frame_limit = echo_size);
+    Endpoint(const Endpoint&) = delete;
+    Endpoint& operator=(const Endpoint&) = delete;
     void send(std::span<char> bytes, Deadline deadline);
     EchoFrame receive(Deadline deadline);
     std::size_t receive(std::span<char> storage, Deadline deadline);

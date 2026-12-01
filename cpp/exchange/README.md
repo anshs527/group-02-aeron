@@ -36,7 +36,9 @@ live order.
   inside its limit. Any remainder rests at the back of its price level.
 - **IDs.** `orderId` and `tradeId` start at 1 and increase by one per accepted
   order and per trade, as protocol.md D-2 says. A rejected order gets no
-  `orderId`.
+  `orderId`. A command needing more order/trade IDs than remain throws
+  `std::overflow_error` before changing state; reserved null IDs and wrapped IDs
+  are never emitted. Cancellation remains available after ID exhaustion.
 - **Reports.** Each trade emits two `OrderExecuted` reports with the same
   `tradeId`, price and quantity, as protocol.md D-7 says.
 - **Validation split.** The book makes only the stateful checks that protocol.md
@@ -79,7 +81,12 @@ open questions of docs/protocol.md section 11 that the book depends on:
 
 A command consumes its clientOrderId once it passes the duplicate check,
 whatever its outcome (M-23). A rejected cancel or an overflow-rejected order
-therefore still uses up its ID. A command that throws consumes nothing (M-27).
+therefore still uses up its ID. A command that throws consumes nothing (M-27). Submission preflights its fill
+count and reserves output capacity, then stages all container allocations before
+matching. Allocation failure rolls back staged nodes and IDs, preserving book
+state and existing output events. Cancellation reserves its output before
+changing state. The caller's vector capacity may grow even when an operation
+throws. Invalid `Side` values in inspection methods throw `std::invalid_argument`.
 
 ### Known limits
 
@@ -102,6 +109,12 @@ ctest test `matching`, labelled both `unit` and `matching`:
 ```bash
 ctest --preset debug -L matching --output-on-failure
 ```
+
+`matching_exceptions` is a separate test executable that injects failures into
+each allocation of submission and cancellation. It verifies unchanged state and
+outputs on failure, then compares a retry against a clean execution. Boundary
+tests use a private friend test accessor to set order/trade counters near
+exhaustion, without exposing counter mutation in the public API.
 
 The tests check exact event sequences for each rule above. A seeded
 2000-command random run checks the following after every command:
@@ -173,8 +186,10 @@ the first one that fails:
   (protocol.md section 10). Fields are read through the generated SBE codecs.
 - After a close, the session forwards nothing and counts each further frame in
   `frames_after_close()`. `uncorrelatable_frames()` counts the closing frame.
-- `on_frame` does not allocate or throw for any frame content. Only the
-  constructor throws, for an invalid bound clientId or symbol catalog.
+- Frame validation itself does not allocate or throw for frame contents. The
+  constructor rejects an invalid bound clientId or symbol catalog. Exceptions
+  from the configured `CommandSink` propagate to the caller; the gateway does
+  not convert them into a rejection or claim the command was forwarded.
 
 ### Known limits
 

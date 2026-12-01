@@ -16,7 +16,8 @@ Endpoint::Endpoint(const Options& options, bool ping, std::size_t frame_limit)
     : frame_limit_(frame_limit) {
     if (options.request_stream == options.response_stream || options.aeron_dir.empty() ||
         options.aeron_dir.front() != '/' || options.startup_timeout.count() <= 0 ||
-        frame_limit == 0 || frame_limit > header_size + 65535) {
+        options.startup_timeout > std::chrono::milliseconds(60000) || frame_limit == 0 ||
+        frame_limit > header_size + 65535) {
         throw std::invalid_argument("invalid IPC endpoint options");
     }
     const auto deadline = Clock::now() + options.startup_timeout;
@@ -116,7 +117,10 @@ std::size_t Endpoint::receive(std::span<char> frame, Deadline deadline) {
     throw std::runtime_error("response timeout waiting for complete message");
 }
 namespace {
-Options trading_options(const TradingOptions& input) {
+Options trading_options(const TradingOptions& input, TradingRole role) {
+    if (role != TradingRole::client && role != TradingRole::exchange) {
+        throw std::invalid_argument("invalid trading endpoint role");
+    }
     Options result;
     result.aeron_dir = input.aeron_dir;
     result.request_stream = input.command_stream;
@@ -127,7 +131,7 @@ Options trading_options(const TradingOptions& input) {
 } // namespace
 TradingEndpoint::TradingEndpoint(const TradingOptions& options, TradingRole role)
     : role_(role),
-      endpoint_(trading_options(options), role == TradingRole::client, header_size + 65535) {}
+      endpoint_(trading_options(options, role), role == TradingRole::client, header_size + 65535) {}
 void TradingEndpoint::require_role(TradingRole expected) const {
     if (role_ != expected) {
         throw std::logic_error("operation not permitted for trading endpoint role");

@@ -601,7 +601,9 @@ session identity, gateway policy, matching, or recovery.
 | `aeron:ipc` | 2002 | exchange (`TradingRole::exchange`) | client or gateway (`TradingRole::client`) |
 
 `TradingOptions` requires an absolute driver directory; command/event streams
-and startup timeout are configurable. Streams must differ. These streams are
+and startup timeout are configurable. Startup timeout must be 1–60,000 ms,
+matching the existing tool limit and preventing clock-duration overflow. Streams
+must differ; invalid endpoint roles are rejected before connecting. These streams are
 for one trusted peer pair in a private driver directory, not a broadcast service
 for multiple clients: Aeron subscriptions do not enforce event ownership.
 The Ping/Pong tools retain streams 1001/1002 and their original interface.
@@ -617,7 +619,9 @@ the invalid fragment is consumed and no domain message is returned. Fragmented
 input is rejected, not reassembled; a continuation may produce another error.
 The caller decides whether to close its session after a protocol error.
 
-One application thread owns each endpoint. Frames use fixed storage; successful
+One application thread owns each endpoint. Endpoints cannot be copied or moved,
+so their publication/subscription cannot be accidentally aliased or used through
+a moved-from wrapper. Frames use fixed storage; successful
 message operations perform no handwritten heap allocation or synchronous logging.
 Receive storage allows the SBE header plus the full uint16 block-length range
 (65,543 bytes); accepted frames must additionally fit one Aeron fragment.

@@ -425,3 +425,79 @@ No current local checks are blocked. Ubuntu 24.04 validation of these changes
 and remote CI were not run; Ubuntu 26.04 results are not reference-platform
 validation. No packages installed, commits, pushes, remote edits, or resources
 provisioned. This is functional verification, not a latency benchmark.
+
+## C++ correctness review — 2026-12-01
+
+Reviewed handwritten transport, protocol, gateway, matching, option parsing,
+statistics, and tool code. Fixed the following substantiated issues:
+
+- Direct endpoint construction accepted arbitrarily large millisecond startup
+  timeouts, allowing signed overflow when converting to the steady clock's
+  duration. Apply the CLI's existing 1–60,000 ms limit before conversion.
+- Endpoint copy/move operations allowed shared subscription ownership and
+  moved-from wrappers with null handles. Delete copying, which also suppresses
+  implicit moves; assert these properties for both endpoint types.
+- Reject invalid trading roles before connecting, and invalid inspection sides
+  instead of silently treating them as sell.
+- Order-book allocations could throw after IDs, quantities or event output
+  changed. Preflight the fill count, reserve output, and stage container nodes
+  before matching. Roll back staged IDs/nodes on failure. Reserve cancellation
+  output before removing its target. Exceptions preserve logical book state
+  and existing events (container capacity may change).
+- Order/trade counters could emit the reserved null ID and later wrap. Check
+  the whole command's required ID range before mutation, including multi-fill
+  sweeps. Exhaustion throws `std::overflow_error`; cancellation remains usable.
+
+Same native x86-64 Ubuntu 26.04.1 host and toolchain as the issue #8 entry.
+No dependency/schema changes or sanitizer suppressions. Ubuntu 24.04 and remote
+CI were not run; these are local functional results, not a performance claim.
+
+| Exact command | Final result |
+| --- | --- |
+| `bash scripts/format.sh --fix` then `bash scripts/format.sh --check` | PASS |
+| `for script in scripts/*.sh; do bash -n "$script" || exit; done` | PASS |
+| `cmake --preset <preset>` | PASS for debug, release, asan |
+| `cmake --build build/<preset> --target sbe_codecs` | PASS for all three; existing schema/codecs unchanged |
+| `cmake --build --preset <preset>` | PASS for all three |
+| `ctest --preset <preset> --output-on-failure --no-tests=error` | PASS, 12/12 each, including all eight native-driver IPC entries |
+| `ctest --preset debug -R 'matching\|ipc_trading' --output-on-failure` | PASS, 3/3 during development |
+| `ctest --preset asan -R matching_exceptions --output-on-failure` | PASS after correcting the test allocator |
+| `git diff --check` | PASS |
+
+New allocation-failure tests run in an isolated executable. They exhaustively
+fail each allocation reached by the selected command scenarios, compare the
+unchanged state/output, retry the same command, and compare against clean
+execution. Cases cover both sides, partial/full fills, remainder placement,
+existing/new price levels, duplicate/overflow rejection, and successful/unknown
+cancellation. Boundary tests exercise the last valid order/trade IDs and an
+atomic refusal of a sweep needing too many trade IDs.
+
+Regression proof used the pre-change source from HEAD in build-tree copies:
+
+```bash
+git show HEAD:cpp/exchange/src/order_book.cpp > build/correctness-review/order_book-before.cpp
+c++ -std=c++20 -Icpp/common/include -Icpp/exchange/include \
+  -isystem build/debug/_deps/googletest-src/googletest/include \
+  tests/order_book_exception_test.cpp build/correctness-review/order_book-before.cpp \
+  build/debug/lib/libgtest_main.a build/debug/lib/libgtest.a -pthread \
+  -o build/correctness-review/before-exception-tests
+timeout 20s build/correctness-review/before-exception-tests
+c++ -std=c++20 -Icpp/common/include -Icpp/exchange/include \
+  -isystem build/debug/_deps/googletest-src/googletest/include \
+  tests/order_book_test.cpp build/correctness-review/order_book-before.cpp \
+  build/debug/lib/libgtest_main.a build/debug/lib/libgtest.a -pthread \
+  -o build/correctness-review/before-boundary-tests
+timeout 20s build/correctness-review/before-boundary-tests \
+  --gtest_filter='OrderBook.InvalidInspectionSideIsRejected:OrderBook.IdentifierExhaustionIsAtomicAndNeverEmitsNullOrWrappedIds'
+```
+
+Both regression binaries compiled; each exited 1 with both selected tests
+failing against the old implementation, as intended. The final tests pass with
+the corrected implementation.
+
+The first ASan run found an allocation/deallocation mismatch in the new test
+allocator because GoogleTest used nothrow allocation. Added matching nothrow
+new/delete overloads and reran the affected test and full matrix successfully.
+ASan checks were not disabled. Logs, including that initial failure and final
+runs, are retained in `build/correctness-review/`. Native-driver logs remain in
+each preset's `logs/` directory. All changes remain local; no commits or pushes.
