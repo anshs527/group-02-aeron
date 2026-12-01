@@ -38,8 +38,8 @@ version 0 apart from the header's version field.
 Ping and Pong are fully integrated into the Aeron IPC test. Correlation IDs run
 from 1 through warm-up + measured count, and Pong echoes each ID. Ping requires
 the exact outstanding ID; Pong requires the next ID. Correlation IDs are not
-wall-clock timestamps. NewOrder and the messages of section 4 are codecs only;
-no gateway, matching engine or order submission endpoint is implemented.
+wall-clock timestamps. NewOrder and the messages of section 4 have typed IPC adapters (section 13).
+The adapters do not wire the gateway or matching engine into a running exchange.
 
 | NewOrder field | Body offset | Representation | Units / valid values |
 | --- | --- | --- | --- |
@@ -587,3 +587,67 @@ each item below blocks the merge until this section records its outcome.
 Nothing has been deployed, so any of these changes can still be made inside
 version 1 before merge. Record each outcome here with the date and the people
 who agreed, then update `schemas/trading.xml`, the adapters and the tests.
+
+## 13. Trading IPC adapters (issue #8)
+
+`TradingEndpoint` in `hft/transport.hpp` sends the current schema v1 layouts
+using the generated SBE codecs through the handwritten protocol validators.
+The joint-review markers above still apply. This implements transport, not
+session identity, gateway policy, matching, or recovery.
+
+| Channel | Default stream | Publisher process | Subscriber process |
+| --- | --- | --- | --- |
+| `aeron:ipc` | 2001 | client or gateway (`TradingRole::client`) | exchange (`TradingRole::exchange`) |
+| `aeron:ipc` | 2002 | exchange (`TradingRole::exchange`) | client or gateway (`TradingRole::client`) |
+
+`TradingOptions` requires an absolute driver directory; command/event streams
+and startup timeout are configurable. Streams must differ. These streams are
+for one trusted peer pair in a private driver directory, not a broadcast service
+for multiple clients: Aeron subscriptions do not enforce event ownership.
+The Ping/Pong tools retain streams 1001/1002 and their original interface.
+
+`send_command(OrderCommand, Deadline)` / `receive_command(Deadline)` handle
+NewOrder and CancelOrder. `send_event(OrderEvent, Deadline)` /
+`receive_event(Deadline)` handle OrderAccepted, OrderRejected, OrderCancelled,
+and OrderExecuted. Variants and domain structs live in the common protocol
+header, which has no Aeron dependency. Wrong-role operations throw
+`std::logic_error`; malformed input and invalid options throw
+`std::invalid_argument`. Receive errors are raised outside Aeron's callback;
+the invalid fragment is consumed and no domain message is returned. Fragmented
+input is rejected, not reassembled; a continuation may produce another error.
+The caller decides whether to close its session after a protocol error.
+
+One application thread owns each endpoint. Frames use fixed storage; successful
+message operations perform no handwritten heap allocation or synchronous logging.
+Receive storage allows the SBE header plus the full uint16 block-length range
+(65,543 bytes); accepted frames must additionally fit one Aeron fragment.
+Outbound frames exceeding the publication's `maxPayloadLength()` are rejected.
+The version compatibility rules in section 10 apply within this size limit;
+future messages requiring fragmentation need a new transport implementation.
+
+Every operation receives an absolute `steady_clock` deadline. Temporary offer
+statuses NOT_CONNECTED, BACK_PRESSURED and ADMIN_ACTION retry the same encoded
+bytes until that deadline. Timeout, closed/max-position publications and Aeron
+client errors propagate to the caller as exceptions; failures are never silently
+counted as sent. Startup separately uses `startup_timeout`. Deadlines bound retry
+loops, not operating-system scheduling or time spent inside an Aeron call.
+A successful send only means Aeron accepted the publication; it does not mean
+the engine accepted or processed the command. Retries inside one send are not
+application resubmissions. After uncertain delivery there is no automatic replay
+or exactly-once guarantee.
+
+Correlation uses the existing fields, with no new wire ID: NewOrder responses
+carry `clientOrderId`; CancelOrder has its own request ID and target
+`origClientOrderId`; OrderCancelled echoes both as `cancelClientOrderId` and
+`origClientOrderId`. Executions identify the order and trade. Adapters preserve
+these values but do not maintain an outstanding-request ledger.
+
+Verification: `bash scripts/trading_ipc.sh build/debug` starts the native C
+Media Driver and runs test peers as independent Aeron clients in one test
+process. It covers typed round trips for all six messages, full field equality,
+role errors, malformed frames in both directions, future-version extension,
+fragment rejection, actual BACK_PRESSURED status and bounded typed send failure
+with a connected, unpolled subscriber. Each run retains driver/test logs under
+`build/<preset>/logs/trading-ipc.*`; watchdog termination is a failure.
+
+Implementation estimate: 1–2 developer days, excluding environment blockers.

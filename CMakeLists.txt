@@ -77,7 +77,7 @@ add_custom_target(hft_driver ALL DEPENDS aeronmd_s)
 
 if(BUILD_TESTING)
   add_executable(hft_unit_tests tests/common_test.cpp tests/protocol_test.cpp
-    tests/order_protocol_test.cpp)
+    tests/order_protocol_test.cpp tests/trading_protocol_test.cpp)
   target_link_libraries(hft_unit_tests PRIVATE hft_common GTest::gtest_main)
   hft_target(hft_unit_tests)
   add_test(NAME unit COMMAND hft_unit_tests)
@@ -94,6 +94,13 @@ if(BUILD_TESTING)
   hft_target(hft_gateway_tests)
   add_test(NAME gateway COMMAND hft_gateway_tests)
   set_tests_properties(gateway PROPERTIES LABELS "unit;gateway" TIMEOUT 20)
+
+  add_executable(hft_trading_ipc_tests tests/trading_transport_test.cpp)
+  target_link_libraries(hft_trading_ipc_tests PRIVATE hft_transport GTest::gtest_main)
+  hft_target(hft_trading_ipc_tests)
+  add_test(NAME ipc_trading
+    COMMAND bash "${CMAKE_CURRENT_SOURCE_DIR}/scripts/trading_ipc.sh" "${CMAKE_BINARY_DIR}")
+  set_tests_properties(ipc_trading PROPERTIES LABELS integration TIMEOUT 60)
 
   add_executable(aeron_fault_peer tests/aeron_fault_peer.cpp)
   target_link_libraries(aeron_fault_peer PRIVATE hft_transport)

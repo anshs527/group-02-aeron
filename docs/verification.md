@@ -359,3 +359,69 @@ The injected-bug and macOS sanitizer results in the 2026-11-15 entry predate the
 reduction from 5000 to 2000 commands. The injected-bug checks are repeated
 above. The macOS sanitizer build was not rerun. x86-64 and CI were not run on
 this change.
+
+## Trading IPC adapters, issue #8 — 2026-12-01
+
+Implemented typed command/event transport using existing schema v1 codecs,
+without changing the wire contract or its pending joint-review decisions.
+The native-driver tests use separate Aeron client connections in one test
+process; they do not implement a gateway or matching service.
+
+Host: native x86-64 Ubuntu 26.04.1 LTS, GCC 15.2.0, CMake 4.2.3,
+OpenJDK 17.0.21.1, clang-format 18.1.8. No sanitizer environment overrides
+were added. Dependency pins are unchanged.
+
+Executed commands and final results (each `<preset>` is `debug`, `release`,
+and `asan`):
+
+| Exact command | Result |
+| --- | --- |
+| `bash scripts/format.sh --fix` | PASS; formatted handwritten additions |
+| `bash scripts/format.sh --check` | PASS |
+| `for script in scripts/*.sh; do bash -n "$script" || exit; done` | PASS, every script checked separately |
+| `cmake --preset <preset>` | PASS for all three presets |
+| `cmake --build build/<preset> --target sbe_codecs` | PASS for all three presets |
+| `cmake --build --preset <preset>` | PASS for all three presets |
+| `ctest --preset <preset> --output-on-failure --no-tests=error` | PASS, 11/11 CTest entries in each preset |
+| `ctest --preset debug -R 'ipc_trading\|unit' --output-on-failure` | PASS, 2/2 during development; the full matrix above includes the strengthened fragmentation test added afterwards |
+| `git diff --check` | PASS |
+
+Fresh codec generation, with pinned sources and the existing generator jar
+reused locally (output directory did not previously exist):
+
+```bash
+cmake -S . -B build/issue8-codecs-fresh -G Ninja -DBUILD_TESTING=OFF \
+  -DFETCHCONTENT_SOURCE_DIR_AERON_DEP="$PWD/build/debug/_deps/aeron_dep-src" \
+  -DHFT_SBE_JAR="$PWD/build/debug/_deps/sbe-all-1.35.0.jar"
+cmake --build build/issue8-codecs-fresh --target sbe_codecs
+```
+
+Both commands passed; the build printed
+`[1/1] Generating C++ codecs with SBE 1.35.0`.
+
+The new `ipc_trading` entry passed all five GoogleTest cases in every preset:
+all six typed messages and correlation fields; endpoint roles; malformed
+headers/lengths/fields and wrong-direction frames; compatible future-version
+frames; fragmented input; actual Aeron BACK_PRESSURED and bounded send failure;
+invalid stream configuration. The fragmentation test constructs a first
+fragment that would decode as a valid future-version message without the
+transport flag check. Backpressure checks retain a connected, unpolled
+subscriber, assert an actual BACK_PRESSURED offer status, and verify both the
+retry helper and typed send report timeout after 100 ms and before 2 s.
+The other seven native-driver IPC scenarios and all protocol, gateway, matching,
+and retry unit tests remain enabled and passed.
+
+Failures found and fixed before the final matrix:
+
+- The first transport compile lacked the explicit FrameDescriptor header.
+- The raw test peer repeatedly resolved an already-consumed Aeron registration
+  ID, producing `Unknown registration id`; it now retains each resolved handle.
+- Strengthening the fragment test introduced a signed-to-unsigned conversion
+  rejected by `-Werror`; an explicit size conversion fixed it.
+
+Configure/build/codec/test logs are under `build/issue8-verification/`.
+Native-driver logs are under each preset's `logs/trading-ipc.*` and `logs/ipc-*`.
+No current local checks are blocked. Ubuntu 24.04 validation of these changes
+and remote CI were not run; Ubuntu 26.04 results are not reference-platform
+validation. No packages installed, commits, pushes, remote edits, or resources
+provisioned. This is functional verification, not a latency benchmark.

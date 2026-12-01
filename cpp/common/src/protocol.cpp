@@ -369,4 +369,20 @@ void require_correlation(std::uint64_t actual, std::uint64_t expected) {
             "correlation mismatch: stale, duplicate, or unexpected response");
     }
 }
+OrderCommand decode_command(std::span<char> bytes) {
+    switch (peek_template(bytes)) {
+    case TemplateId::new_order: return decode_order(bytes);
+    case TemplateId::cancel_order: return decode_cancel_order(bytes);
+    default: throw std::invalid_argument("expected order command template");
+    }
+}
+OrderEvent decode_event(std::span<char> bytes) {
+    switch (peek_template(bytes)) {
+    case TemplateId::order_accepted: return decode_order_accepted(bytes);
+    case TemplateId::order_rejected: return decode_order_rejected(bytes);
+    case TemplateId::order_cancelled: return decode_order_cancelled(bytes);
+    case TemplateId::order_executed: return decode_order_executed(bytes);
+    default: throw std::invalid_argument("expected exchange event template");
+    }
+}
 } // namespace hft

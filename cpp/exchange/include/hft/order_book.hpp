@@ -14,7 +14,6 @@
 #include <vector>
 
 namespace hft {
-using OrderEvent = std::variant<OrderAccepted, OrderRejected, OrderCancelled, OrderExecuted>;
 
 struct RestingOrder {
     std::uint32_t client_id;
