@@ -60,6 +60,12 @@ add_library(hft_transport STATIC cpp/common/src/transport.cpp)
 target_link_libraries(hft_transport PUBLIC hft_common aeron_client_wrapper aeron_static)
 hft_target(hft_transport)
 
+# Exchange gateway: stateless command validation; no Aeron dependency.
+add_library(hft_gateway STATIC cpp/exchange/src/gateway.cpp)
+target_include_directories(hft_gateway PUBLIC cpp/exchange/include)
+target_link_libraries(hft_gateway PUBLIC hft_common)
+hft_target(hft_gateway)
+
 foreach(role IN ITEMS ping pong)
   add_executable(aeron_${role} cpp/tools/aeron_${role}/main.cpp)
   target_link_libraries(aeron_${role} PRIVATE hft_transport)
@@ -82,6 +88,12 @@ if(BUILD_TESTING)
   hft_target(hft_matching_tests)
   add_test(NAME matching COMMAND hft_matching_tests)
   set_tests_properties(matching PROPERTIES LABELS "unit;matching" TIMEOUT 20)
+
+  add_executable(hft_gateway_tests tests/gateway_test.cpp)
+  target_link_libraries(hft_gateway_tests PRIVATE hft_gateway GTest::gtest_main)
+  hft_target(hft_gateway_tests)
+  add_test(NAME gateway COMMAND hft_gateway_tests)
+  set_tests_properties(gateway PROPERTIES LABELS "unit;gateway" TIMEOUT 20)
 
   add_executable(aeron_fault_peer tests/aeron_fault_peer.cpp)
   target_link_libraries(aeron_fault_peer PRIVATE hft_transport)
