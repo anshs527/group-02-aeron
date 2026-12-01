@@ -30,7 +30,7 @@ Decision IDs (D-n) and open questions (Q-n) refer to protocol.md.
 - **M-2. FIFO at equal prices.** Orders at the same price trade in the order
   the book accepted them.
 - **M-3. Partial fills keep priority.** A resting order that is partly filled
-  keeps its queue position. Only cancellation removes it.
+  keeps its queue position until it is fully filled or cancelled.
 - **M-4. No priority changes otherwise.** Without replace/amend, nothing else
   moves an order within its level.
 
