@@ -59,26 +59,26 @@ The same clientOrderId may be used by different clients. Ownership comes from
 the (clientId, clientOrderId) key, so one client can never see or touch
 another's order.
 
-### Draft - pending matching rules spec
+### Matching rules specification
 
-Issue #5 has not produced a matching rules specification. Every default below
-is **Draft - pending matching rules spec**, and the book applies it until the
-spec decides. Each one maps to an open question in
-docs/protocol.md section 11.
+The book implements [docs/matching-rules.md](../../docs/matching-rules.md),
+which defines priority, execution price, events, ID handling and worked
+examples. That specification is still pending joint review. It answers the
+open questions of docs/protocol.md section 11 that the book depends on:
 
-| Question | Default implemented |
-| --- | --- |
-| Q-5 uniqueness window | IDs are unique for the life of the book |
-| Q-6 accept before execute | `OrderAccepted` always comes first, even when the order fills completely on entry |
-| Q-7 execution price | the resting order's price |
-| Q-8 report order | maker report, then taker report |
-| Q-9 cancel target | `origClientOrderId` of the same client |
-| Q-10 self-trade | allowed; both reports go to the same client |
-| Q-15 duplicate NewOrder | reject, no idempotent replay |
+| Question | Behavior | Rule |
+| --- | --- | --- |
+| Q-5 uniqueness window | IDs are unique per client for the life of the book | M-22 |
+| Q-6 accept before execute | `OrderAccepted` always comes first, even when the order fills completely on entry | M-16 |
+| Q-7 execution price | the resting order's price | M-6 |
+| Q-8 report order | maker report, then taker report | M-18 |
+| Q-9 cancel target | `origClientOrderId` of the same client | M-25 |
+| Q-10 self-trade | allowed; both reports go to the same client | M-19 |
+| Q-15 duplicate NewOrder | reject, no idempotent replay | M-24 |
 
 A command consumes its clientOrderId once it passes the duplicate check,
-whatever its outcome. A rejected cancel or an overflow-rejected order therefore
-still uses up its ID. A command that throws consumes nothing.
+whatever its outcome (M-23). A rejected cancel or an overflow-rejected order
+therefore still uses up its ID. A command that throws consumes nothing (M-27).
 
 ### Known limits
 
