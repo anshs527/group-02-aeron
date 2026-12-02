@@ -2,6 +2,8 @@
 
 #include <hft_sbe/MessageHeader.h>
 #include <hft_sbe/OrderExecuted.h>
+#include <hft_sbe/OrderReplaced.h>
+#include <hft_sbe/ReplaceOrder.h>
 
 #include <gtest/gtest.h>
 
@@ -46,6 +48,10 @@ const hft::OrderRejected order_rejected{1, 2, 3U, hft::RequestType::new_order,
 const hft::OrderCancelled order_cancelled{1, 2, 3, 4, 5, 6};
 const hft::OrderExecuted order_executed{1, 2, 3, 4, hft::Side::buy,
                                         5, 6, 7, 0, hft::Liquidity::maker};
+const hft::ReplaceOrder replace_order{11, 12, 13, 14, 15, 16};
+const hft::OrderReplaced order_replaced{
+    1, 2, 3, 4, 5, hft::Side::sell, 6, 7, 3, hft::QueuePriority::lost};
+constexpr std::uint16_t future_version = hft::schema_version + 1;
 
 struct Codec {
     std::string name;
@@ -83,12 +89,17 @@ std::vector<Codec> codecs() {
         make("OrderExecuted", hft::TemplateId::order_executed, hft::order_message_min_version,
              hft::encode_order_executed(order_executed), order_executed,
              &hft::decode_order_executed),
+        make("ReplaceOrder", hft::TemplateId::replace_order, hft::replace_min_version,
+             hft::encode_replace_order(replace_order), replace_order, &hft::decode_replace_order),
+        make("OrderReplaced", hft::TemplateId::order_replaced, hft::replace_min_version,
+             hft::encode_order_replaced(order_replaced), order_replaced,
+             &hft::decode_order_replaced),
     };
 }
 
 TEST(OrderProtocol, EncodedHeadersCarrySchemaVersionTemplateAndBlockLength) {
-    const std::vector<std::pair<std::uint16_t, std::size_t>> expected{{3, 33}, {4, 24}, {5, 41},
-                                                                      {6, 18}, {7, 40}, {8, 58}};
+    const std::vector<std::pair<std::uint16_t, std::size_t>> expected{
+        {3, 33}, {4, 24}, {5, 41}, {6, 18}, {7, 40}, {8, 58}, {9, 40}, {10, 58}};
     const auto rows = codecs();
     ASSERT_EQ(rows.size(), expected.size());
     for (std::size_t i = 0; i < rows.size(); ++i) {
@@ -97,7 +108,7 @@ TEST(OrderProtocol, EncodedHeadersCarrySchemaVersionTemplateAndBlockLength) {
         EXPECT_EQ(get_u16(frame, 0), expected[i].second);
         EXPECT_EQ(get_u16(frame, 2), expected[i].first);
         EXPECT_EQ(get_u16(frame, 4), 421);
-        EXPECT_EQ(get_u16(frame, 6), 1);
+        EXPECT_EQ(get_u16(frame, 6), 2);
         EXPECT_EQ(frame.size(), hft::header_size + expected[i].second);
     }
 }
@@ -118,6 +129,19 @@ TEST(OrderProtocol, RoundTripsEveryMessageAtMinimumAndMaximumValues) {
         auto cancelled_bytes = hft::encode_order_cancelled(cancelled);
         EXPECT_EQ(hft::decode_order_cancelled(cancelled_bytes), cancelled);
 
+        const hft::ReplaceOrder replace{id32, id64, id64, id32, price, id64};
+        auto replace_bytes = hft::encode_replace_order(replace);
+        EXPECT_EQ(hft::decode_replace_order(replace_bytes), replace);
+        for (const auto side : {hft::Side::buy, hft::Side::sell}) {
+            for (const auto priority : {hft::QueuePriority::retained, hft::QueuePriority::lost}) {
+                // leaves spans 0 and quantity itself, the bounds of protocol.md 14.2.
+                const hft::OrderReplaced replaced{id32, id64,  id64, id64,   id32,
+                                                  side, price, id64, leaves, priority};
+                auto replaced_bytes = hft::encode_order_replaced(replaced);
+                EXPECT_EQ(hft::decode_order_replaced(replaced_bytes), replaced);
+            }
+        }
+
         for (const auto side : {hft::Side::buy, hft::Side::sell}) {
             const hft::OrderAccepted accepted{id32, id64, id64, id32, side, price, id64};
             auto accepted_bytes = hft::encode_order_accepted(accepted);
@@ -129,7 +153,8 @@ TEST(OrderProtocol, RoundTripsEveryMessageAtMinimumAndMaximumValues) {
                 EXPECT_EQ(hft::decode_order_executed(executed_bytes), executed);
             }
         }
-        for (const auto request : {hft::RequestType::new_order, hft::RequestType::cancel_order}) {
+        for (const auto request : {hft::RequestType::new_order, hft::RequestType::cancel_order,
+                                   hft::RequestType::replace_order}) {
             for (std::uint8_t code = 1; code <= 12; ++code) {
                 for (const auto symbol :
                      {std::optional<std::uint32_t>{id32}, std::optional<std::uint32_t>{}}) {
@@ -149,7 +174,7 @@ TEST(OrderProtocol, GoldenLittleEndianOrderExecutedFrame) {
         hft::Side::sell,       0x4142434445464748ULL, 0x5152535455565758LL,  0x6162636465666768ULL,
         0x7172737475767778ULL, hft::Liquidity::taker};
     const std::vector<unsigned char> golden{
-        0x3a, 0x00, 0x08, 0x00, 0xa5, 0x01, 0x01, 0x00, 0x04, 0x03, 0x02, 0x01, 0x18, 0x17,
+        0x3a, 0x00, 0x08, 0x00, 0xa5, 0x01, 0x02, 0x00, 0x04, 0x03, 0x02, 0x01, 0x18, 0x17,
         0x16, 0x15, 0x14, 0x13, 0x12, 0x11, 0x28, 0x27, 0x26, 0x25, 0x24, 0x23, 0x22, 0x21,
         0x34, 0x33, 0x32, 0x31, 0x02, 0x48, 0x47, 0x46, 0x45, 0x44, 0x43, 0x42, 0x41, 0x58,
         0x57, 0x56, 0x55, 0x54, 0x53, 0x52, 0x51, 0x68, 0x67, 0x66, 0x65, 0x64, 0x63, 0x62,
@@ -162,8 +187,60 @@ TEST(OrderProtocol, GoldenLittleEndianOrderExecutedFrame) {
     Bytes from_golden(golden.begin(), golden.end());
     EXPECT_EQ(hft::decode_order_executed(from_golden), event);
     hft::sbe::OrderExecuted generated;
-    generated.wrapForDecode(bytes.data(), hft::header_size, 58, 1, bytes.size());
+    generated.wrapForDecode(bytes.data(), hft::header_size, 58, 2, bytes.size());
     EXPECT_EQ(generated.liquidity(), hft::sbe::Liquidity::Taker);
+    EXPECT_EQ(generated.leavesQuantity(), event.leaves_quantity);
+}
+
+void expect_golden(std::span<const char> bytes, const std::vector<unsigned char>& golden) {
+    ASSERT_EQ(bytes.size(), golden.size());
+    for (std::size_t i = 0; i < golden.size(); ++i) {
+        EXPECT_EQ(static_cast<unsigned char>(bytes[i]), golden[i]) << "byte " << i;
+    }
+}
+
+TEST(OrderProtocol, GoldenLittleEndianReplaceOrderFrame) {
+    const hft::ReplaceOrder command{0x01020304U, 0x1112131415161718ULL, 0x2122232425262728ULL,
+                                    0x31323334U, 0x4142434445464748LL,  0x5152535455565758ULL};
+    // Header: block 40, template 9, schema 421, version 2. Body offsets 0/4/12/20/24/32.
+    const std::vector<unsigned char> golden{
+        0x28, 0x00, 0x09, 0x00, 0xa5, 0x01, 0x02, 0x00, 0x04, 0x03, 0x02, 0x01,
+        0x18, 0x17, 0x16, 0x15, 0x14, 0x13, 0x12, 0x11, 0x28, 0x27, 0x26, 0x25,
+        0x24, 0x23, 0x22, 0x21, 0x34, 0x33, 0x32, 0x31, 0x48, 0x47, 0x46, 0x45,
+        0x44, 0x43, 0x42, 0x41, 0x58, 0x57, 0x56, 0x55, 0x54, 0x53, 0x52, 0x51};
+    auto bytes = hft::encode_replace_order(command);
+    expect_golden(bytes, golden);
+    Bytes from_golden(golden.begin(), golden.end());
+    EXPECT_EQ(hft::decode_replace_order(from_golden), command);
+    hft::sbe::ReplaceOrder generated;
+    generated.wrapForDecode(bytes.data(), hft::header_size, 40, 2, bytes.size());
+    EXPECT_EQ(generated.origClientOrderId(), command.orig_client_order_id);
+    EXPECT_EQ(generated.priceTicks(), command.price_ticks);
+    EXPECT_EQ(generated.quantity(), command.quantity);
+}
+
+TEST(OrderProtocol, GoldenLittleEndianOrderReplacedFrame) {
+    const hft::OrderReplaced event{0x01020304U,           0x1112131415161718ULL,
+                                   0x2122232425262728ULL, 0x3132333435363738ULL,
+                                   0x41424344U,           hft::Side::sell,
+                                   0x5152535455565758LL,  0x7172737475767778ULL,
+                                   0x6162636465666768ULL, hft::QueuePriority::retained};
+    // Header: block 58, template 10, schema 421, version 2.
+    // Body offsets 0/4/12/20/28/32/33/41/49/57.
+    const std::vector<unsigned char> golden{
+        0x3a, 0x00, 0x0a, 0x00, 0xa5, 0x01, 0x02, 0x00, 0x04, 0x03, 0x02, 0x01, 0x18, 0x17,
+        0x16, 0x15, 0x14, 0x13, 0x12, 0x11, 0x28, 0x27, 0x26, 0x25, 0x24, 0x23, 0x22, 0x21,
+        0x38, 0x37, 0x36, 0x35, 0x34, 0x33, 0x32, 0x31, 0x44, 0x43, 0x42, 0x41, 0x02, 0x58,
+        0x57, 0x56, 0x55, 0x54, 0x53, 0x52, 0x51, 0x78, 0x77, 0x76, 0x75, 0x74, 0x73, 0x72,
+        0x71, 0x68, 0x67, 0x66, 0x65, 0x64, 0x63, 0x62, 0x61, 0x01};
+    auto bytes = hft::encode_order_replaced(event);
+    expect_golden(bytes, golden);
+    Bytes from_golden(golden.begin(), golden.end());
+    EXPECT_EQ(hft::decode_order_replaced(from_golden), event);
+    hft::sbe::OrderReplaced generated;
+    generated.wrapForDecode(bytes.data(), hft::header_size, 58, 2, bytes.size());
+    EXPECT_EQ(generated.priority(), hft::sbe::QueuePriority::Retained);
+    EXPECT_EQ(generated.side(), hft::sbe::Side::Sell);
     EXPECT_EQ(generated.leavesQuantity(), event.leaves_quantity);
 }
 
@@ -194,7 +271,7 @@ TEST(OrderProtocol, RejectsCorruptionOfEachHeaderField) {
             set_block_length(bytes, block);
             EXPECT_THROW(codec.decodes_to_original(bytes), std::invalid_argument);
         }
-        for (const int id : {0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 0xffff}) {
+        for (const int id : {0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 0xffff}) {
             if (id == codec.template_id) {
                 continue;
             }
@@ -222,10 +299,12 @@ struct EnumField {
 };
 TEST(OrderProtocol, RejectsEveryInvalidEnumValueIncludingNull) {
     const auto rows = codecs();
+    // OrderRejected frames carry the current header version, where RequestType 3 is valid.
     const std::vector<EnumField> fields{
-        {0, 24, {1, 2}}, {2, 32, {1, 2}},
-        {3, 24, {1, 2}}, {3, 25, {1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12}},
-        {5, 32, {1, 2}}, {5, 65, {1, 2}},
+        {0, 24, {1, 2}},    {2, 32, {1, 2}},
+        {3, 24, {1, 2, 3}}, {3, 25, {1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12}},
+        {5, 32, {1, 2}},    {5, 65, {1, 2}},
+        {7, 40, {1, 2}},    {7, 65, {1, 2}},
     };
     for (const auto& field : fields) {
         const auto& codec = rows[field.codec];
@@ -266,7 +345,14 @@ TEST(OrderProtocol, RejectsZeroNullAndNonPositiveIntegerFields) {
         {5, 12, 8, false, false, false}, {5, 20, 8, false, false, false},
         {5, 28, 4, false, false, false}, {5, 33, 8, false, false, false},
         {5, 41, 8, false, false, true},  {5, 49, 8, false, false, false},
-        {5, 57, 8, true, false, false},
+        {5, 57, 8, true, false, false},  {6, 8, 4, false, false, false},
+        {6, 12, 8, false, false, false}, {6, 20, 8, false, false, false},
+        {6, 28, 4, false, false, false}, {6, 32, 8, false, false, true},
+        {6, 40, 8, false, false, false}, {7, 8, 4, false, false, false},
+        {7, 12, 8, false, false, false}, {7, 20, 8, false, false, false},
+        {7, 28, 8, false, false, false}, {7, 36, 4, false, false, false},
+        {7, 41, 8, false, false, true},  {7, 49, 8, false, false, false},
+        {7, 57, 8, true, false, false},
     };
     for (const auto& field : fields) {
         const auto& codec = rows[field.codec];
@@ -323,9 +409,14 @@ TEST(OrderProtocol, EncodersRejectInvalidValuesBeforeWriting) {
         rejected.reason = static_cast<hft::RejectReason>(static_cast<std::uint8_t>(code));
         EXPECT_THROW(hft::encode_order_rejected(rejected), std::invalid_argument);
     }
+    for (const int code : {0, 4, 255}) {
+        rejected = order_rejected;
+        rejected.request_type = static_cast<hft::RequestType>(static_cast<std::uint8_t>(code));
+        EXPECT_THROW(hft::encode_order_rejected(rejected), std::invalid_argument);
+    }
     rejected = order_rejected;
-    rejected.request_type = static_cast<hft::RequestType>(3);
-    EXPECT_THROW(hft::encode_order_rejected(rejected), std::invalid_argument);
+    rejected.request_type = hft::RequestType::replace_order;
+    EXPECT_NO_THROW(hft::encode_order_rejected(rejected));
 
     auto cancelled = order_cancelled;
     cancelled.cancelled_quantity = 0;
@@ -346,6 +437,50 @@ TEST(OrderProtocol, EncodersRejectInvalidValuesBeforeWriting) {
     executed = order_executed;
     executed.fill_price_ticks = -1;
     EXPECT_THROW(hft::encode_order_executed(executed), std::invalid_argument);
+
+    const std::vector<std::function<void(hft::ReplaceOrder&)>> bad_replaces{
+        [](auto& r) { r.client_id = 0; },
+        [](auto& r) { r.client_order_id = u64_max; },
+        [](auto& r) { r.orig_client_order_id = 0; },
+        [](auto& r) { r.symbol_id = u32_max; },
+        [](auto& r) { r.price_ticks = 0; },
+        [](auto& r) { r.price_ticks = -1; },
+        [](auto& r) { r.price_ticks = i64_min; },
+        [](auto& r) { r.quantity = 0; },
+        [](auto& r) { r.quantity = u64_max; },
+    };
+    for (std::size_t i = 0; i < bad_replaces.size(); ++i) {
+        auto replace = replace_order;
+        bad_replaces[i](replace);
+        EXPECT_THROW(hft::encode_replace_order(replace), std::invalid_argument) << i;
+    }
+
+    const std::vector<std::function<void(hft::OrderReplaced&)>> bad_replaced{
+        [](auto& r) { r.replace_client_order_id = 0; },
+        [](auto& r) { r.order_id = u64_max; },
+        [](auto& r) { r.side = static_cast<hft::Side>(0); },
+        [](auto& r) { r.price_ticks = 0; },
+        [](auto& r) { r.quantity = 0; },
+        [](auto& r) { r.leaves_quantity = r.quantity + 1; },
+        [](auto& r) { r.leaves_quantity = u64_max; },
+        [](auto& r) { r.priority = static_cast<hft::QueuePriority>(0); },
+        [](auto& r) { r.priority = static_cast<hft::QueuePriority>(3); },
+    };
+    for (std::size_t i = 0; i < bad_replaced.size(); ++i) {
+        auto replaced = order_replaced;
+        bad_replaced[i](replaced);
+        EXPECT_THROW(hft::encode_order_replaced(replaced), std::invalid_argument) << i;
+    }
+}
+
+TEST(OrderProtocol, OrderReplacedRejectsLeavesAboveTotalQuantity) {
+    // protocol.md 14.2: quantity - leavesQuantity is the filled quantity.
+    auto replaced = order_replaced;
+    replaced.leaves_quantity = replaced.quantity;
+    auto equal = hft::encode_order_replaced(replaced);
+    EXPECT_EQ(hft::decode_order_replaced(equal), replaced);
+    put_le(equal, hft::header_size + 49, 8, replaced.quantity + 1);
+    EXPECT_THROW(hft::decode_order_replaced(equal), std::invalid_argument);
 }
 
 TEST(OrderCompatibility, AcceptsOlderVersionWithUnchangedLayout) {
@@ -361,10 +496,65 @@ TEST(OrderCompatibility, RejectsOlderVersionWithShorterBlock) {
     bytes.pop_back();
     EXPECT_THROW(hft::decode_order(bytes), std::invalid_argument);
 }
+TEST(OrderCompatibility, AcceptsVersionOneFramesOfTemplatesUnchangedInVersionTwo) {
+    // Templates 3-8 are byte-identical in versions 1 and 2 (protocol.md section 1).
+    for (const auto& codec : codecs()) {
+        if (codec.min_version > 1) {
+            continue;
+        }
+        SCOPED_TRACE(codec.name);
+        auto bytes = codec.frame;
+        set_version(bytes, 1);
+        EXPECT_TRUE(codec.decodes_to_original(bytes));
+    }
+}
+TEST(OrderCompatibility, RejectsReplaceTemplatesBelowVersionTwo) {
+    // The minimum-version check must reject these frames itself. For OrderReplaced
+    // the generated codec would also read `priority` (QueuePriority, since version 2)
+    // as null below version 2, which would hide a missing version check.
+    for (const auto& codec : codecs()) {
+        if (codec.min_version != hft::replace_min_version) {
+            continue;
+        }
+        SCOPED_TRACE(codec.name);
+        for (const std::uint16_t version : {std::uint16_t{0}, std::uint16_t{1}}) {
+            auto bytes = codec.frame;
+            set_version(bytes, version);
+            try {
+                codec.decodes_to_original(bytes);
+                ADD_FAILURE() << "accepted version " << version;
+            } catch (const std::invalid_argument& error) {
+                EXPECT_EQ(std::string(error.what()), "unsupported SBE version") << version;
+            }
+        }
+    }
+}
+TEST(OrderCompatibility, ReplaceRequestTypeRequiresVersionTwo) {
+    // D-33: RequestType ReplaceOrder (3) does not exist in a version 1 frame.
+    auto rejected = order_rejected;
+    rejected.request_type = hft::RequestType::replace_order;
+    auto bytes = hft::encode_order_rejected(rejected);
+    EXPECT_EQ(hft::decode_order_rejected(bytes), rejected);
+    set_version(bytes, 1);
+    EXPECT_THROW(hft::decode_order_rejected(bytes), std::invalid_argument);
+    for (const auto request : {hft::RequestType::new_order, hft::RequestType::cancel_order}) {
+        rejected.request_type = request;
+        auto older = hft::encode_order_rejected(rejected);
+        set_version(older, 1);
+        EXPECT_EQ(hft::decode_order_rejected(older), rejected);
+    }
+    rejected.request_type = hft::RequestType::replace_order;
+    const auto frame = hft::encode_order_rejected(rejected);
+    Bytes newer(frame.begin(), frame.end());
+    set_version(newer, future_version);
+    set_block_length(newer, newer.size() - hft::header_size + 2);
+    newer.resize(newer.size() + 2, 0);
+    EXPECT_EQ(hft::decode_order_rejected(newer), rejected);
+}
 TEST(OrderCompatibility, AcceptsNewerVersionWithLongerBlockAndTrailingBytes) {
     for (const auto& codec : codecs()) {
         SCOPED_TRACE(codec.name);
-        for (const std::uint16_t version : {std::uint16_t{2}, std::uint16_t{0xffff}}) {
+        for (const std::uint16_t version : {future_version, std::uint16_t{0xffff}}) {
             for (const std::size_t extra : {0U, 1U, 8U}) {
                 auto bytes = codec.frame;
                 set_version(bytes, version);
@@ -379,13 +569,13 @@ TEST(OrderCompatibility, RejectsInconsistentNewerVersionFrames) {
     for (const auto& codec : codecs()) {
         SCOPED_TRACE(codec.name);
         auto shorter = codec.frame;
-        set_version(shorter, 2);
+        set_version(shorter, future_version);
         set_block_length(shorter, codec.block - 1);
         shorter.pop_back();
         EXPECT_THROW(codec.decodes_to_original(shorter), std::invalid_argument);
         for (const std::size_t trailing : {4U, 12U}) {
             auto mismatch = codec.frame;
-            set_version(mismatch, 2);
+            set_version(mismatch, future_version);
             set_block_length(mismatch, codec.block + 8);
             mismatch.resize(mismatch.size() + trailing, 0);
             EXPECT_THROW(codec.decodes_to_original(mismatch), std::invalid_argument);
@@ -411,7 +601,7 @@ TEST(OrderCompatibility, RejectsWrongSchemaIdAndVersionBelowMinimum) {
     }
 }
 TEST(OrderCompatibility, PingPongStillRequireExactVersion) {
-    for (const std::uint16_t version : {std::uint16_t{0}, std::uint16_t{2}}) {
+    for (const std::uint16_t version : {std::uint16_t{0}, std::uint16_t{1}, future_version}) {
         auto bytes = hft::encode_echo(hft::EchoKind::pong, 1);
         put_le(bytes, 6, 2, version);
         EXPECT_THROW(hft::decode_echo(bytes, hft::EchoKind::pong), std::invalid_argument);
@@ -429,7 +619,7 @@ TEST(OrderProtocol, PeekTemplateDispatchesKnownTemplatesOnly) {
         EXPECT_THROW(hft::peek_template(std::span<const char>(frame).first(length)),
                      std::invalid_argument);
     }
-    for (const std::uint16_t id : {std::uint16_t{0}, std::uint16_t{9}, std::uint16_t{0xffff}}) {
+    for (const std::uint16_t id : {std::uint16_t{0}, std::uint16_t{11}, std::uint16_t{0xffff}}) {
         auto unknown = frame;
         set_template(unknown, id);
         EXPECT_THROW(hft::peek_template(unknown), std::invalid_argument);

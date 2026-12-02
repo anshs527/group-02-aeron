@@ -33,7 +33,9 @@ set(codecs "${codec_dir}/hft_sbe/MessageHeader.h" "${codec_dir}/hft_sbe/Ping.h"
   "${codec_dir}/hft_sbe/CancelOrder.h" "${codec_dir}/hft_sbe/OrderAccepted.h"
   "${codec_dir}/hft_sbe/OrderRejected.h" "${codec_dir}/hft_sbe/OrderCancelled.h"
   "${codec_dir}/hft_sbe/OrderExecuted.h" "${codec_dir}/hft_sbe/RequestType.h"
-  "${codec_dir}/hft_sbe/RejectReason.h" "${codec_dir}/hft_sbe/Liquidity.h")
+  "${codec_dir}/hft_sbe/RejectReason.h" "${codec_dir}/hft_sbe/Liquidity.h"
+  "${codec_dir}/hft_sbe/ReplaceOrder.h" "${codec_dir}/hft_sbe/OrderReplaced.h"
+  "${codec_dir}/hft_sbe/QueuePriority.h")
 add_custom_command(OUTPUT ${codecs}
   COMMAND ${CMAKE_COMMAND} -E make_directory "${codec_dir}"
   COMMAND "${Java_JAVA_EXECUTABLE}" --add-opens java.base/jdk.internal.misc=ALL-UNNAMED

@@ -19,11 +19,15 @@ using namespace std::chrono_literals;
 hft::Deadline deadline() { return hft::Clock::now() + 5s; }
 const hft::NewOrder order{7, 101, 1, hft::Side::buy, 500, 20};
 const hft::CancelOrder cancel{7, 102, 101, 1};
-const std::array<hft::OrderEvent, 4> events{
+const hft::ReplaceOrder replace{7, 103, 101, 1, 501, 18};
+const std::array<hft::OrderEvent, 6> events{
     hft::OrderAccepted{7, 101, 900, 1, hft::Side::buy, 500, 20},
     hft::OrderRejected{7, 102, 1, hft::RequestType::cancel_order, hft::RejectReason::unknown_order},
     hft::OrderCancelled{7, 102, 101, 900, 1, 15},
-    hft::OrderExecuted{7, 101, 900, 1, hft::Side::buy, 800, 499, 5, 15, hft::Liquidity::taker}};
+    hft::OrderExecuted{7, 101, 900, 1, hft::Side::buy, 800, 499, 5, 15, hft::Liquidity::taker},
+    hft::OrderReplaced{7, 103, 101, 900, 1, hft::Side::buy, 501, 18, 13, hft::QueuePriority::lost},
+    hft::OrderRejected{7, 103, 1, hft::RequestType::replace_order,
+                       hft::RejectReason::order_already_done}};
 hft::TradingOptions options() {
     const auto* dir = std::getenv("HFT_TEST_AERON_DIR");
     if (!dir)
@@ -84,6 +88,8 @@ TEST(TradingIpc, TypedRoundTripAndRoles) {
     EXPECT_EQ(exchange->receive_command(deadline()), hft::OrderCommand(order));
     client.send_command(cancel, deadline());
     EXPECT_EQ(exchange->receive_command(deadline()), hft::OrderCommand(cancel));
+    client.send_command(replace, deadline());
+    EXPECT_EQ(exchange->receive_command(deadline()), hft::OrderCommand(replace));
     for (const auto& event : events) {
         exchange->send_event(event, deadline());
         EXPECT_EQ(client.receive_event(deadline()), event);
@@ -144,7 +150,7 @@ TEST(TradingIpc, MalformedFramesBothDirectionsAndFutureVersion) {
             EXPECT_THROW(receive(), std::invalid_argument);
         }
         auto future = valid;
-        future[6] = 2;
+        future[6] = static_cast<char>(hft::schema_version + 1);
         future.push_back(42);
         future[0] = static_cast<char>(future.size() - hft::header_size);
         raw.send(future);
@@ -168,7 +174,7 @@ TEST(TradingIpc, RejectsFragmentedInput) {
         static_cast<std::size_t>(raw.publication->maxPayloadLength()) - hft::header_size);
     fragmented[0] = static_cast<char>(block & 255);
     fragmented[1] = static_cast<char>(block >> 8);
-    fragmented[6] = 2;
+    fragmented[6] = static_cast<char>(hft::schema_version + 1);
     raw.send(fragmented);
     EXPECT_THROW(client.receive_event(deadline()), std::invalid_argument);
     EXPECT_THROW(client.receive_event(deadline()), std::invalid_argument);

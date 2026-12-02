@@ -9,9 +9,11 @@
 namespace hft {
 inline constexpr std::size_t header_size = 8;
 inline constexpr std::uint16_t schema_id = 421;
-inline constexpr std::uint16_t schema_version = 1;
+inline constexpr std::uint16_t schema_version = 2;
 inline constexpr std::uint16_t new_order_min_version = 0;
 inline constexpr std::uint16_t order_message_min_version = 1;
+// Templates 9-10, RequestType::replace_order and QueuePriority (protocol.md section 14).
+inline constexpr std::uint16_t replace_min_version = 2;
 
 inline constexpr std::size_t echo_size = 16;
 inline constexpr std::size_t order_size = 41;
@@ -20,6 +22,8 @@ inline constexpr std::size_t order_accepted_size = 49;
 inline constexpr std::size_t order_rejected_size = 26;
 inline constexpr std::size_t order_cancelled_size = 48;
 inline constexpr std::size_t order_executed_size = 66;
+inline constexpr std::size_t replace_order_size = 48;
+inline constexpr std::size_t order_replaced_size = 66;
 using EchoFrame = std::array<char, echo_size>;
 using OrderFrame = std::array<char, order_size>;
 using CancelOrderFrame = std::array<char, cancel_order_size>;
@@ -27,6 +31,8 @@ using OrderAcceptedFrame = std::array<char, order_accepted_size>;
 using OrderRejectedFrame = std::array<char, order_rejected_size>;
 using OrderCancelledFrame = std::array<char, order_cancelled_size>;
 using OrderExecutedFrame = std::array<char, order_executed_size>;
+using ReplaceOrderFrame = std::array<char, replace_order_size>;
+using OrderReplacedFrame = std::array<char, order_replaced_size>;
 
 enum class TemplateId : std::uint16_t {
     ping = 1,
@@ -36,11 +42,14 @@ enum class TemplateId : std::uint16_t {
     order_accepted = 5,
     order_rejected = 6,
     order_cancelled = 7,
-    order_executed = 8
+    order_executed = 8,
+    replace_order = 9,
+    order_replaced = 10
 };
 enum class EchoKind : std::uint16_t { ping = 1, pong = 2 };
 enum class Side : std::uint8_t { buy = 1, sell = 2 };
-enum class RequestType : std::uint8_t { new_order = 1, cancel_order = 2 };
+// replace_order is valid only in frames of version 2 or later (protocol.md D-33).
+enum class RequestType : std::uint8_t { new_order = 1, cancel_order = 2, replace_order = 3 };
 enum class RejectReason : std::uint8_t {
     malformed_message = 1,
     unsupported_version = 2,
@@ -56,6 +65,7 @@ enum class RejectReason : std::uint8_t {
     internal_error = 12
 };
 enum class Liquidity : std::uint8_t { maker = 1, taker = 2 };
+enum class QueuePriority : std::uint8_t { retained = 1, lost = 2 };
 
 struct NewOrder {
     std::uint32_t client_id;
@@ -113,9 +123,34 @@ struct OrderExecuted {
     Liquidity liquidity;
     bool operator==(const OrderExecuted&) const = default;
 };
+// protocol.md 14.1: price and quantity are the new limit and the new total quantity.
+struct ReplaceOrder {
+    std::uint32_t client_id;
+    std::uint64_t client_order_id;
+    std::uint64_t orig_client_order_id;
+    std::uint32_t symbol_id;
+    std::int64_t price_ticks;
+    std::uint64_t quantity;
+    bool operator==(const ReplaceOrder&) const = default;
+};
+// protocol.md 14.2: the order keeps origClientOrderId and orderId (D-30).
+struct OrderReplaced {
+    std::uint32_t client_id;
+    std::uint64_t replace_client_order_id;
+    std::uint64_t orig_client_order_id;
+    std::uint64_t order_id;
+    std::uint32_t symbol_id;
+    Side side;
+    std::int64_t price_ticks;
+    std::uint64_t quantity;
+    std::uint64_t leaves_quantity;
+    QueuePriority priority;
+    bool operator==(const OrderReplaced&) const = default;
+};
 
-using OrderCommand = std::variant<NewOrder, CancelOrder>;
-using OrderEvent = std::variant<OrderAccepted, OrderRejected, OrderCancelled, OrderExecuted>;
+using OrderCommand = std::variant<NewOrder, CancelOrder, ReplaceOrder>;
+using OrderEvent =
+    std::variant<OrderAccepted, OrderRejected, OrderCancelled, OrderExecuted, OrderReplaced>;
 OrderCommand decode_command(std::span<char> bytes);
 OrderEvent decode_event(std::span<char> bytes);
 
@@ -133,6 +168,10 @@ OrderCancelledFrame encode_order_cancelled(const OrderCancelled& event);
 OrderCancelled decode_order_cancelled(std::span<char> bytes);
 OrderExecutedFrame encode_order_executed(const OrderExecuted& event);
 OrderExecuted decode_order_executed(std::span<char> bytes);
+ReplaceOrderFrame encode_replace_order(const ReplaceOrder& replace);
+ReplaceOrder decode_replace_order(std::span<char> bytes);
+OrderReplacedFrame encode_order_replaced(const OrderReplaced& event);
+OrderReplaced decode_order_replaced(std::span<char> bytes);
 
 TemplateId peek_template(std::span<const char> bytes);
 void require_correlation(std::uint64_t actual, std::uint64_t expected);
