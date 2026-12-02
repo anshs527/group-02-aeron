@@ -68,6 +68,11 @@ target_include_directories(hft_gateway PUBLIC cpp/exchange/include)
 target_link_libraries(hft_gateway PUBLIC hft_common)
 hft_target(hft_gateway)
 
+add_library(hft_scripted_client STATIC cpp/trader/src/scenario.cpp cpp/trader/src/scripted_client.cpp)
+target_include_directories(hft_scripted_client PUBLIC cpp/trader/include)
+target_link_libraries(hft_scripted_client PUBLIC hft_common)
+hft_target(hft_scripted_client)
+
 foreach(role IN ITEMS ping pong)
   add_executable(aeron_${role} cpp/tools/aeron_${role}/main.cpp)
   target_link_libraries(aeron_${role} PRIVATE hft_transport)
@@ -84,6 +89,14 @@ if(BUILD_TESTING)
   hft_target(hft_unit_tests)
   add_test(NAME unit COMMAND hft_unit_tests)
   set_tests_properties(unit PROPERTIES LABELS unit TIMEOUT 20)
+
+  add_executable(hft_scripted_client_tests tests/scripted_client_test.cpp)
+  target_link_libraries(hft_scripted_client_tests PRIVATE hft_scripted_client GTest::gtest_main)
+  target_compile_definitions(hft_scripted_client_tests PRIVATE
+    HFT_ACCEPTANCE_FIXTURE="${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/acceptance/partial_fill_then_cancel.txt")
+  hft_target(hft_scripted_client_tests)
+  add_test(NAME scripted_client COMMAND hft_scripted_client_tests)
+  set_tests_properties(scripted_client PROPERTIES LABELS "unit;client" TIMEOUT 20)
 
   add_executable(hft_matching_tests tests/order_book_test.cpp)
   target_link_libraries(hft_matching_tests PRIVATE hft_matching GTest::gtest_main)
