@@ -292,7 +292,7 @@ TEST(Gateway, ClosesSessionForUncorrelatableFramesAndForwardsNothingAfter) {
         {"cancel clientOrderId zero",
          mutated([](Bytes& b) { put_le(b, cancel_field::client_order_id, 8, 0); }, true)},
     };
-    for (const std::uint16_t id : std::array<std::uint16_t, 8>{0, 1, 2, 5, 6, 7, 8, 9}) {
+    for (const std::uint16_t id : std::array<std::uint16_t, 9>{0, 1, 2, 5, 6, 7, 8, 9, 10}) {
         cases.push_back(
             {"template " + std::to_string(id), mutated([id](Bytes& b) { set_template(b, id); })});
     }
@@ -311,6 +311,20 @@ TEST(Gateway, ClosesSessionForUncorrelatableFramesAndForwardsNothingAfter) {
         EXPECT_EQ(session.uncorrelatable_frames(), 1U);
         EXPECT_TRUE(sink.empty());
     }
+}
+
+// protocol.md 5.1 interim note: the gateway learns template 9 in issue #38.
+// Until then a valid ReplaceOrder is not a command it can answer, so it closes
+// the session under D-26 and forwards nothing. Issue #38 must change this test.
+TEST(Gateway, ReplaceOrderClosesSessionUntilReplaceProcessingExists) {
+    RecordingSink sink;
+    hft::GatewaySession session(client, catalog, sink);
+    const auto encoded = hft::encode_replace_order({client, 300, 100, symbol, 251, 10});
+    Bytes frame(encoded.begin(), encoded.end());
+    EXPECT_EQ(session.on_frame(frame), (hft::GatewayResult{GatewayAction::session_closed, {}}));
+    EXPECT_TRUE(session.closed());
+    EXPECT_EQ(session.uncorrelatable_frames(), 1U);
+    EXPECT_TRUE(sink.empty());
 }
 
 TEST(Gateway, UnboundSessionClosesOnFirstFrame) {

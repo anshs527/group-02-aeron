@@ -10,12 +10,18 @@ Decision IDs (D-n) and open questions (Q-n) refer to protocol.md.
 > match the defaults already implemented by the order book in PR #39 (issue #9),
 > so adopting this specification needs no engine change. Nothing here changes
 > the version 1 wire layout.
+>
+> **Replace (issue #37, 2026-12-01).** Section 7, rules M-28 to M-37 and the
+> examples in section 8.4 and 8.5 add replace semantics. They are also
+> **Proposed - pending joint review**. The wire messages are in protocol.md
+> section 14 (schema version 2). The order book does not implement replace yet;
+> that is issue #38.
 
 ## 1. Scope
 
 - One symbol per book. Every command carries `symbolId`; the book owns exactly
   one and never sees another (section 6).
-- Limit orders and cancellation only. No market orders, replace/amend,
+- Limit orders, cancellation and replace (section 7). No market orders,
   time-in-force variants, or exchange-initiated cancels.
 - Every price is an integer number of ticks (`priceTicks`, int64) and every
   quantity an integer number of units (uint64). No floating-point value is used
@@ -31,8 +37,8 @@ Decision IDs (D-n) and open questions (Q-n) refer to protocol.md.
   the book accepted them.
 - **M-3. Partial fills keep priority.** A resting order that is partly filled
   keeps its queue position until it is fully filled or cancelled.
-- **M-4. No priority changes otherwise.** Without replace/amend, nothing else
-  moves an order within its level.
+- **M-4. No priority changes otherwise.** Apart from fills (M-3), only a
+  replace changes an order's queue position, and only as M-30 defines.
 
 ## 3. Crossing and execution price
 
@@ -58,10 +64,12 @@ Each order has an original `quantity` and an open (`leaves`) quantity.
 | Accepted | `leaves = quantity`; the order is live |
 | Fill of q units | `leaves -= q`; the order is terminal when `leaves = 0` |
 | Cancel | open quantity removed; `cancelledQuantity = leaves`; the order is terminal |
+| Replace | `quantity` and `leaves` reset by M-29; the order is terminal when `leaves = 0` (M-32) |
 
 - **M-10. Conservation.** For every order at every point:
   `filled + cancelled + resting = quantity`, where `resting` is `leaves` for a
-  live order and 0 for a terminal one.
+  live order and 0 for a terminal one, and `quantity` is the order's current
+  total: the accepted quantity, or the quantity set by its latest replace.
 - **M-11. No overfill.** A fill never exceeds the open quantity of either
   order. `leavesQuantity` in OrderExecuted is the open quantity after that
   fill.
@@ -113,9 +121,10 @@ Each order has an original `quantity` and an open (`leaves`) quantity.
 - **M-25. Cancel target (Q-9, B-2).** CancelOrder targets the sender's own order
   by `origClientOrderId`. The proposal is to keep this for version 1, because
   it needs no wire change.
-- **M-26. Ownership.** Only the owner can cancel an order. Because the key
-  includes the sender's `clientId`, a cancel can never reach another client's
-  order. It is rejected as UnknownOrder and that order is untouched.
+- **M-26. Ownership.** Only the owner can cancel or replace an order. Because
+  the key includes the sender's `clientId`, a cancel or replace can never reach
+  another client's order. It is rejected as UnknownOrder and that order is
+  untouched.
 
 | Cancel case | Outcome |
 | --- | --- |
@@ -125,13 +134,100 @@ Each order has an original `quantity` and an open (`leaves`) quantity.
 | Order of another client | OrderRejected UnknownOrder (M-26) |
 | Cancel reuses a used `clientOrderId` | OrderRejected DuplicateClientOrderId (D-17) |
 
-## 7. Worked examples
+## 7. Replace
+
+A ReplaceOrder (protocol.md section 14) changes the limit price, the total
+quantity, or both, of one of the sender's own live orders. The order's side,
+symbol, `clientOrderId` and `orderId` never change (D-30). In this section `P`
+and `L` are the order's price and open quantity before the replace, `P'` and
+`L'` after it, `Q` is the requested total quantity, and `filled` is the
+quantity the order has filled when the book processes the replace.
+
+- **M-28. Target.** A replace finds its target exactly as a cancel does: by
+  (`clientId`, `origClientOrderId`), and only among the sender's own orders
+  (M-25, M-26). The request's own `clientOrderId` is consumed under M-23 and
+  never names an order.
+- **M-29. Quantity is the new total.** `Q` includes quantity already filled.
+  If `Q > filled`, then `L' = Q − filled`; otherwise `L' = 0` (M-32). The
+  order's total quantity becomes `max(Q, filled)`, which OrderReplaced reports
+  as `quantity`, with `L'` as `leavesQuantity`. Both values are integers, the
+  subtraction happens only when `Q > filled`, and `max(Q, filled)` never exceeds
+  2^64−2, so neither can wrap. A total rather than an open quantity means a
+  replace that races fills (D-38) can never give the client more total
+  quantity than it asked for.
+- **M-30. Priority.** The first matching row applies:
+
+  | Change | Queue position | `priority` reported |
+  | --- | --- | --- |
+  | `L' = 0` (M-32) | removed from the book | Lost |
+  | `P' ≠ P` | back of level `P'`, after any trading under M-31 | Lost |
+  | `P' = P` and `L' > L` | back of level `P` | Lost |
+  | `P' = P` and `L' < L` | unchanged | Retained |
+  | `P' = P` and `L' = L` (no change) | unchanged | Retained |
+
+  A reduction keeps priority because it cannot disadvantage the orders behind
+  it. An increase or a price change is a new arrival at its level for time
+  priority. The reported value follows these rules, not the observed position:
+  an increase of an order that is already last in its level still reports
+  Lost.
+- **M-31. Price change that crosses.** If `P'` crosses the opposite side
+  (M-5), the order leaves level `P` and trades as an aggressor with `L'` open,
+  under M-5 to M-8, at the resting orders' prices (M-6). Its reports carry
+  `liquidity = Taker`; the resting orders keep their own priority. Any
+  remainder rests at the back of level `P'` (M-9). Self-trade is allowed
+  (M-19). A replace that keeps the price never trades, because the book never
+  rests crossed (M-9).
+- **M-32. Reducing to the filled quantity.** If `Q ≤ filled`, the open quantity
+  is removed and the order is terminal. OrderReplaced reports
+  `quantity = filled`, `leavesQuantity = 0` and `priority = Lost`. No
+  OrderCancelled is sent and nothing trades, whatever `P'` is. A later cancel or
+  replace of the order is rejected with OrderAlreadyDone.
+- **M-33. Events.** A replace emits exactly one OrderReplaced or one
+  OrderRejected (D-4). OrderReplaced comes first and reports `L'` before any
+  fill. The trades of M-31 follow in match order with the maker report before
+  the taker report (M-18), each with decreasing `leavesQuantity`. Trades take
+  the next `tradeId` (M-20). A replace never consumes an `orderId`.
+- **M-34. Engine checks, in order.** The first failure decides the outcome:
+  1. The request's `clientOrderId` was already used: DuplicateClientOrderId.
+  2. The target is not an order of the sender: UnknownOrder.
+  3. The target is terminal: OrderAlreadyDone.
+  4. The new open quantity would overflow an aggregate (M-36): InvalidQuantity.
+
+  Once check 1 passes, the request's ID is consumed even if a later check
+  rejects it (M-23). Gateway-owned defects are defensive assertions under M-27.
+- **M-35. A rejected replace has no effect.** The target's price, quantity,
+  open quantity and queue position are unchanged, and nothing trades.
+- **M-36. Aggregate overflow.** Before any state changes, the book checks with
+  checked arithmetic (D-28) that every price level and side total it would
+  change still fits in uint64. At the same price, the level and side grow by
+  `L' − L` when `L' > L`. After a price change, `L` leaves level `P` and the
+  remainder left after the planned M-31 trades joins level `P'` and the side.
+  A replace that would overflow is rejected with InvalidQuantity under M-35,
+  like a NewOrder under M-14.
+- **M-37. Sequential processing.** The book processes commands one at a time.
+  A replace sees the effects of every earlier command, including fills the
+  client had not yet received. There is no pending-replace state, and the same
+  command sequence always produces the same events (section 1).
+
+| Replace case | Outcome |
+| --- | --- |
+| Live order, same price, smaller total | OrderReplaced, `priority = Retained` |
+| Live order, same price and total | OrderReplaced, `priority = Retained`; nothing changes |
+| Live order, same price, larger total | OrderReplaced, `priority = Lost`; back of its level |
+| Live order, new price | OrderReplaced, `priority = Lost`; may trade as taker (M-31) |
+| Live order, total at or below its filled quantity | OrderReplaced, `leavesQuantity = 0`, `priority = Lost`; order terminal (M-32) |
+| Order filled, cancelled, or made terminal by a replace | OrderRejected OrderAlreadyDone (D-37) |
+| ID the sender never used for an order, a request ID, or another client's order | OrderRejected UnknownOrder (D-36) |
+| Replace reuses a used `clientOrderId` | OrderRejected DuplicateClientOrderId (D-35) |
+| New open quantity would overflow an aggregate | OrderRejected InvalidQuantity (M-36) |
+
+## 8. Worked examples
 
 Each example starts with an empty book for symbol 1. `C1`, `C2`, `C3` are
 client IDs 1, 2 and 3. Events are listed in emission order. Event fields are
 abbreviated: `coid` is clientOrderId, `oid` is orderId, `tid` is tradeId.
 
-### 7.1 Partial fill, then cancel (the Week 3 acceptance scenario)
+### 8.1 Partial fill, then cancel (the Week 3 acceptance scenario)
 
 | # | Command | Events |
 | --- | --- | --- |
@@ -150,7 +246,7 @@ Book after step 2: asks `100: [oid 1, 6]`. Final book: empty.
 
 Bought 4 = sold 4.
 
-### 7.2 One order crossing several resting orders
+### 8.2 One order crossing several resting orders
 
 | # | Command | Events |
 | --- | --- | --- |
@@ -181,7 +277,7 @@ limit), and a partially filled maker keeping its place (M-3: oid 3).
 
 Bought 7 = sold 3 + 2 + 2 = 7.
 
-### 7.3 Cancellation outcomes and duplicate IDs
+### 8.3 Cancellation outcomes and duplicate IDs
 
 | # | Command | Events |
 | --- | --- | --- |
@@ -212,7 +308,84 @@ Final book: empty.
 
 Bought 4 = sold 4.
 
-## 8. Engine interface
+### 8.4 Replace and queue priority
+
+`rcoid` is the replace request's clientOrderId; `pri` is the reported
+QueuePriority. Replace commands give the new price and the new total quantity.
+
+| # | Command | Events |
+| --- | --- | --- |
+| 1 | C1 NewOrder coid 1, buy 10 @ 100 | OrderAccepted C1 coid 1, oid 1, buy 10 @ 100 |
+| 2 | C2 NewOrder coid 1, buy 5 @ 100 | OrderAccepted C2 coid 1, oid 2, buy 5 @ 100 |
+| 3 | C1 ReplaceOrder coid 2, orig 1, 100, total 6 | OrderReplaced C1 rcoid 2, orig 1, oid 1, buy 6 @ 100, leaves 6, pri Retained |
+| 4 | C1 ReplaceOrder coid 3, orig 1, 100, total 9 | OrderReplaced C1 rcoid 3, orig 1, oid 1, buy 9 @ 100, leaves 9, pri Lost |
+| 5 | C3 NewOrder coid 1, sell 7 @ 100 | OrderAccepted C3 coid 1, oid 3, sell 7 @ 100 |
+| | | OrderExecuted C2 coid 1, oid 2, tid 1, 5 @ 100, leaves 0, Maker |
+| | | OrderExecuted C3 coid 1, oid 3, tid 1, 5 @ 100, leaves 2, Taker |
+| | | OrderExecuted C1 coid 1, oid 1, tid 2, 2 @ 100, leaves 7, Maker |
+| | | OrderExecuted C3 coid 1, oid 3, tid 2, 2 @ 100, leaves 0, Taker |
+| 6 | C1 ReplaceOrder coid 4, orig 1, 101, total 6 | OrderReplaced C1 rcoid 4, orig 1, oid 1, buy 6 @ 101, leaves 4, pri Lost |
+
+- Step 3: a reduction at the same price keeps oid 1 ahead of oid 2 (M-30).
+  Bids: `100: [oid 1, 6] [oid 2, 5]`.
+- Step 4: an increase sends oid 1 to the back of its level (M-30). Bids:
+  `100: [oid 2, 5] [oid 1, 9]`. Without step 4, C3 would have filled 6 against
+  C1 and 1 against C2.
+- Step 5: oid 1's executions still carry coid 1, its original ID (D-30).
+- Step 6: oid 1 has filled 2, so a total of 6 leaves 4 open (M-29). The price
+  changed, so priority is lost; 101 does not cross an empty ask side (M-31).
+
+Final book: bids `101: [oid 1, 4]`, no asks.
+
+| Order | Quantity | Filled | Cancelled | Resting |
+| --- | --- | --- | --- | --- |
+| oid 1 (C1 buy) | 6 | 2 | 0 | 4 |
+| oid 2 (C2 buy) | 5 | 5 | 0 | 0 |
+| oid 3 (C3 sell) | 7 | 7 | 0 | 0 |
+
+Bought 2 + 5 = 7 = sold 7. Quantity for oid 1 is its current total, set by
+step 6 (M-10).
+
+### 8.5 Crossing replace, reducing to the filled quantity, and rejects
+
+| # | Command | Events |
+| --- | --- | --- |
+| 1 | C1 NewOrder coid 1, sell 4 @ 102 | OrderAccepted C1 coid 1, oid 1, sell 4 @ 102 |
+| 2 | C2 NewOrder coid 1, buy 10 @ 100 | OrderAccepted C2 coid 1, oid 2, buy 10 @ 100 |
+| 3 | C2 ReplaceOrder coid 2, orig 1, 103, total 10 | OrderReplaced C2 rcoid 2, orig 1, oid 2, buy 10 @ 103, leaves 10, pri Lost |
+| | | OrderExecuted C1 coid 1, oid 1, tid 1, 4 @ 102, leaves 0, Maker |
+| | | OrderExecuted C2 coid 1, oid 2, tid 1, 4 @ 102, leaves 6, Taker |
+| 4 | C2 ReplaceOrder coid 3, orig 1, 103, total 3 | OrderReplaced C2 rcoid 3, orig 1, oid 2, buy 4 @ 103, leaves 0, pri Lost |
+| 5 | C2 ReplaceOrder coid 4, orig 1, 103, total 10 | OrderRejected C2 coid 4, ReplaceOrder, OrderAlreadyDone |
+| 6 | C2 ReplaceOrder coid 3, orig 1, 101, total 5 | OrderRejected C2 coid 3, ReplaceOrder, DuplicateClientOrderId |
+| 7 | C2 ReplaceOrder coid 5, orig 2, 101, total 5 | OrderRejected C2 coid 5, ReplaceOrder, UnknownOrder |
+| 8 | C3 ReplaceOrder coid 7, orig 1, 101, total 5 | OrderRejected C3 coid 7, ReplaceOrder, UnknownOrder |
+
+- Step 3: the new price crosses the ask at 102, so oid 2 trades as taker at the
+  resting price, 102, not its new limit of 103 (M-31, M-6). OrderReplaced comes
+  first and reports leaves 10, before the fill (M-33). Book after step 3: bids
+  `103: [oid 2, 6]`, no asks.
+- Step 4: the total of 3 is below the 4 already filled, so the open 6 units are
+  removed, the reported total is the filled 4, and the order is terminal
+  (M-32). No OrderCancelled is sent.
+- Step 5: the order is terminal (D-37).
+- Step 6: coid 3 was used by step 4 (D-35). Nothing else is checked.
+- Step 7: coid 2 named a replace request, not an order (D-36).
+- Step 8: C3 has no order with coid 1. C1's and C2's orders with coid 1 are
+  unreachable for C3 (M-26).
+- Steps 5, 7 and 8 consume IDs C2 4, C2 5 and C3 7 (M-23).
+
+Final book: empty.
+
+| Order | Quantity | Filled | Cancelled | Resting |
+| --- | --- | --- | --- | --- |
+| oid 1 (C1 sell) | 4 | 4 | 0 | 0 |
+| oid 2 (C2 buy) | 4 | 4 | 0 | 0 |
+
+Bought 4 = sold 4. The 6 units removed in step 4 are not cancelled quantity:
+the replace lowered oid 2's total to 4 (M-10, M-29).
+
+## 9. Engine interface
 
 The engine takes validated domain structs, never SBE frames or Aeron buffers
 (D-10). The interface below is the one implemented in PR #39
@@ -221,7 +394,8 @@ The engine takes validated domain structs, never SBE frames or Aeron buffers
 ```cpp
 namespace hft {
 using OrderEvent = std::variant<OrderAccepted, OrderRejected,
-                                OrderCancelled, OrderExecuted>;
+                                OrderCancelled, OrderExecuted,
+                                OrderReplaced>; // OrderReplaced since version 2
 
 class OrderBook {
   public:
@@ -247,8 +421,13 @@ class OrderBook {
   book throws `std::invalid_argument` and changes no state. The gateway must
   never forward such a command.
 - A command that throws consumes no `clientOrderId`.
+- Schema version 2 adds `OrderReplaced` to `OrderEvent` and `ReplaceOrder` to
+  `OrderCommand` in `hft/protocol.hpp`. Issue #38 adds
+  `void replace(const ReplaceOrder& request, std::vector<OrderEvent>& events);`
+  to the book with the same append-only, throw-without-change contract. Until
+  then the book has no replace entry point.
 
-## 9. Open decisions for the protocol owner
+## 10. Open decisions for the protocol owner
 
 The matching rules answer Q-5, Q-6, Q-7, Q-8, Q-10, Q-15 and Q-17 above. The
 following stay with the protocol owner and the joint review:
@@ -268,11 +447,11 @@ following stay with the protocol owner and the joint review:
 After the joint review, record each outcome with its date and participants in
 protocol.md section 12, then remove the "Proposed" status here.
 
-## 10. Known limits
+## 11. Known limits
 
 - Used IDs and finished orders are kept for the life of the book (M-22), so
   memory grows with the number of commands. A bounded window needs a revised
   Q-5.
-- No replace/amend (issues #37, #38), market orders, time-in-force or
-  exchange-initiated cancels.
+- The order book does not implement replace yet (issue #38); section 7 is its
+  contract. No market orders, time-in-force or exchange-initiated cancels.
 - No durability, restart or replay semantics. Those are roadmap task 4.

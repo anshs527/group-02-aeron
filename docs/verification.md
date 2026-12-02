@@ -501,3 +501,69 @@ new/delete overloads and reran the affected test and full matrix successfully.
 ASan checks were not disabled. Logs, including that initial failure and final
 runs, are retained in `build/correctness-review/`. Native-driver logs remain in
 each preset's `logs/` directory. All changes remain local; no commits or pushes.
+
+## Order replace contract, issue #37 — 2026-12-01
+
+Schema 421 moved to version 2 with ReplaceOrder (template 9), OrderReplaced
+(template 10), RequestType ReplaceOrder=3 and the QueuePriority enum. The replace
+semantics are in protocol.md section 14 and matching-rules.md section 7, marked
+pending joint review. The adapter gained encode/decode for both messages, the
+version gate of D-33, and dispatch; the transport sends both through the existing
+typed API. Gateway and order book logic did not change (issue #38). Existing
+assertions changed only where version 2 requires it: Ping and OrderExecuted
+golden bytes at byte 6 (version 1 → 2); the simulated future version in the
+compatibility, dispatch and IPC tests (2 → `schema_version + 1`), because a
+longer block at the current version is rejected; RequestType 3 moved from the
+invalid to the valid values; and template 10 joined the gateway's
+uncorrelatable-template cases. A new gateway test pins the interim behavior:
+a valid ReplaceOrder closes the session until issue #38.
+
+Host: macOS (Darwin 25.6.0, arm64). CMake refuses non-Linux hosts and the host
+has no CMake, Ninja or clang-format, so every check ran in Docker Desktop:
+image `ubuntu:24.04` (24.04.5 LTS, digest `sha256:2198e4c6...cecaf5`), native
+**aarch64**. Packages from `requirements-ubuntu.txt` were installed inside the
+container only: GCC 13.3.0, OpenJDK 17.0.21.1, Ninja 1.11.1, clang-format
+18.1.3, plus CMake 3.31.6 from `scripts/local_cmake.sh` (checksum OK). The host
+checkout was mounted read-only and copied into the container; the host gained no
+build tree. SBE jar SHA-256 `d11f4bb7...785cea3ab`, unchanged from issue #4.
+Dependency pins are unchanged, so `docs/dependencies.md` did not change.
+
+| Command | Result |
+| --- | --- |
+| Baseline on unchanged `main` (`ab5ec02`): `format.sh --check`, `cmake --preset debug`, build, `ctest -L unit`, `ctest -L integration` | PASS: format exit 0, 4/4 unit, 8/8 integration |
+| `bash scripts/format.sh --fix`, then `--check` | PASS after formatting the handwritten additions |
+| `cmake --preset <preset>` / `cmake --build --preset <preset>` for debug, release, asan | PASS for all three; each build ran `Generating C++ codecs with SBE 1.35.0` with warnings fatal and produced the 16 listed headers, including ReplaceOrder.h, OrderReplaced.h and QueuePriority.h |
+| `ctest --preset <preset> -L unit` | PASS, 4/4 in each preset: 33 protocol, 10 gateway and 19 matching GoogleTest cases |
+| `timeout --kill-after=5s 300s ctest --preset <preset> -L integration` | PASS, 8/8 in each preset; `ipc_trading` ran 5/5 GoogleTest cases, including typed round trips of ReplaceOrder, OrderReplaced and a replace OrderRejected |
+| ASan/UBSan logs searched for `runtime error` and `ERROR: AddressSanitizer` | none found |
+| `git diff --check` | PASS |
+
+Mutation checks on the container copy of `protocol.cpp`, debug unit tests:
+
+| Mutation | Tests that failed |
+| --- | --- |
+| RequestType 3 accepted at version 1 | `ReplaceRequestTypeRequiresVersionTwo` |
+| ReplaceOrder minimum version 1 | `RejectsReplaceTemplatesBelowVersionTwo`, `RejectsCorruptionOfEachHeaderField` |
+| OrderReplaced minimum version 1 | `RejectsReplaceTemplatesBelowVersionTwo` |
+| No `leavesQuantity ≤ quantity` check | `OrderReplacedRejectsLeavesAboveTotalQuantity`, `EncodersRejectInvalidValuesBeforeWriting`, `RejectsZeroNullAndNonPositiveIntegerFields` |
+| `peek_template` stops at template 8 | `PeekTemplateDispatchesKnownTemplatesOnly`, `AllCommandsAndEvents` |
+| QueuePriority maximum 3 | `RejectsEveryInvalidEnumValueIncludingNull`, `EncodersRejectInvalidValuesBeforeWriting` |
+| ReplaceOrder quantity unchecked | `RejectsZeroNullAndNonPositiveIntegerFields`, `EncodersRejectInvalidValuesBeforeWriting` |
+
+Problems found and fixed before the final matrix:
+
+- The first OrderReplaced minimum-version mutation failed no test. The generated
+  codec reads `priority` as null below version 2, because its QueuePriority type
+  has `sinceVersion="2"`, and the adapter rejects that null. The frame was
+  rejected, but not by the version check. The test now requires the
+  `unsupported SBE version` error, and the mutation fails it.
+- The first container build reused object files from the baseline build. The
+  copy preserved older source timestamps, so Ninja skipped `transport.cpp` and
+  `order_book.cpp`, and linking failed. Project objects were removed, the copy
+  switched to content comparison, and every result above comes from builds that
+  compiled all 16 project translation units.
+
+Not run: native x86-64 Ubuntu 24.04 (this run is aarch64), and GitHub Actions
+CI. The replace contract is not reviewed jointly yet (protocol.md section 12).
+No commits, pushes, remote edits or provisioned resources. This is functional
+verification, not a latency benchmark.

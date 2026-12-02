@@ -142,11 +142,13 @@ void TradingEndpoint::send_command(const OrderCommand& command, Deadline deadlin
     std::visit(
         [&](const auto& value) {
             auto frame = [&] {
-                if constexpr (std::is_same_v<std::decay_t<decltype(value)>, NewOrder>) {
+                using T = std::decay_t<decltype(value)>;
+                if constexpr (std::is_same_v<T, NewOrder>)
                     return encode_order(value);
-                } else {
+                else if constexpr (std::is_same_v<T, CancelOrder>)
                     return encode_cancel_order(value);
-                }
+                else
+                    return encode_replace_order(value);
             }();
             endpoint_.send(frame, deadline);
         },
@@ -164,8 +166,10 @@ void TradingEndpoint::send_event(const OrderEvent& event, Deadline deadline) {
                     return encode_order_rejected(value);
                 else if constexpr (std::is_same_v<T, OrderCancelled>)
                     return encode_order_cancelled(value);
-                else
+                else if constexpr (std::is_same_v<T, OrderExecuted>)
                     return encode_order_executed(value);
+                else
+                    return encode_order_replaced(value);
             }();
             endpoint_.send(frame, deadline);
         },

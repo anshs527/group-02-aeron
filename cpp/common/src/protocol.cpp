@@ -8,9 +8,12 @@
 #include <hft_sbe/OrderCancelled.h>
 #include <hft_sbe/OrderExecuted.h>
 #include <hft_sbe/OrderRejected.h>
+#include <hft_sbe/OrderReplaced.h>
 #include <hft_sbe/Ping.h>
 #include <hft_sbe/Pong.h>
+#include <hft_sbe/QueuePriority.h>
 #include <hft_sbe/RejectReason.h>
+#include <hft_sbe/ReplaceOrder.h>
 #include <hft_sbe/RequestType.h>
 #include <hft_sbe/Side.h>
 
@@ -30,21 +33,37 @@ static_assert(header_size + sbe::OrderAccepted::sbeBlockLength() == order_accept
 static_assert(header_size + sbe::OrderRejected::sbeBlockLength() == order_rejected_size);
 static_assert(header_size + sbe::OrderCancelled::sbeBlockLength() == order_cancelled_size);
 static_assert(header_size + sbe::OrderExecuted::sbeBlockLength() == order_executed_size);
+static_assert(header_size + sbe::ReplaceOrder::sbeBlockLength() == replace_order_size);
+static_assert(header_size + sbe::OrderReplaced::sbeBlockLength() == order_replaced_size);
 static_assert(sbe::CancelOrder::sbeTemplateId() ==
               static_cast<std::uint16_t>(TemplateId::cancel_order));
 static_assert(sbe::OrderExecuted::sbeTemplateId() ==
               static_cast<std::uint16_t>(TemplateId::order_executed));
+static_assert(sbe::ReplaceOrder::sbeTemplateId() ==
+              static_cast<std::uint16_t>(TemplateId::replace_order));
+static_assert(sbe::OrderReplaced::sbeTemplateId() ==
+              static_cast<std::uint16_t>(TemplateId::order_replaced));
+// protocol.md 5.1: every command template carries clientOrderId at body offset 4.
+static_assert(sbe::ReplaceOrder::clientOrderIdEncodingOffset() ==
+              sbe::NewOrder::clientOrderIdEncodingOffset());
 static_assert(sbe::Side::Sell == static_cast<std::uint8_t>(Side::sell));
 static_assert(sbe::RequestType::CancelOrder ==
               static_cast<std::uint8_t>(RequestType::cancel_order));
+static_assert(sbe::RequestType::ReplaceOrder ==
+              static_cast<std::uint8_t>(RequestType::replace_order));
 static_assert(sbe::RejectReason::InternalError ==
               static_cast<std::uint8_t>(RejectReason::internal_error));
 static_assert(sbe::Liquidity::Taker == static_cast<std::uint8_t>(Liquidity::taker));
+static_assert(sbe::QueuePriority::Retained == static_cast<std::uint8_t>(QueuePriority::retained));
+static_assert(sbe::QueuePriority::Lost == static_cast<std::uint8_t>(QueuePriority::lost));
 
 constexpr std::uint8_t side_max = 2;
-constexpr std::uint8_t request_type_max = 2;
+constexpr std::uint8_t request_type_max = 3;
+// D-33: RequestType::replace_order (3) exists only from replace_min_version.
+constexpr std::uint8_t request_type_max_before_replace = 2;
 constexpr std::uint8_t reject_reason_max = 12;
 constexpr std::uint8_t liquidity_max = 2;
+constexpr std::uint8_t queue_priority_max = 2;
 
 void valid_id(std::uint64_t value) {
     if (value == 0 || value == std::numeric_limits<std::uint64_t>::max()) {
@@ -123,6 +142,29 @@ void validate(const OrderExecuted& event) {
         throw std::invalid_argument("invalid null leaves quantity");
     }
     checked_enum<Liquidity>(raw(event.liquidity), liquidity_max);
+}
+void validate(const ReplaceOrder& replace) {
+    valid_id32(replace.client_id);
+    valid_id(replace.client_order_id);
+    valid_id(replace.orig_client_order_id);
+    valid_id32(replace.symbol_id);
+    valid_price(replace.price_ticks);
+    valid_id(replace.quantity);
+}
+void validate(const OrderReplaced& event) {
+    valid_id32(event.client_id);
+    valid_id(event.replace_client_order_id);
+    valid_id(event.orig_client_order_id);
+    valid_id(event.order_id);
+    valid_id32(event.symbol_id);
+    checked_enum<Side>(raw(event.side), side_max);
+    valid_price(event.price_ticks);
+    valid_id(event.quantity);
+    // protocol.md 14.2: quantity - leavesQuantity is the filled quantity, never negative.
+    if (event.leaves_quantity > event.quantity) {
+        throw std::invalid_argument("invalid leaves quantity above total quantity");
+    }
+    checked_enum<QueuePriority>(raw(event.priority), queue_priority_max);
 }
 
 template <typename Message> void check_header(std::span<char> bytes) {
@@ -278,12 +320,17 @@ OrderRejectedFrame encode_order_rejected(const OrderRejected& event) {
 }
 OrderRejected decode_order_rejected(std::span<char> bytes) {
     auto message = wrap_versioned<sbe::OrderRejected>(bytes, order_message_min_version);
+    // wrap_versioned checked the header; its version decides which request types exist.
+    const sbe::MessageHeader header(bytes.data(), 0, bytes.size(),
+                                    sbe::OrderRejected::sbeSchemaVersion());
+    const std::uint8_t request_max =
+        header.version() < replace_min_version ? request_type_max_before_replace : request_type_max;
     const auto symbol = message.symbolId();
     OrderRejected event{message.clientId(), message.clientOrderId(),
                         symbol == sbe::OrderRejected::symbolIdNullValue()
                             ? std::nullopt
                             : std::optional<std::uint32_t>(symbol),
-                        checked_enum<RequestType>(message.requestTypeRaw(), request_type_max),
+                        checked_enum<RequestType>(message.requestTypeRaw(), request_max),
                         checked_enum<RejectReason>(message.rejectReasonRaw(), reject_reason_max)};
     validate(event);
     return event;
@@ -344,6 +391,60 @@ OrderExecuted decode_order_executed(std::span<char> bytes) {
     return event;
 }
 
+ReplaceOrderFrame encode_replace_order(const ReplaceOrder& replace) {
+    validate(replace);
+    ReplaceOrderFrame bytes{};
+    sbe::ReplaceOrder message;
+    message.wrapAndApplyHeader(bytes.data(), 0, bytes.size())
+        .clientId(replace.client_id)
+        .clientOrderId(replace.client_order_id)
+        .origClientOrderId(replace.orig_client_order_id)
+        .symbolId(replace.symbol_id)
+        .priceTicks(replace.price_ticks)
+        .quantity(replace.quantity);
+    return bytes;
+}
+ReplaceOrder decode_replace_order(std::span<char> bytes) {
+    auto message = wrap_versioned<sbe::ReplaceOrder>(bytes, replace_min_version);
+    ReplaceOrder replace{message.clientId(), message.clientOrderId(), message.origClientOrderId(),
+                         message.symbolId(), message.priceTicks(),    message.quantity()};
+    validate(replace);
+    return replace;
+}
+
+OrderReplacedFrame encode_order_replaced(const OrderReplaced& event) {
+    validate(event);
+    OrderReplacedFrame bytes{};
+    sbe::OrderReplaced message;
+    message.wrapAndApplyHeader(bytes.data(), 0, bytes.size())
+        .clientId(event.client_id)
+        .replaceClientOrderId(event.replace_client_order_id)
+        .origClientOrderId(event.orig_client_order_id)
+        .orderId(event.order_id)
+        .symbolId(event.symbol_id)
+        .side(to_sbe(event.side))
+        .priceTicks(event.price_ticks)
+        .quantity(event.quantity)
+        .leavesQuantity(event.leaves_quantity)
+        .priority(static_cast<sbe::QueuePriority::Value>(raw(event.priority)));
+    return bytes;
+}
+OrderReplaced decode_order_replaced(std::span<char> bytes) {
+    auto message = wrap_versioned<sbe::OrderReplaced>(bytes, replace_min_version);
+    OrderReplaced event{message.clientId(),
+                        message.replaceClientOrderId(),
+                        message.origClientOrderId(),
+                        message.orderId(),
+                        message.symbolId(),
+                        checked_enum<Side>(message.sideRaw(), side_max),
+                        message.priceTicks(),
+                        message.quantity(),
+                        message.leavesQuantity(),
+                        checked_enum<QueuePriority>(message.priorityRaw(), queue_priority_max)};
+    validate(event);
+    return event;
+}
+
 TemplateId peek_template(std::span<const char> bytes) {
     if (bytes.size() < header_size) {
         throw std::invalid_argument("invalid message length");
@@ -358,7 +459,7 @@ TemplateId peek_template(std::span<const char> bytes) {
         throw std::invalid_argument("invalid SBE header (schema)");
     }
     if (template_id < static_cast<std::uint16_t>(TemplateId::ping) ||
-        template_id > static_cast<std::uint16_t>(TemplateId::order_executed)) {
+        template_id > static_cast<std::uint16_t>(TemplateId::order_replaced)) {
         throw std::invalid_argument("unknown SBE template");
     }
     return static_cast<TemplateId>(template_id);
@@ -373,6 +474,7 @@ OrderCommand decode_command(std::span<char> bytes) {
     switch (peek_template(bytes)) {
     case TemplateId::new_order: return decode_order(bytes);
     case TemplateId::cancel_order: return decode_cancel_order(bytes);
+    case TemplateId::replace_order: return decode_replace_order(bytes);
     default: throw std::invalid_argument("expected order command template");
     }
 }
@@ -382,6 +484,7 @@ OrderEvent decode_event(std::span<char> bytes) {
     case TemplateId::order_rejected: return decode_order_rejected(bytes);
     case TemplateId::order_cancelled: return decode_order_cancelled(bytes);
     case TemplateId::order_executed: return decode_order_executed(bytes);
+    case TemplateId::order_replaced: return decode_order_replaced(bytes);
     default: throw std::invalid_argument("expected exchange event template");
     }
 }
