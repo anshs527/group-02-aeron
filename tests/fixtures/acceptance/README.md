@@ -7,8 +7,15 @@ hold no SBE bytes. A matching engine test can apply them to domain structs, and
 an end-to-end test can encode the same commands as frames. Golden SBE frames
 stay in `tests/order_protocol_test.cpp`.
 
-These files are data only. Issue #11 adds the parser and issue #17 runs the
-fixtures; neither exists yet. Nothing in the build reads this directory.
+Issue #11 provides `hft_scripted_client`: a strict parser and transport-independent
+client state machine. Its deterministic unit tests read this fixture. Issue #17
+will run it against the live exchange and verify actual book state. See the
+[client interface](../../../cpp/trader/README.md).
+
+The parser accepts schema 421 versions 1 and 2 for NewOrder, CancelOrder,
+OrderAccepted, OrderExecuted and OrderCancelled. Other message names are
+explicitly rejected. This version-1 fixture is unchanged. Requirement metadata
+remains pending review; successful parsing or execution does not approve it.
 
 | File | Scenario |
 | --- | --- |
@@ -24,7 +31,8 @@ fixtures; neither exists yet. Nothing in the build reads this directory.
   contain no spaces. A list value is comma-separated, for example `wait=2a,2b`.
 - Integers are decimal with no sign, no separators and no leading zeros. No
   value is ever floating point. Prices are `priceTicks` or `fillPriceTicks` in
-  integer ticks; quantities are integer instrument units.
+  integer ticks; quantities are integer instrument units. Literal `0` is allowed
+  only for execution `leavesQuantity` and the `book:` resting count.
 - Enum values use the schema names: `side=Buy|Sell`, `liquidity=Maker|Taker`.
 
 ### Directives
@@ -114,4 +122,4 @@ does not exercise, so they appear only here.
 | Q-5 | `clientOrderId` uniqueness window | no ID is reused, so any window gives the same result | none | matching spec |
 | Q-10 | Self-trade behavior | not exercised; A and B are different clients | none | matching spec |
 | Q-11 | Client identity and session binding | `clientId` equals `from`/`to`; binding assumed | every line | gateway and logon design |
-| Format | This file format itself | as above | all | issue #11 when the parser is written; a format change updates this README and every fixture together |
+| Format | This file format itself | as above | all | implemented by issue #11; a format change updates the parser, this README and every fixture together |
