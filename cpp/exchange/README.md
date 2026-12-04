@@ -1,9 +1,10 @@
 # Exchange
 
-The exchange will hold the gateway, the matching engine and the market-data
-service (roadmap tasks 2–5). Only the single-symbol order book and the
-gateway's command validation exist so far. There is no engine process,
-market-data service, or transport connecting them yet.
+The exchange contains the single-symbol order book and gateway validation.
+Issue #16 connects them in the `local_exchange` process over separate client IPC
+routes. See [local trading](../../docs/local-trading.md) for the launch command,
+routing, deadlines, and failure behavior. The market-data service is future work;
+its wire contract is documented in [market data](../../docs/market-data.md).
 
 ## Order book (issue #9)
 

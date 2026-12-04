@@ -567,3 +567,84 @@ Not run: native x86-64 Ubuntu 24.04 (this run is aarch64), and GitHub Actions
 CI. The replace contract is not reviewed jointly yet (protocol.md section 12).
 No commits, pushes, remote edits or provisioned resources. This is functional
 verification, not a latency benchmark.
+
+## Issues #16 and #19 — 2026-12-03
+
+Implemented the local two-client IPC trading loop and separate schema-422
+aggregated market-data contract. The exchange delegates raw command frames to
+bound gateway sessions, invokes the existing transport-independent book, and
+flushes correlated replies to distinct client routes. The scripted trader reuses
+the issue-11 fixture client and its exact active deadline. The launcher isolates
+the native driver, bounds lifecycle operations, and retains diagnostics.
+
+Market-data codecs cover LevelUpdate, SnapshotBegin, SnapshotLevel and SnapshotEnd.
+Contract documentation defines command-boundary sequences, atomic batches and
+snapshots, gaps, duplicates, session changes and bounded recovery. A test-only
+reconstruction oracle exercises these rules and reconciles with the order book;
+no live market-data publisher or recovery service is claimed. Existing trading
+schema, matching and gateway implementation are unchanged. No dependencies or
+system packages were added and no generated source was edited.
+
+Environment: Ubuntu 26.04.1 LTS x86-64, GCC 15.2.0, CMake 4.2.3,
+OpenJDK 17.0.21.1, clang-format 18.1.8. No sanitizer overrides were used.
+
+| Command | Result |
+| --- | --- |
+| `bash scripts/format.sh --fix` | PASS; formatted handwritten additions during implementation |
+| `bash scripts/format.sh --check` | PASS, exit 0 |
+| `git diff --check` | PASS, exit 0 |
+| `bash -n scripts/local_trading.sh scripts/local_trading_concurrent.sh` | PASS, exit 0 |
+| `cmake --preset debug` | PASS, exit 0 |
+| `cmake --build --preset debug` | PASS, exit 0 |
+| `ctest --preset debug -L unit --no-tests=error` | PASS, 7/7 CTest targets |
+| `timeout --kill-after=5s 180s ctest --preset debug -L integration --no-tests=error` | PASS, 20/20, 29.27 seconds |
+| `cmake --preset release` | PASS, exit 0 |
+| `cmake --build --preset release` | PASS, exit 0 |
+| `ctest --preset release -L unit --no-tests=error` | PASS, 7/7 CTest targets |
+| `timeout --kill-after=5s 180s ctest --preset release -L integration --no-tests=error` | PASS, 20/20, 29.36 seconds |
+| `cmake --preset asan` | PASS, exit 0 |
+| `cmake --build --preset asan` | PASS, exit 0; HFT_SANITIZERS=ON |
+| `ctest --preset asan -L unit --no-tests=error` | PASS, 7/7 CTest targets |
+| `timeout --kill-after=5s 180s ctest --preset asan -L integration --no-tests=error` | PASS, 20/20, 29.83 seconds |
+
+Matrix stdout/stderr is retained in `build/issue16-19-{configure,build,unit,integration}-<preset>.log`.
+CTest and subprocess diagnostics remain under each preset's Testing/Temporary
+and logs directories. Negative cases pass only for the expected diagnostic and
+exit status; a watchdog kill is not accepted as success.
+
+The integration suite includes the reference scenario (three commands, five
+replies, empty final book), no driver/peer, wrong expected fill price, missing,
+duplicate and misrouted replies, malformed-session closure, route-bound identity
+rejection, malformed but correlatable command rejection, peer exit, and two
+concurrent isolated runs. Existing transport tests exercise real backpressure,
+bounded typed sends, deferred registration, raw frames and nonblocking polling.
+Unit coverage adds configuration validation, client deadline exposure, golden
+market-data bytes, malformed/compatibility frames, numeric limits, atomic book
+updates/snapshots, recovery overlap, sequence gaps, duplicates and session resets.
+
+An initial implementation pass found an enum exception mismatch and a retired
+session reused by a test. It also exposed a fault-peer readiness race and an
+incorrect multiline no-driver diagnostic assertion. These were corrected before
+the passing matrix above; no assertions or sanitizer checks were suppressed.
+
+Reference Ubuntu 24.04 validation remains blocked locally: `docker info --format
+'{{.ServerVersion}}'` exits 1 because Docker cannot connect to
+`unix:///home/anshshah527/.docker/desktop/docker.sock` (daemon unavailable).
+The existing Ubuntu 24.04 CI matrix discovers all additions through the existing
+unit/integration labels, but remote CI was not run. All changes remain local;
+no commit, push, provisioning, or package installation was performed.
+
+Fresh-tree verification additionally passed, with no dependency-source or JAR
+overrides:
+
+| Command | Result |
+| --- | --- |
+| `cmake --preset debug -B build/issue16-19-clean-debug` | PASS; fetched pinned Aeron/GoogleTest and SBE; configure 57.2 seconds |
+| `cmake --build build/issue16-19-clean-debug -j 4` | PASS; 270 build steps, both trading and market-data codec generation executed |
+| `ctest --test-dir build/issue16-19-clean-debug -L unit --output-on-failure --no-tests=error` | PASS, 7/7 |
+| `timeout --kill-after=5s 180s ctest --test-dir build/issue16-19-clean-debug -L integration --output-on-failure --no-tests=error` | PASS, 20/20, 29.53 seconds |
+
+Fresh-tree logs are `build/issue16-19-clean-{configure,build,unit,integration}.log`.
+Upstream Aeron reported its existing optional uuid_generate warning and used its
+fallback; no system package was installed. Fresh dependency acquisition was
+verified in debug; release and asan used their existing dependency caches.

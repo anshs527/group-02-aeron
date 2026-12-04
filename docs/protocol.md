@@ -845,3 +845,14 @@ Engine and gateway processing (issue #38); changing side or symbol; targeting
 by `orderId` (Q-9); and any "pending replace" state. The engine processes
 commands one at a time, so several replaces of one order are applied in arrival
 order, each to the state left by the previous command.
+
+## 15. Local routing and public market-data contracts
+
+Issue #16's [local trading loop](local-trading.md) binds clients 1 and 2 to
+separate command/event stream pairs and sends raw frames through gateway policy.
+The original single-pair adapter remains available. Deferred registration and
+nonblocking polling extend the adapter without changing schema 421.
+
+Issue #19 defines [aggregated market data](market-data.md) using separate schema
+422 version 1. These public level updates and snapshots do not enter OrderEvent
+or private event streams. Existing trading layouts and golden bytes are unchanged.

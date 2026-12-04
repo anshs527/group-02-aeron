@@ -16,10 +16,15 @@ Debug, Release, and ASan builds and all unit/IPC tests passed locally on Ubuntu
 [the verification record](docs/verification.md) for details and limits.
 No mocked transport stands in for Aeron.
 
-The matching engine, trading client, market-data service, workload generator,
-autonomous controller, monitoring, VM provisioning, and cloud deployment are
-planned only. See [architecture](docs/architecture.md), [protocol](docs/protocol.md),
-[measurement](docs/measurement.md), and the [ordered roadmap](docs/roadmap.md).
+The repository also includes a single-symbol order book, gateway validation,
+and a runnable [local trading loop](docs/local-trading.md). Run the reference
+sell, partial fill, and cancel scenario with `bash scripts/local_trading.sh build/debug`.
+The [aggregated market-data contract](docs/market-data.md) provides schema 422,
+validated codecs, and snapshot/recovery semantics. Live market-data publishing,
+workloads, the autonomous controller, monitoring, VM provisioning, and cloud
+deployment remain planned work. See [architecture](docs/architecture.md),
+[protocol](docs/protocol.md), [measurement](docs/measurement.md), and the
+[ordered roadmap](docs/roadmap.md).
 No project license has been selected; that is a team decision.
 
 ## Prerequisites

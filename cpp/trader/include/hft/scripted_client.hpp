@@ -84,6 +84,11 @@ class ScriptedClient {
     void on_event(std::uint32_t recipient, const OrderEvent& event, TimePoint now);
     void check_timeout(TimePoint now);
     void fail_send(const std::string& reason);
+    std::optional<TimePoint> deadline() const {
+        if (status_ == ScriptStatus::pending_send || status_ == ScriptStatus::awaiting_responses)
+            return deadline_;
+        return std::nullopt;
+    }
     ScriptStatus status() const { return status_; }
     const std::string& diagnostic() const { return diagnostic_; }
     const Scenario& scenario() const { return scenario_; }
