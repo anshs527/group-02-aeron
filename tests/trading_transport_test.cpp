@@ -237,4 +237,55 @@ TEST(TradingIpc, InvalidOptionsFailBeforeConnecting) {
     opts.event_stream = opts.command_stream;
     EXPECT_THROW((hft::TradingEndpoint(opts, hft::TradingRole::client)), std::invalid_argument);
 }
+TEST(TradingIpc, DeferredRegistrationNonblockingPollingAndRawGatewayFrames) {
+    const auto opts = options();
+    hft::TradingEndpoint client(opts, hft::TradingRole::client, hft::ConnectionMode::deferred);
+    hft::TradingEndpoint exchange(opts, hft::TradingRole::exchange, hft::ConnectionMode::deferred);
+    client.wait_ready(deadline());
+    exchange.wait_ready(deadline());
+    ASSERT_TRUE(client.ready());
+    ASSERT_TRUE(exchange.ready());
+    std::array<char, 1024> storage{};
+    EXPECT_EQ(exchange.poll_command_frame(storage), 0U);
+    EXPECT_FALSE(client.poll_event());
+    EXPECT_THROW(client.poll_command_frame(storage), std::logic_error);
+    EXPECT_THROW(exchange.poll_event(), std::logic_error);
+    client.send_command(order, deadline());
+    std::size_t length = 0;
+    const auto until = deadline();
+    while (!length && hft::Clock::now() < until)
+        length = exchange.poll_command_frame(storage);
+    ASSERT_GT(length, 0U);
+    EXPECT_EQ(hft::decode_command(std::span<char>(storage).first(length)),
+              hft::OrderCommand{order});
+    EXPECT_EQ(exchange.poll_command_frame(storage), 0U);
+    exchange.send_event(events[0], deadline());
+    std::optional<hft::OrderEvent> received;
+    while (!received && hft::Clock::now() < until)
+        received = client.poll_event();
+    ASSERT_TRUE(received);
+    EXPECT_EQ(*received, events[0]);
+    EXPECT_FALSE(client.poll_event());
+
+    const auto raw_opts = options();
+    RawPeer raw(raw_opts, false);
+    hft::TradingEndpoint raw_exchange(raw_opts, hft::TradingRole::exchange);
+    std::array<char, 1> malformed{};
+    raw.send(malformed);
+    length = 0;
+    const auto raw_until = deadline();
+    while (!length && hft::Clock::now() < raw_until)
+        length = raw_exchange.poll_command_frame(storage);
+    EXPECT_EQ(length, 1U); // Framing succeeds; the gateway, not transport, owns SBE rejection.
+}
+
+TEST(TradingIpc, DeferredReadinessHasDeadlineAndRejectsInvalidMode) {
+    const auto opts = options();
+    EXPECT_THROW((hft::TradingEndpoint(opts, hft::TradingRole::client,
+                                       static_cast<hft::ConnectionMode>(99))),
+                 std::invalid_argument);
+    hft::TradingEndpoint endpoint(opts, hft::TradingRole::client, hft::ConnectionMode::deferred);
+    EXPECT_FALSE(endpoint.ready());
+    EXPECT_THROW(endpoint.wait_ready(hft::Clock::now() + 20ms), std::runtime_error);
+}
 } // namespace

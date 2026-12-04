@@ -46,12 +46,31 @@ add_custom_command(OUTPUT ${codecs}
   COMMENT "Generating C++ codecs with SBE 1.35.0" VERBATIM)
 add_custom_target(sbe_codecs DEPENDS ${codecs})
 
+set(md_codecs)
+foreach(message IN ITEMS MessageHeader Side LevelUpdate SnapshotBegin SnapshotLevel SnapshotEnd)
+  list(APPEND md_codecs "${codec_dir}/hft_market_data_sbe/${message}.h")
+endforeach()
+add_custom_command(OUTPUT ${md_codecs}
+  COMMAND ${CMAKE_COMMAND} -E make_directory "${codec_dir}"
+  COMMAND "${Java_JAVA_EXECUTABLE}" --add-opens java.base/jdk.internal.misc=ALL-UNNAMED
+    -Dsbe.target.language=Cpp -Dsbe.output.dir=${codec_dir}
+    -Dsbe.validation.stop.on.error=true -Dsbe.validation.warnings.fatal=true
+    -jar "${HFT_SBE_JAR}" "${CMAKE_CURRENT_SOURCE_DIR}/schemas/market_data.xml"
+  DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/schemas/market_data.xml" "${HFT_SBE_JAR}"
+  COMMENT "Generating market-data C++ codecs with SBE 1.35.0" VERBATIM)
+add_custom_target(market_data_codecs DEPENDS ${md_codecs})
+
 # Shared between tools/tests; a real shared library, with no Aeron dependency.
 add_library(hft_common SHARED cpp/common/src/options.cpp cpp/common/src/protocol.cpp)
 add_dependencies(hft_common sbe_codecs)
 target_include_directories(hft_common PUBLIC cpp/common/include)
 target_include_directories(hft_common SYSTEM PUBLIC "${codec_dir}")
 hft_target(hft_common)
+
+add_library(hft_market_data STATIC cpp/common/src/market_data.cpp)
+add_dependencies(hft_market_data market_data_codecs)
+target_link_libraries(hft_market_data PUBLIC hft_common)
+hft_target(hft_market_data)
 
 add_library(hft_matching STATIC cpp/exchange/src/order_book.cpp)
 target_include_directories(hft_matching PUBLIC cpp/exchange/include)
@@ -73,6 +92,13 @@ target_include_directories(hft_scripted_client PUBLIC cpp/trader/include)
 target_link_libraries(hft_scripted_client PUBLIC hft_common)
 hft_target(hft_scripted_client)
 
+add_executable(local_exchange cpp/tools/local_exchange/main.cpp)
+target_link_libraries(local_exchange PRIVATE hft_transport hft_gateway hft_matching)
+hft_target(local_exchange)
+add_executable(scripted_trader cpp/tools/scripted_trader/main.cpp)
+target_link_libraries(scripted_trader PRIVATE hft_transport hft_scripted_client)
+hft_target(scripted_trader)
+
 foreach(role IN ITEMS ping pong)
   add_executable(aeron_${role} cpp/tools/aeron_${role}/main.cpp)
   target_link_libraries(aeron_${role} PRIVATE hft_transport)
@@ -83,6 +109,27 @@ set_target_properties(aeronmd_s PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BIN
 add_custom_target(hft_driver ALL DEPENDS aeronmd_s)
 
 if(BUILD_TESTING)
+  add_executable(hft_local_options_tests tests/local_trading_options_test.cpp)
+  target_link_libraries(hft_local_options_tests PRIVATE hft_transport GTest::gtest_main)
+  hft_target(hft_local_options_tests)
+  add_test(NAME local_trading_options COMMAND hft_local_options_tests)
+  set_tests_properties(local_trading_options PROPERTIES LABELS unit TIMEOUT 20)
+  add_executable(hft_market_data_tests tests/market_data_test.cpp)
+  target_link_libraries(hft_market_data_tests PRIVATE hft_market_data hft_matching GTest::gtest_main)
+  hft_target(hft_market_data_tests)
+  add_test(NAME market_data COMMAND hft_market_data_tests)
+  set_tests_properties(market_data PROPERTIES LABELS "unit;codec;market-data" TIMEOUT 20)
+  add_test(NAME local_trading_concurrent
+    COMMAND bash "${CMAKE_CURRENT_SOURCE_DIR}/scripts/local_trading_concurrent.sh" "${CMAKE_BINARY_DIR}")
+  set_tests_properties(local_trading_concurrent PROPERTIES LABELS integration TIMEOUT 55)
+  add_executable(local_trading_peer tests/local_trading_peer.cpp)
+  target_link_libraries(local_trading_peer PRIVATE hft_transport)
+  hft_target(local_trading_peer)
+  foreach(scenario IN ITEMS happy no-driver no-peer wrong-response missing-response session-closed identity-reject invalid-command peer-exit duplicate-response misrouted-response)
+    add_test(NAME local_trading_${scenario}
+      COMMAND bash "${CMAKE_CURRENT_SOURCE_DIR}/scripts/local_trading.sh" "${CMAKE_BINARY_DIR}" "${scenario}")
+    set_tests_properties(local_trading_${scenario} PROPERTIES LABELS integration TIMEOUT 50)
+  endforeach()
   add_executable(hft_unit_tests tests/common_test.cpp tests/protocol_test.cpp
     tests/order_protocol_test.cpp tests/trading_protocol_test.cpp)
   target_link_libraries(hft_unit_tests PRIVATE hft_common GTest::gtest_main)

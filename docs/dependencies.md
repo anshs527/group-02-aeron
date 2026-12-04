@@ -168,3 +168,13 @@ appear. Generation remains mandatory; an offline JAR and Java are still needed.
 
 Aeron and SBE retain their upstream licenses; GoogleTest retains its upstream
 license. These do not choose a license for the team's own code.
+
+## Trading loop and market-data contract (issues #16 and #19)
+
+These additions reuse the pins above without adding dependencies. CMake generates
+schema 421 trading codecs and schema 422 market-data codecs separately under
+`build/<preset>/generated`; handwritten market-data adapters link through
+`hft_market_data`. Both generators use the pinned SBE 1.35.0 JAR. Never edit the
+generated headers. Native-driver loop tests use the existing Aeron build and
+Bash/coreutils requirements. See [local trading](local-trading.md) and
+[market data](market-data.md) for usage and protocol semantics.

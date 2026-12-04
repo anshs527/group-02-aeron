@@ -1,0 +1,57 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<sbe:messageSchema xmlns:sbe="http://fixprotocol.io/2016/sbe" package="hft.market_data.sbe"
+    id="422" version="1" semanticVersion="0.1.0" byteOrder="littleEndian"
+    description="Single-symbol aggregated book contract; see docs/market-data.md">
+  <types>
+    <composite name="messageHeader">
+      <type name="blockLength" primitiveType="uint16"/>
+      <type name="templateId" primitiveType="uint16"/>
+      <type name="schemaId" primitiveType="uint16"/>
+      <type name="version" primitiveType="uint16"/>
+    </composite>
+    <type name="Identifier64" primitiveType="uint64" minValue="1" maxValue="18446744073709551614"/>
+    <type name="Identifier32" primitiveType="uint32" minValue="1" maxValue="4294967294"/>
+    <type name="Count32" primitiveType="uint32" minValue="0" maxValue="4294967294"/>
+    <type name="PriceTicks" primitiveType="int64" minValue="1" maxValue="9223372036854775807"/>
+    <type name="Quantity" primitiveType="uint64" minValue="1" maxValue="18446744073709551614"/>
+    <type name="QuantityOrZero" primitiveType="uint64" minValue="0" maxValue="18446744073709551614"/>
+    <type name="SequenceOrZero" primitiveType="uint64" minValue="0" maxValue="18446744073709551614"/>
+    <enum name="Side" encodingType="uint8">
+      <validValue name="Buy">1</validValue>
+      <validValue name="Sell">2</validValue>
+    </enum>
+  </types>
+  <sbe:message name="LevelUpdate" id="1" sinceVersion="1">
+    <field name="sessionId" id="1" type="Identifier64"/>
+    <field name="symbolId" id="2" type="Identifier32"/>
+    <field name="sequence" id="3" type="Identifier64"/>
+    <field name="updateIndex" id="4" type="Count32"/>
+    <field name="updateCount" id="5" type="Identifier32"/>
+    <field name="side" id="6" type="Side"/>
+    <field name="priceTicks" id="7" type="PriceTicks"/>
+    <field name="quantity" id="8" type="QuantityOrZero"/>
+  </sbe:message>
+  <sbe:message name="SnapshotBegin" id="2" sinceVersion="1">
+    <field name="sessionId" id="1" type="Identifier64"/>
+    <field name="symbolId" id="2" type="Identifier32"/>
+    <field name="snapshotId" id="3" type="Identifier64"/>
+    <field name="sequence" id="4" type="SequenceOrZero"/>
+    <field name="levelCount" id="5" type="Count32"/>
+  </sbe:message>
+  <sbe:message name="SnapshotLevel" id="3" sinceVersion="1">
+    <field name="sessionId" id="1" type="Identifier64"/>
+    <field name="symbolId" id="2" type="Identifier32"/>
+    <field name="snapshotId" id="3" type="Identifier64"/>
+    <field name="levelIndex" id="4" type="Count32"/>
+    <field name="side" id="5" type="Side"/>
+    <field name="priceTicks" id="6" type="PriceTicks"/>
+    <field name="quantity" id="7" type="Quantity"/>
+  </sbe:message>
+  <sbe:message name="SnapshotEnd" id="4" sinceVersion="1">
+    <field name="sessionId" id="1" type="Identifier64"/>
+    <field name="symbolId" id="2" type="Identifier32"/>
+    <field name="snapshotId" id="3" type="Identifier64"/>
+    <field name="sequence" id="4" type="SequenceOrZero"/>
+    <field name="levelCount" id="5" type="Count32"/>
+  </sbe:message>
+</sbe:messageSchema>

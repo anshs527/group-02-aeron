@@ -12,9 +12,10 @@ static_assert(aeron::NOT_CONNECTED == -1 && aeron::BACK_PRESSURED == -2 &&
               aeron::ADMIN_ACTION == -3 && aeron::PUBLICATION_CLOSED == -4 &&
               aeron::MAX_POSITION_EXCEEDED == -5);
 
-Endpoint::Endpoint(const Options& options, bool ping, std::size_t frame_limit)
+Endpoint::Endpoint(const Options& options, bool ping, std::size_t frame_limit, ConnectionMode mode)
     : frame_limit_(frame_limit) {
-    if (options.request_stream == options.response_stream || options.aeron_dir.empty() ||
+    if ((mode != ConnectionMode::wait && mode != ConnectionMode::deferred) ||
+        options.request_stream == options.response_stream || options.aeron_dir.empty() ||
         options.aeron_dir.front() != '/' || options.startup_timeout.count() <= 0 ||
         options.startup_timeout > std::chrono::milliseconds(60000) || frame_limit == 0 ||
         frame_limit > header_size + 65535) {
@@ -31,22 +32,27 @@ Endpoint::Endpoint(const Options& options, bool ping, std::size_t frame_limit)
         }
     });
     client_ = aeron::Aeron::connect(context);
-    const auto pub_id = client_->addPublication("aeron:ipc", ping ? options.request_stream
-                                                                  : options.response_stream);
-    const auto sub_id = client_->addSubscription("aeron:ipc", ping ? options.response_stream
-                                                                   : options.request_stream);
+    publication_id_ = client_->addPublication("aeron:ipc", ping ? options.request_stream
+                                                                : options.response_stream);
+    subscription_id_ = client_->addSubscription("aeron:ipc", ping ? options.response_stream
+                                                                  : options.request_stream);
+    if (mode == ConnectionMode::wait)
+        wait_ready(deadline);
+}
+
+bool Endpoint::ready() {
+    check();
+    if (!publication_)
+        publication_ = client_->findPublication(publication_id_);
+    if (!subscription_)
+        subscription_ = client_->findSubscription(subscription_id_);
+    return publication_ && subscription_ && publication_->isConnected() &&
+           subscription_->isConnected();
+}
+void Endpoint::wait_ready(Deadline deadline) {
     while (Clock::now() < deadline) {
-        check();
-        if (!publication_) {
-            publication_ = client_->findPublication(pub_id);
-        }
-        if (!subscription_) {
-            subscription_ = client_->findSubscription(sub_id);
-        }
-        if (publication_ && subscription_ && publication_->isConnected() &&
-            subscription_->isConnected()) {
+        if (ready())
             return;
-        }
         std::this_thread::sleep_for(std::chrono::milliseconds(1));
     }
     throw std::runtime_error("startup timeout waiting for driver/peer and both streams");
@@ -63,6 +69,8 @@ void Endpoint::check() {
 }
 
 void Endpoint::send(std::span<char> bytes, Deadline deadline) {
+    if (!publication_)
+        throw std::logic_error("endpoint not registered yet");
     if (bytes.empty() || bytes.size() > frame_limit_ ||
         bytes.size() > static_cast<std::size_t>(publication_->maxPayloadLength())) {
         throw std::invalid_argument("tool publication length outside supported frame size");
@@ -86,7 +94,10 @@ EchoFrame Endpoint::receive(Deadline deadline) {
     return frame;
 }
 
-std::size_t Endpoint::receive(std::span<char> frame, Deadline deadline) {
+std::size_t Endpoint::poll(std::span<char> frame) {
+    check();
+    if (!subscription_)
+        throw std::logic_error("endpoint not registered yet");
     std::size_t received = 0;
     bool invalid_length = false;
     // Never throw through the C client's callback. Validate/copy here, decode after poll.
@@ -103,19 +114,20 @@ std::size_t Endpoint::receive(std::span<char> frame, Deadline deadline) {
         std::memcpy(frame.data(), buffer.buffer() + offset, static_cast<std::size_t>(length));
         received = static_cast<std::size_t>(length);
     };
+    subscription_->poll(handler, 1);
+    if (invalid_length)
+        throw std::invalid_argument("invalid message length in Aeron fragment");
+    return received;
+}
+std::size_t Endpoint::receive(std::span<char> frame, Deadline deadline) {
     while (Clock::now() < deadline) {
-        check();
-        subscription_->poll(handler, 1);
-        if (invalid_length) {
-            throw std::invalid_argument("invalid message length in Aeron fragment");
-        }
-        if (received) {
-            return received;
-        }
+        if (const auto length = poll(frame))
+            return length;
         std::this_thread::yield();
     }
     throw std::runtime_error("response timeout waiting for complete message");
 }
+
 namespace {
 Options trading_options(const TradingOptions& input, TradingRole role) {
     if (role != TradingRole::client && role != TradingRole::exchange) {
@@ -129,9 +141,21 @@ Options trading_options(const TradingOptions& input, TradingRole role) {
     return result;
 }
 } // namespace
-TradingEndpoint::TradingEndpoint(const TradingOptions& options, TradingRole role)
-    : role_(role),
-      endpoint_(trading_options(options, role), role == TradingRole::client, header_size + 65535) {}
+TradingEndpoint::TradingEndpoint(const TradingOptions& options, TradingRole role,
+                                 ConnectionMode mode)
+    : role_(role), endpoint_(trading_options(options, role), role == TradingRole::client,
+                             header_size + 65535, mode) {}
+std::size_t TradingEndpoint::poll_command_frame(std::span<char> storage) {
+    require_role(TradingRole::exchange);
+    return endpoint_.poll(storage);
+}
+std::optional<OrderEvent> TradingEndpoint::poll_event() {
+    require_role(TradingRole::client);
+    const auto length = endpoint_.poll(storage_);
+    if (!length)
+        return std::nullopt;
+    return decode_event(std::span<char>(storage_).first(length));
+}
 void TradingEndpoint::require_role(TradingRole expected) const {
     if (role_ != expected) {
         throw std::logic_error("operation not permitted for trading endpoint role");

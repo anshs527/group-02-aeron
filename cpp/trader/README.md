@@ -2,8 +2,9 @@
 
 `hft_scripted_client` is a C++20 library for the deterministic acceptance
 scenario. It links to `hft_common`, with no Aeron or matching-engine dependency.
-There is no CLI. Live exchange wiring, process supervision, book-state checks,
-and native-driver acceptance testing belong to issue #17.
+Issue #16 adds the `scripted_trader` executable and local launcher; see
+[local trading](../../docs/local-trading.md). Broader end-to-end acceptance
+orchestration remains issue #17.
 
 ## Loading a scenario
 

@@ -390,4 +390,16 @@ TEST(ScriptedClient, RejectsInvalidTimeoutAndDeadlineOverflow) {
     boundary.check_timeout(ScriptedClient::TimePoint::max());
     EXPECT_EQ(boundary.status(), ScriptStatus::failed);
 }
+TEST(ScriptedClient, ExposesOnlyActiveStepDeadline) {
+    ScriptedClient client(scenario());
+    EXPECT_FALSE(client.deadline());
+    client.start(now, 100ms);
+    EXPECT_EQ(client.deadline(), now + 100ms);
+    client.mark_sent(now + 10ms);
+    EXPECT_EQ(client.deadline(), now + 100ms);
+    deliver(client, 0, 0, now + 20ms);
+    EXPECT_EQ(client.deadline(), now + 120ms);
+    client.fail_send("closed");
+    EXPECT_FALSE(client.deadline());
+}
 } // namespace
