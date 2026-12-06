@@ -648,3 +648,88 @@ Fresh-tree logs are `build/issue16-19-clean-{configure,build,unit,integration}.l
 Upstream Aeron reported its existing optional uuid_generate warning and used its
 fallback; no system package was installed. Fresh dependency acquisition was
 verified in debug; release and asan used their existing dependency caches.
+
+## Market-data publisher — 2026-12-06
+
+Implemented opt-in schema-422 incremental publication, immutable periodic
+snapshots, durable session reservation, and bounded publication failure. No schema,
+dependency pin, matching implementation, system package, or remote changes.
+
+Environment: Ubuntu 26.04.1 LTS x86-64, GCC/G++ 15.2.0, CMake 4.2.3, Ninja 1.13.2,
+clang-format 18.1.8, OpenJDK 17.0.21.1. This is correctness validation on the local
+host, not Ubuntu 24.04 validation or a latency/throughput benchmark.
+
+Executed from the repository root:
+
+```bash
+bash scripts/format.sh --fix
+bash scripts/format.sh --check
+bash -n scripts/market_data_ipc.sh
+
+cmake --preset debug
+cmake --build --preset debug
+ctest --preset debug --output-on-failure
+cmake --preset release
+cmake --build --preset release
+ctest --preset release --output-on-failure
+cmake --preset asan
+cmake --build --preset asan
+ctest --preset asan --output-on-failure
+
+cmake -S . -B build/md-codec-check -G Ninja -DBUILD_TESTING=OFF \
+  -DFETCHCONTENT_SOURCE_DIR_AERON_DEP="$PWD/build/debug/_deps/aeron_dep-src" \
+  -DHFT_SBE_JAR="$PWD/build/debug/_deps/sbe-all-1.35.0.jar"
+cmake --build build/md-codec-check --target sbe_codecs market_data_codecs
+
+diff -qr build/debug/generated/hft_sbe build/md-codec-check/generated/hft_sbe
+diff -qr build/debug/generated/hft_market_data_sbe build/md-codec-check/generated/hft_market_data_sbe
+git diff --check
+```
+
+| Check | Result |
+| --- | --- |
+| clang-format 18 check, shell syntax, diff whitespace | Passed |
+| Debug configure/build and complete CTest suite | 30/30 entries passed; 31.19 s |
+| Release configure/build and complete CTest suite | 30/30 entries passed; 31.31 s |
+| ASan/UBSan configure/build and complete CTest suite | 30/30 entries passed; 32.33 s |
+| Fresh trading and market-data codec generation | Both generation commands executed and passed |
+| Fresh codecs compared with Debug generated headers | Both trees identical |
+
+The complete suites include 9 unit entries and 21 native-driver integration
+entries. New publisher tests cover known order/fill/cancel scenarios, fixed-seed
+command-by-command engine reconciliation, coalescing and canonical order, taker
+limit versus execution price, rejection/no-change handling, capacity limits,
+malformed events, sequence/snapshot-ID exhaustion, session persistence and process
+locking, nonregular/malformed state, and filesystem startup failures. An isolated
+allocation-failure test exercises successful processing, snapshot capture/draining,
+and codec encoding with application allocations disabled.
+
+The market-data IPC executable runs five tests against the built **native C
+Media Driver**, including exact decoded incremental/snapshot frames, overlapping
+snapshot delivery and later updates, a real undrained-subscription backpressure
+condition, retry success after draining, deadline failure under continuing
+pressure, missing subscribers, a whole-snapshot deadline, permanent failure after
+partial publication, and the opt-in `local_exchange` flow with periodic snapshots.
+
+After strengthening exact snapshot-content assertions, rebuilt each preset and
+reran the affected tests using:
+
+```bash
+ctest --preset debug -R 'market_data|local_trading_options' --output-on-failure
+ctest --preset release -R 'market_data|local_trading_options' --output-on-failure
+ctest --preset asan -R 'market_data|local_trading_options' --output-on-failure
+```
+
+All three final focused runs passed **5/5 entries** (1.62 s / 1.60 s / 1.84 s).
+Full configure/build/test logs are local at `build/md-configure-<preset>.log`,
+`build/md-build-<preset>.log`, and `build/md-tests-<preset>.log`; final focused
+results are `build/md-final-focused-<preset>.log`. Codec logs are
+`build/md-codec-configure.log` and `build/md-codec-generation.log`; formatting is
+`build/md-format.log`. IPC launcher logs remain under each preset's
+`logs/market-data-ipc.*` directory. The fresh-codec source override was verified
+at the pinned Aeron commit `d800d60405738dc254eb47a6e0a14e4b86387981`;
+the existing GoogleTest checkout was also verified at its documented pin.
+
+No checks were blocked on this host. Ubuntu 24.04 reference-runtime validation
+remains outstanding; no claim of power-loss fault injection, production consumer
+recovery, transport durability, or performance acceptance is made.

@@ -178,3 +178,11 @@ schema 421 trading codecs and schema 422 market-data codecs separately under
 generated headers. Native-driver loop tests use the existing Aeron build and
 Bash/coreutils requirements. See [local trading](local-trading.md) and
 [market data](market-data.md) for usage and protocol semantics.
+
+## Market-data publisher
+
+The publisher adds no third-party dependencies or pin changes. Publication uses
+the existing pinned Aeron 1.48.0 C++ wrapper/native driver, schema 422 uses the
+existing SBE 1.35.0 generator, and tests use pinned GoogleTest. Persistent session
+reservation uses Linux/POSIX flock, open/read/write, fsync, and rename on a local
+persistent filesystem; no package installation or cloud service is required.

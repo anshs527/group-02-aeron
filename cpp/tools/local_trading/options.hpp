@@ -1,4 +1,5 @@
 #pragma once
+#include "hft/market_data.hpp"
 #include "hft/transport.hpp"
 #include <charconv>
 #include <chrono>
@@ -14,6 +15,10 @@ inline void stop(int) { stopping = 1; }
 struct Options {
     TradingOptions a, b;
     std::string fixture;
+    std::string md_session_state;
+    std::int32_t md_incremental_stream = 3001, md_snapshot_stream = 3002;
+    std::chrono::milliseconds md_snapshot_interval{1000};
+    md::PublisherLimits md_limits;
     std::chrono::milliseconds timeout{5000};
 };
 inline Options options(int argc, char** argv, bool trader) {
@@ -28,6 +33,8 @@ inline Options options(int argc, char** argv, bool trader) {
         const std::string value = argv[i + 1];
         if (key == "--aeron-dir")
             result.a.aeron_dir = result.b.aeron_dir = value;
+        else if (key == "--md-session-state" && !trader)
+            result.md_session_state = value;
         else if (key == "--fixture" && trader)
             result.fixture = value;
         else {
@@ -35,7 +42,19 @@ inline Options options(int argc, char** argv, bool trader) {
             auto [end, error] = std::from_chars(value.data(), value.data() + value.size(), n);
             if (error != std::errc{} || end != value.data() + value.size() || n <= 0)
                 throw std::invalid_argument("invalid option value " + key);
-            if (key == "--a-command")
+            if (key == "--md-incremental-stream" && !trader)
+                result.md_incremental_stream = n;
+            else if (key == "--md-snapshot-stream" && !trader)
+                result.md_snapshot_stream = n;
+            else if (key == "--md-snapshot-interval-ms" && !trader && n <= 60000)
+                result.md_snapshot_interval = std::chrono::milliseconds(n);
+            else if (key == "--md-max-orders" && !trader)
+                result.md_limits.orders = static_cast<std::size_t>(n);
+            else if (key == "--md-max-levels" && !trader)
+                result.md_limits.levels = static_cast<std::size_t>(n);
+            else if (key == "--md-max-updates" && !trader)
+                result.md_limits.updates = static_cast<std::size_t>(n);
+            else if (key == "--a-command")
                 result.a.command_stream = n;
             else if (key == "--a-event")
                 result.a.event_stream = n;
@@ -58,6 +77,16 @@ inline Options options(int argc, char** argv, bool trader) {
                  result.b.event_stream}
             .size() != 4)
         throw std::invalid_argument("all four streams must differ");
+    bool md_options = false;
+    for (const auto& key : seen)
+        md_options = md_options || key.starts_with("--md-");
+    if (md_options && (result.md_session_state.empty() || result.md_session_state.front() != '/'))
+        throw std::invalid_argument("market data requires absolute --md-session-state");
+    if (!result.md_session_state.empty() &&
+        std::set{result.a.command_stream, result.a.event_stream, result.b.command_stream,
+                 result.b.event_stream, result.md_incremental_stream, result.md_snapshot_stream}
+                .size() != 6)
+        throw std::invalid_argument("market-data and trading streams must all differ");
     return result;
 }
 inline void wait_ready(TradingEndpoint& a, TradingEndpoint& b, Deadline deadline) {

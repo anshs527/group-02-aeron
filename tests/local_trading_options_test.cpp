@@ -43,4 +43,36 @@ TEST(LocalTradingOptions, RejectsInvalidConfigurationBeforeConnecting) {
     EXPECT_THROW(parse({"tool", "--aeron-dir", "/tmp/test", "--aeron-dir", "/tmp/other"}),
                  std::invalid_argument);
 }
+TEST(LocalTradingOptions, MarketDataRequiresStateAndDistinctStreams) {
+    const auto opts =
+        parse({"exchange", "--aeron-dir", "/tmp/driver", "--md-session-state", "/tmp/state",
+               "--md-incremental-stream", "5001", "--md-snapshot-stream", "5002",
+               "--md-snapshot-interval-ms", "25", "--md-max-orders", "12", "--md-max-levels", "8",
+               "--md-max-updates", "16"});
+    EXPECT_EQ(opts.md_incremental_stream, 5001);
+    EXPECT_EQ(opts.md_snapshot_stream, 5002);
+    EXPECT_EQ(opts.md_snapshot_interval.count(), 25);
+    EXPECT_EQ(opts.md_limits.orders, 12U);
+    EXPECT_EQ(opts.md_limits.levels, 8U);
+    EXPECT_EQ(opts.md_limits.updates, 16U);
+    EXPECT_THROW(parse({"exchange", "--aeron-dir", "/tmp/driver", "--md-max-orders", "12"}),
+                 std::invalid_argument);
+    EXPECT_THROW(
+        parse({"exchange", "--aeron-dir", "/tmp/driver", "--md-session-state", "relative"}),
+        std::invalid_argument);
+    for (const auto* value : {"2001", "2002", "2003", "2004", "3002"})
+        EXPECT_THROW(parse({"exchange", "--aeron-dir", "/tmp/driver", "--md-session-state",
+                            "/tmp/state", "--md-incremental-stream", value}),
+                     std::invalid_argument);
+    for (const auto* key :
+         {"--md-max-orders", "--md-max-levels", "--md-max-updates", "--md-snapshot-interval-ms",
+          "--md-incremental-stream", "--md-snapshot-stream"})
+        EXPECT_THROW(parse({"exchange", "--aeron-dir", "/tmp/driver", "--md-session-state",
+                            "/tmp/state", key, "0"}),
+                     std::invalid_argument);
+    EXPECT_THROW(parse({"trader", "--aeron-dir", "/tmp/driver", "--fixture", "scenario",
+                        "--md-session-state", "/tmp/state"},
+                       true),
+                 std::invalid_argument);
+}
 } // namespace
