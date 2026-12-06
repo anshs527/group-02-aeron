@@ -733,3 +733,19 @@ the existing GoogleTest checkout was also verified at its documented pin.
 No checks were blocked on this host. Ubuntu 24.04 reference-runtime validation
 remains outstanding; no claim of power-loss fault injection, production consumer
 recovery, transport durability, or performance acceptance is made.
+
+### Publisher rejection regression
+
+Standalone OrderRejected events now leave market-data state unchanged regardless
+of the rejected symbol (including an absent symbol). Mixed rejection/event
+batches still fail the publisher. Unit coverage checks both cases, and a new
+opt-in native-driver exchange test receives an unknown-symbol private rejection
+before verifying the next valid order publishes feed sequence 1.
+
+`cmake --build --preset debug` passed. Then
+`ctest --preset debug -R 'market_data|^ipc_trading$' --output-on-failure`
+passed **5/5 CTest entries** (2.85 s), including publisher, allocation, codec/model,
+market-data IPC, and trading IPC tests. Formatting and `git diff --check` passed.
+Logs: `build/md-rejection-build-debug.log` and
+`build/md-rejection-tests-debug.log`. No environmental blockers encountered;
+Release/ASan suites were not rerun for this regression change.

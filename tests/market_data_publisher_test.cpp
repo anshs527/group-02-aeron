@@ -166,6 +166,34 @@ TEST(MarketDataPublisher, EmptyAndRejectedBatchesDoNotAdvanceSequence) {
     EXPECT_EQ(p.sequence(), 1U);
     p.drain_updates([](const Message&) {});
 }
+TEST(MarketDataPublisher, StandaloneRejectionsIgnoreSymbolButMixedBatchesFail) {
+    const OrderEvent accepted = OrderAccepted{1, 1, 1, 1, Side::buy, 100, 5};
+    for (const auto symbol : {std::optional<std::uint32_t>{1}, std::optional<std::uint32_t>{2},
+                              std::optional<std::uint32_t>{}}) {
+        const OrderEvent rejected =
+            OrderRejected{1, 99, symbol, RequestType::new_order, RejectReason::unknown_symbol};
+        Publisher p(1, 1);
+        p.process(std::span<const OrderEvent>(&rejected, 1));
+        EXPECT_FALSE(p.failed());
+        EXPECT_EQ(p.sequence(), 0U);
+        bool emitted = false;
+        p.drain_updates([&](const Message&) { emitted = true; });
+        EXPECT_FALSE(emitted);
+        p.process(std::span<const OrderEvent>(&accepted, 1));
+        p.drain_updates([&](const Message& m) {
+            emitted = true;
+            EXPECT_EQ(m, (Message{LevelUpdate{1, 1, 1, 0, 1, Side::buy, 100, 5}}));
+        });
+        EXPECT_TRUE(emitted);
+        for (const auto& batch : {std::array<OrderEvent, 2>{rejected, accepted},
+                                  std::array<OrderEvent, 2>{accepted, rejected},
+                                  std::array<OrderEvent, 2>{rejected, rejected}}) {
+            Publisher mixed(1, 1);
+            EXPECT_THROW(mixed.process(batch), std::runtime_error);
+            EXPECT_TRUE(mixed.failed());
+        }
+    }
+}
 TEST(MarketDataPublisher, LimitsAndInconsistentEventsPermanentlyFailFeed) {
     const std::array<OrderEvent, 1> first{OrderAccepted{1, 1, 1, 1, Side::buy, 100, 5}};
     const std::array<OrderEvent, 1> second{OrderAccepted{1, 2, 2, 1, Side::buy, 99, 5}};

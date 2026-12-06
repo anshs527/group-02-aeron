@@ -269,7 +269,7 @@ class Child {
         std::filesystem::remove_all(runtime);
     }
 };
-TEST(MarketDataIpc, LocalExchangeOptInInitialAndPeriodicSnapshots) {
+void local_exchange_scenario(bool reject_unknown_symbol) {
     Child child;
     TradingOptions options;
     options.aeron_dir = directory();
@@ -301,9 +301,18 @@ TEST(MarketDataIpc, LocalExchangeOptInInitialAndPeriodicSnapshots) {
     model.accept(snapshots.receive());
     model.accept(snapshots.receive());
     EXPECT_TRUE(model.synchronized);
+    if (reject_unknown_symbol) {
+        a.send_command(NewOrder{1, 99, 2, Side::sell, 100, 10}, deadline());
+        EXPECT_EQ(a.receive_event(deadline()),
+                  (OrderEvent{OrderRejected{1, 99, 2, RequestType::new_order,
+                                            RejectReason::unknown_symbol}}));
+        EXPECT_FALSE(updates.poll());
+    }
     a.send_command(NewOrder{1, 1, 1, Side::sell, 100, 10}, deadline());
     EXPECT_TRUE(std::holds_alternative<OrderAccepted>(a.receive_event(deadline())));
-    model.accept(updates.receive());
+    const auto first_update = updates.receive();
+    EXPECT_EQ(first_update, (Message{LevelUpdate{1, 1, 1, 0, 1, Side::sell, 100, 10}}));
+    model.accept(first_update);
     b.send_command(NewOrder{2, 1, 1, Side::buy, 100, 4}, deadline());
     EXPECT_TRUE(std::holds_alternative<OrderAccepted>(b.receive_event(deadline())));
     EXPECT_TRUE(std::holds_alternative<OrderExecuted>(b.receive_event(deadline())));
@@ -343,5 +352,11 @@ TEST(MarketDataIpc, LocalExchangeOptInInitialAndPeriodicSnapshots) {
     child.pid = -1;
     EXPECT_TRUE(WIFEXITED(status));
     EXPECT_EQ(WEXITSTATUS(status), 0);
+}
+TEST(MarketDataIpc, LocalExchangeOptInInitialAndPeriodicSnapshots) {
+    local_exchange_scenario(false);
+}
+TEST(MarketDataIpc, LocalExchangeOptInUnknownSymbolRejectionKeepsFeedHealthy) {
+    local_exchange_scenario(true);
 }
 } // namespace

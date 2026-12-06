@@ -53,8 +53,8 @@ void Publisher::process(std::span<const OrderEvent> events) {
 void Publisher::apply(std::span<const OrderEvent> events) {
     if (events.empty())
         return;
-    if (const auto* reject = std::get_if<OrderRejected>(&events.front())) {
-        require(events.size() == 1 && reject->symbol_id == symbol_);
+    if (std::holds_alternative<OrderRejected>(events.front())) {
+        require(events.size() == 1);
         return;
     }
     const auto* accepted = std::get_if<OrderAccepted>(&events.front());
