@@ -5,6 +5,12 @@
 #include <variant>
 
 namespace hft::md {
+struct PublisherLimits {
+    std::size_t orders = 65536;
+    std::size_t levels = 4096;
+    std::size_t updates = 8192;
+};
+
 inline constexpr std::uint16_t schema_id = 422;
 inline constexpr std::uint16_t schema_version = 1;
 struct LevelUpdate {
