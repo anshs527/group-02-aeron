@@ -3,6 +3,7 @@
 #include <charconv>
 #include <chrono>
 #include <csignal>
+#include <cstddef>
 #include <set>
 #include <stdexcept>
 #include <string>
@@ -13,7 +14,8 @@ inline volatile std::sig_atomic_t stopping = 0;
 inline void stop(int) { stopping = 1; }
 struct Options {
     TradingOptions a, b;
-    std::string fixture;
+    std::string fixture;             // required by the trader; optional exchange book check
+    std::size_t stop_after_step = 0; // trader-only test hook; 0 disables it
     std::chrono::milliseconds timeout{5000};
 };
 inline Options options(int argc, char** argv, bool trader) {
@@ -28,7 +30,7 @@ inline Options options(int argc, char** argv, bool trader) {
         const std::string value = argv[i + 1];
         if (key == "--aeron-dir")
             result.a.aeron_dir = result.b.aeron_dir = value;
-        else if (key == "--fixture" && trader)
+        else if (key == "--fixture")
             result.fixture = value;
         else {
             std::int32_t n{};
@@ -43,6 +45,8 @@ inline Options options(int argc, char** argv, bool trader) {
                 result.b.command_stream = n;
             else if (key == "--b-event")
                 result.b.event_stream = n;
+            else if (key == "--stop-after-step" && trader)
+                result.stop_after_step = static_cast<std::size_t>(n);
             else if (key == "--timeout-ms" && n <= 60000)
                 result.timeout = std::chrono::milliseconds(n);
             else if (key == "--startup-timeout-ms" && n <= 60000)

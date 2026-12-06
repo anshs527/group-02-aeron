@@ -8,8 +8,10 @@ an end-to-end test can encode the same commands as frames. Golden SBE frames
 stay in `tests/order_protocol_test.cpp`.
 
 Issue #11 provides `hft_scripted_client`: a strict parser and transport-independent
-client state machine. Its deterministic unit tests read this fixture. Issue #17
-will run it against the live exchange and verify actual book state. See the
+client state machine. Its deterministic unit tests read this fixture. Issues #16
+and #17 run it against the live exchange over Aeron IPC: the trader checks every
+response, and the exchange (`local_exchange --fixture`) compares its live book
+with each step's `book:`/`resting:` lines after that step's command. See the
 [client interface](../../../cpp/trader/README.md).
 
 The parser accepts schema 421 versions 1 and 2 for NewOrder, CancelOrder,

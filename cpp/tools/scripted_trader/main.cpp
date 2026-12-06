@@ -20,6 +20,8 @@ int main(int argc, char** argv) {
                 if (response.recipient < 1 || response.recipient > 2)
                     throw std::invalid_argument("unknown expected recipient");
         }
+        if (config.stop_after_step >= client.scenario().steps().size())
+            throw std::invalid_argument("--stop-after-step must precede the last step");
         std::signal(SIGINT, hft::local::stop);
         std::signal(SIGTERM, hft::local::stop);
         hft::TradingEndpoint a(config.a, hft::TradingRole::client, hft::ConnectionMode::deferred);
@@ -32,6 +34,14 @@ int main(int argc, char** argv) {
         while (!hft::local::stopping && client.status() != hft::ScriptStatus::complete &&
                client.status() != hft::ScriptStatus::failed) {
             client.check_timeout(hft::Clock::now());
+            // Test hook (exchange-crash): once step N's gate is met, report it and stop
+            // this process so the launcher can kill the exchange before step N+1 is sent.
+            if (config.stop_after_step != 0 &&
+                client.pending_command() ==
+                    &client.scenario().steps()[config.stop_after_step].command) {
+                std::cout << "TRADER STEP " << config.stop_after_step << " DONE\n" << std::flush;
+                std::raise(SIGSTOP);
+            }
             if (const auto* command = client.pending_command()) {
                 try {
                     routes[command->sender - 1]->send_command(command->message, *client.deadline());

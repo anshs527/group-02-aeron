@@ -648,3 +648,43 @@ Fresh-tree logs are `build/issue16-19-clean-{configure,build,unit,integration}.l
 Upstream Aeron reported its existing optional uuid_generate warning and used its
 fallback; no system package was installed. Fresh dependency acquisition was
 verified in debug; release and asan used their existing dependency caches.
+
+## Issue #17: live book check and crash scenario (2026-12-06)
+
+Host: Ubuntu 24.04.1 LTS under WSL2 (kernel `5.15.167.4-microsoft-standard-WSL2`),
+22 logical CPUs, GCC 13.3.0, CMake 3.31.6, clang-format 18.1.3. Changes are
+local only: no commit, push, provisioning or package installation.
+
+Change: `local_exchange --fixture` compares the live book with each step's
+`book:`/`resting:` lines after every command; the launcher derives expected counts
+from the fixture and adds `wrong-book` and `exchange-crash`. `exchange-crash`
+needed a deterministic kill point, because the trader printed no per-step marker
+and the rest of the scenario finishes in about a millisecond, so killing on a log
+line alone would race. `scripted_trader` therefore gained the opt-in test hook
+`--stop-after-step N` (prints `TRADER STEP N DONE`, then SIGSTOPs itself). The
+scripted-client library, protocol, schema, matching engine and CI workflow are
+unchanged.
+
+| Command | Result |
+| --- | --- |
+| `bash scripts/format.sh --check` | PASS, exit 0 (first run flagged the new code; fixed with clang-format-18 on the touched files) |
+| `git diff --check`, `bash -n scripts/local_trading.sh` | PASS, exit 0 |
+| `cmake --build --preset debug` | PASS, exit 0 |
+| `ctest --preset debug -L unit --no-tests=error` | PASS, 7/7 |
+| `timeout --kill-after=5s 180s ctest --preset debug -L integration --no-tests=error` | PASS, 22/22, 37.99 s (happy 0.59 s, wrong-book 5.42 s, exchange-crash 5.51 s) |
+| `for i in 1 2 3 4 5; do ctest --preset debug -R 'local_trading_' --no-tests=error \|\| break; done` | PASS, 15/15 in each of 5 iterations |
+| `cmake --preset release`, `cmake --build --preset release` | PASS, exit 0 (configure 634.7 s; one transient `curl 56` fetch error, then the dependency fetch succeeded) |
+| `ctest --preset release -L unit --no-tests=error` | PASS, 7/7 |
+| `timeout --kill-after=5s 180s ctest --preset release -L integration --no-tests=error` | PASS, 22/22, 35.73 s |
+| `cmake --preset asan`, `cmake --build --preset asan` | PASS, exit 0 |
+| `ctest --preset asan -L unit --no-tests=error` | PASS, 7/7 |
+| `timeout --kill-after=5s 180s ctest --preset asan -L integration --no-tests=error` | PASS, 22/22, 35.59 s |
+
+Direct launcher runs confirmed the diagnostics: happy prints `EXCHANGE BOOK OK
+steps=3`; wrong-book prints `EXCHANGE FAILED: book mismatch step=2 fixture line=35
+expected=...leavesQuantity=5 actual=...leavesQuantity=6` and the trader fails with
+a step-2 timeout; exchange-crash shows `TRADER STEP 1 DONE`, the exchange exits
+137 (SIGKILL), and the trader fails with `step 2: timeout`. wrong-book and
+exchange-crash each take about 5 s because they wait out the trader's 5 s step
+timeout. The 5x repeat loop was run for debug only. Remote Ubuntu 24.04 CI was
+not run.
