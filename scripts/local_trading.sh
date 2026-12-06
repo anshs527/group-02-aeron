@@ -114,13 +114,13 @@ status=0; wait "$trader" || status=$?
 case "$scenario" in
   wrong-book)
     [[ $status == 1 ]] || exit 1
-    grep -q 'TRADER FAILED:.*timeout' "$logs/trader.log"
+    grep -q 'TRADER FAILED:.*step 2: timeout' "$logs/trader.log"
     status=0; wait "$exchange" || status=$?
     [[ $status == 1 ]] || exit 1
     grep -q '^EXCHANGE FAILED:.*book mismatch step=2 ' "$logs/exchange.log" ;;
   exchange-crash)
     [[ $status == 1 ]] || exit 1
-    grep -q 'TRADER FAILED:.*timeout' "$logs/trader.log"
+    grep -q 'TRADER FAILED:.*step 2: timeout' "$logs/trader.log"
     if grep -q '^EXCHANGE STOP' "$logs/exchange.log"; then echo 'exchange-crash: exchange stopped normally' >&2; exit 1; fi ;;
   wrong-response)
     [[ $status == 1 ]] || exit 1
