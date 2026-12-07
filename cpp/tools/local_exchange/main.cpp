@@ -141,7 +141,22 @@ int main(int argc, char** argv) {
                         std::visit([](const auto& e) { return e.client_id; }, event);
                     if (recipient < 1 || recipient > 2)
                         throw std::runtime_error("unknown event recipient");
-                    routes[recipient - 1]->send_event(event, deadline);
+                    try {
+                        routes[recipient - 1]->send_event(event, deadline);
+                    } catch (const std::exception& error) {
+                        const auto frame = std::span<char>(storage).first(length);
+                        const auto id =
+                            outcome.reject
+                                ? outcome.reject->client_order_id
+                                : std::visit(
+                                      [](const auto& command) { return command.client_order_id; },
+                                      hft::decode_command(frame));
+                        throw std::runtime_error(
+                            std::string(error.what()) +
+                            " sending event to clientId=" + std::to_string(recipient) +
+                            " for command clientId=" + std::to_string(route + 1) +
+                            " clientOrderId=" + std::to_string(id));
+                    }
                     ++sent;
                 }
                 idle_deadline = hft::Clock::now() + config.timeout;

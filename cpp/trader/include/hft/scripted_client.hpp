@@ -83,6 +83,7 @@ class ScriptedClient {
     // recipient identifies the delivery route independently of event.client_id.
     void on_event(std::uint32_t recipient, const OrderEvent& event, TimePoint now);
     void check_timeout(TimePoint now);
+    std::string command_progress() const;
     void fail_send(const std::string& reason);
     std::optional<TimePoint> deadline() const {
         if (status_ == ScriptStatus::pending_send || status_ == ScriptStatus::awaiting_responses)
@@ -100,6 +101,7 @@ class ScriptedClient {
     ScriptStatus status_ = ScriptStatus::not_started;
     std::size_t step_ = 0;
     std::vector<unsigned char> received_;
+    bool published_ = false;
     Clock::duration timeout_{};
     TimePoint deadline_{};
     std::string diagnostic_;

@@ -749,3 +749,32 @@ market-data IPC, and trading IPC tests. Formatting and `git diff --check` passed
 Logs: `build/md-rejection-build-debug.log` and
 `build/md-rejection-tests-debug.log`. No environmental blockers encountered;
 Release/ASan suites were not rerun for this regression change.
+
+## Trading failure tests (issue #18)
+
+Verified on Ubuntu 26.04.1 LTS (x86-64) using GCC 15.2.0, CMake 4.2.3, and
+clang-format 18. Ubuntu 24.04 LTS reference-runtime validation remains open.
+
+| Preset | Configure and build | CTest unit | CTest native-driver integration |
+| --- | --- | --- | --- |
+| Debug | Passed | 9/9 | 26/26 |
+| Release | Passed | 9/9 | 26/26 |
+| ASan | Passed | 9/9 | 26/26 |
+
+Ran `cmake --preset <preset>`, `cmake --build --preset <preset> --parallel 2`,
+and `ctest --preset <preset> -L <unit or integration> --output-on-failure --no-tests=error`
+with two parallel jobs for integration. The reference scenario reconciled three
+commands, five events, and an empty book on every preset. New cases covered
+disconnect after the peer received the command, duplicate command rejection,
+an isolated restart, recovery after a full event publication window, and a
+stalled event consumer whose command-specific publication timed out.
+
+`bash scripts/format.sh --check`, `bash -n scripts/local_trading.sh`, and
+`git diff --check` passed. SBE 1.35.0 generated both schemas into a fresh
+`build/issue18-codecs.*` directory with the CMake validation flags.
+
+The sandbox denied the Aeron driver's IPv4 datagram socket probe with
+`Operation not permitted`. It also caused LeakSanitizer to fail during process
+inspection after the ASan unit assertions ran. Native-driver integration and
+ASan unit reruns with sandbox restrictions lifted passed as shown above.
+Per-process IPC logs are under each preset's `logs/` directory.

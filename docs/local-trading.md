@@ -95,10 +95,44 @@ not in normal polling or matching paths.
 The existing order book allocates internally; this correctness demo is not a
 claim of allocation-free end-to-end operation or a performance benchmark.
 
+## Command sequencing and recovery
+
+Each command route is consumed in IPC publication order. Across routes, the
+exchange alternates its first poll and processes commands serially in the
+order polled. It publishes the complete event batch before processing the
+next command. The scripted trader advances only after every expected reply
+for the current command has arrived. There is no global client sequence number
+or defined order between the two clients' submissions.
+
+For commands that reach the order book, request IDs share one namespace per
+client for the lifetime of the exchange process. A duplicate yields a
+correlated `DuplicateClientOrderId` rejection. The original order remains
+eligible for matching or cancellation. A gateway rejection can occur before
+the book's duplicate check. See [matching rules](matching-rules.md)
+for the order-book rules.
+
+For an interrupted step, retain the trader failure line and the client and
+command IDs. `unpublished` means the current publication never succeeded.
+`unknown` means Aeron accepted the publication and the trader observed no
+matching acknowledgment. `acknowledged-incomplete` means the trader observed
+an acknowledgment and still lacks expected events. The line lists matched
+and missing fixture references by recipient. An exchange publication error
+also reports the command whose reply batch stopped. A missing reply can
+follow an already-applied command.
+
+To start a clean private trading session, stop and reap the old trader, exchange,
+and driver, keeping their logs. Start a new driver in a fresh directory, then
+start both endpoints against that directory and wait for all routes to be
+ready. The exchange starts with an empty book and fresh request-ID history.
+Treat each new submission as a separate trading decision. Old commands,
+resting orders, and unresolved outcomes cannot be recovered from the new
+exchange. The restart case runs this procedure with market data disabled.
+
 ## Tests
 
 CTest registers the reference scenario, no driver/peer, wrong fixture response,
 missing/duplicate/misrouted replies, malformed-session closure, identity rejection,
+<<<<<<< Updated upstream
 peer exit, wrong book, exchange crash, and simultaneous isolated runs under the
 integration label. The reference scenario derives its expected counts from the
 fixture's `step:`, `cmd:` and `expect:` lines and requires `EXCHANGE BOOK OK`.
@@ -113,6 +147,17 @@ cases require an expected diagnostic and exit code; watchdog kills are failures.
 Existing adapter tests cover real backpressure and now also deferred readiness,
 raw polling and typed nonblocking polling. Unit tests cover the client's deadline
 accessor.
+=======
+peer exit, disconnect after receipt, duplicate commands, a clean restart,
+slow and stalled event consumers, and simultaneous isolated runs under the
+integration label. Negative
+cases require an expected diagnostic and exit code; watchdog kills are failures.
+Existing adapter tests cover real backpressure and now also deferred readiness,
+raw polling and typed nonblocking polling. Unit tests cover the client's deadline
+accessor. The slow-consumer cases exhaust the event publication window before draining
+or waiting for the exchange deadline. The stalled case verifies the command
+ID on the exchange's publication timeout.
+>>>>>>> Stashed changes
 
 ```bash
 ctest --preset debug -L unit --no-tests=error
