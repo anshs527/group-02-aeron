@@ -152,7 +152,7 @@ if(BUILD_TESTING)
   add_executable(local_trading_peer tests/local_trading_peer.cpp)
   target_link_libraries(local_trading_peer PRIVATE hft_transport)
   hft_target(local_trading_peer)
-  foreach(scenario IN ITEMS happy no-driver no-peer wrong-response missing-response session-closed identity-reject invalid-command peer-exit duplicate-response misrouted-response)
+  foreach(scenario IN ITEMS happy no-driver no-peer wrong-response missing-response session-closed identity-reject invalid-command peer-exit duplicate-response misrouted-response wrong-book exchange-crash)
     add_test(NAME local_trading_${scenario}
       COMMAND bash "${CMAKE_CURRENT_SOURCE_DIR}/scripts/local_trading.sh" "${CMAKE_BINARY_DIR}" "${scenario}")
     set_tests_properties(local_trading_${scenario} PROPERTIES LABELS integration TIMEOUT 50)

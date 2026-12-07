@@ -45,14 +45,35 @@ recipients using route identity, and checks all fixture fields and gates. It use
 the ScriptedClient's active absolute deadline for submission and reply checks.
 It also polls for queued duplicates for 100 ms after completion; this does not
 promise detection of arbitrarily late traffic. The default scenario must report
-three commands, five replies, and an empty final exchange book.
+the fixture's command and reply counts (three and five), and an empty final
+exchange book.
+
+## Live book check (issue #17)
+
+`local_exchange` accepts an optional `--fixture`. With it, the exchange parses the
+fixture before transport setup and, after each processed command (before that
+command's events are sent), compares the live book with that step's `book:` and
+`resting:` lines. Step k has exactly one command, so command k must leave step
+k's book. Each side is compared in priority order, field by field (side,
+priceTicks, orderId, clientId, clientOrderId, leavesQuantity). A mismatch fails
+with `EXCHANGE FAILED: book mismatch step=k fixture line=N expected=... actual=...`;
+a command beyond the fixture's steps, or fewer commands than steps at shutdown,
+also fails. A complete run prints `EXCHANGE BOOK OK steps=3` on stop. Without
+`--fixture` none of this runs: no parsing, no per-command comparison, no output.
+With it, `OrderBook::resting` allocates per command; this is a correctness check,
+not a measured path. Cross-client event order (Q-8) is still not checked end to
+end; see the fixture README.
 
 ## Deadlines and cleanup
 
 Executables accept paired options:
 `--aeron-dir`, `--a-command`, `--a-event`, `--b-command`, `--b-event`,
 `--startup-timeout-ms` (default 10000), and `--timeout-ms` (default 5000).
-The trader additionally requires `--fixture`. Timeouts must be 1..60000 ms.
+The trader additionally requires `--fixture`; the exchange accepts it optionally
+for the live book check. The trader also accepts a test hook,
+`--stop-after-step N` (N less than the step count): once step N's gate is met it
+prints `TRADER STEP N DONE` and stops itself with SIGSTOP until continued.
+Timeouts must be 1..60000 ms.
 The exchange's operation timeout bounds a complete event batch and idle waiting;
 the trader uses one fixed deadline per step, covering sends and replies.
 
@@ -78,11 +99,20 @@ claim of allocation-free end-to-end operation or a performance benchmark.
 
 CTest registers the reference scenario, no driver/peer, wrong fixture response,
 missing/duplicate/misrouted replies, malformed-session closure, identity rejection,
-peer exit, and simultaneous isolated runs under the integration label. Negative
+peer exit, wrong book, exchange crash, and simultaneous isolated runs under the
+integration label. The reference scenario derives its expected counts from the
+fixture's `step:`, `cmd:` and `expect:` lines and requires `EXCHANGE BOOK OK`.
+`wrong-book` gives only the exchange a fixture copy whose step-2 `resting:` line
+says `leavesQuantity=5` (setup fails unless exactly one line changed); the
+exchange must exit 1 with `book mismatch step=2` and the trader must time out.
+`exchange-crash` runs the trader with `--stop-after-step 1`, waits up to 10 s
+for the marker and stopped state (failing without killing anything if it never
+appears), SIGKILLs the exchange, requires exit status 137, then continues the
+trader, which must fail with a step-2 timeout. Negative
 cases require an expected diagnostic and exit code; watchdog kills are failures.
 Existing adapter tests cover real backpressure and now also deferred readiness,
 raw polling and typed nonblocking polling. Unit tests cover the client's deadline
-accessor. Broader acceptance automation remains issue #17.
+accessor.
 
 ```bash
 ctest --preset debug -L unit --no-tests=error

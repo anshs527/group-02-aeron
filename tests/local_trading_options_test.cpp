@@ -24,6 +24,15 @@ TEST(LocalTradingOptions, ExplicitRoutesAndDefaults) {
     EXPECT_EQ(trader.timeout.count(), 123);
     EXPECT_EQ(trader.a.startup_timeout.count(), 456);
     EXPECT_EQ(trader.b.startup_timeout.count(), 456);
+    EXPECT_EQ(trader.stop_after_step, 0U);
+    EXPECT_TRUE(options.fixture.empty());
+    const auto checked = parse({"exchange", "--aeron-dir", "/tmp/test", "--fixture", "book.txt"});
+    EXPECT_EQ(checked.fixture, "book.txt");
+    EXPECT_EQ(parse({"trader", "--aeron-dir", "/tmp/test", "--fixture", "scenario.txt",
+                     "--stop-after-step", "1"},
+                    true)
+                  .stop_after_step,
+              1U);
 }
 TEST(LocalTradingOptions, RejectsInvalidConfigurationBeforeConnecting) {
     EXPECT_THROW(parse({"tool"}), std::invalid_argument);
@@ -41,6 +50,12 @@ TEST(LocalTradingOptions, RejectsInvalidConfigurationBeforeConnecting) {
     EXPECT_THROW(parse({"tool", "--aeron-dir", "/tmp/test", "--b-command", "2002"}),
                  std::invalid_argument);
     EXPECT_THROW(parse({"tool", "--aeron-dir", "/tmp/test", "--aeron-dir", "/tmp/other"}),
+                 std::invalid_argument);
+    EXPECT_THROW(parse({"exchange", "--aeron-dir", "/tmp/test", "--stop-after-step", "1"}),
+                 std::invalid_argument);
+    EXPECT_THROW(parse({"trader", "--aeron-dir", "/tmp/test", "--fixture", "scenario.txt",
+                        "--stop-after-step", "0"},
+                       true),
                  std::invalid_argument);
 }
 TEST(LocalTradingOptions, MarketDataRequiresStateAndDistinctStreams) {

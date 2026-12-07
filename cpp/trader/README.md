@@ -3,8 +3,8 @@
 `hft_scripted_client` is a C++20 library for the deterministic acceptance
 scenario. It links to `hft_common`, with no Aeron or matching-engine dependency.
 Issue #16 adds the `scripted_trader` executable and local launcher; see
-[local trading](../../docs/local-trading.md). Broader end-to-end acceptance
-orchestration remains issue #17.
+[local trading](../../docs/local-trading.md). Issue #17 adds the live book check
+in `local_exchange --fixture` and the wrong-book and exchange-crash scenarios.
 
 ## Loading a scenario
 
@@ -25,8 +25,9 @@ Zero is allowed for execution leaves and book resting counts only.
 
 `requires:` metadata retains pending-review assumptions; `pending=` references
 must resolve. Parsing does not approve those decisions. Book snapshots and
-source lines are retained for a later runner; this client does not observe or
-verify the exchange book. The supplied fixture assumes a fresh engine with
+source lines are retained for other consumers; this client does not observe or
+verify the exchange book. `local_exchange --fixture` reuses this parser to check
+the live book after each command (issue #17). The supplied fixture assumes a fresh engine with
 order/trade IDs starting at 1 and valid symbol 1 configuration.
 
 ## Driving the client

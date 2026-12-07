@@ -4,6 +4,7 @@
 #include <charconv>
 #include <chrono>
 #include <csignal>
+#include <cstddef>
 #include <set>
 #include <stdexcept>
 #include <string>
@@ -62,6 +63,8 @@ inline Options options(int argc, char** argv, bool trader) {
                 result.b.command_stream = n;
             else if (key == "--b-event")
                 result.b.event_stream = n;
+            else if (key == "--stop-after-step" && trader)
+                result.stop_after_step = static_cast<std::size_t>(n);
             else if (key == "--timeout-ms" && n <= 60000)
                 result.timeout = std::chrono::milliseconds(n);
             else if (key == "--startup-timeout-ms" && n <= 60000)
