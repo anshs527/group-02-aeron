@@ -1,8 +1,9 @@
 # Aggregated market-data contract (issue #19)
 
 Schema **422**, version **1**, namespace `hft.market_data.sbe`, is separate from
-private trading schema 421. This implements the wire contract and validated
-C++ codecs, not a live publisher, consumer, snapshot server, or recovery service.
+private trading schema 421. The wire contract and validated C++ codecs are
+implemented alongside an opt-in local-exchange publisher. There is no production consumer, snapshot-request server,
+or recovery service.
 The single-symbol feed exposes aggregate open quantity per side and integer
 price tick. It does not expose client IDs, order IDs, or FIFO queue position.
 Trading protocol and matching-rule review markers remain unchanged.
@@ -11,7 +12,7 @@ Trading protocol and matching-rule review markers remain unchanged.
 
 The standard eight-byte little-endian SBE header contains uint16 block length,
 template ID, schema ID, and version. All messages are fixed size and fit one
-unfragmented Aeron payload when a future transport binds this contract.
+unfragmented Aeron payload on the publisher's Aeron IPC streams.
 `hft::md::encode` overloads and `decode`/typed decoders use generated codecs;
 generation from `schemas/market_data.xml` occurs only in the build tree.
 
@@ -40,7 +41,7 @@ generation from `schemas/market_data.xml` occurs only in the build tree.
 
 A feed is identified by its configured source, sessionId and symbolId, separately
 from Aeron's transport session IDs. A publisher must allocate a nonreused session
-ID on restart; its allocator/persistence is the future publisher's responsibility.
+ID on restart; the local publisher durably reserves IDs as described below.
 A consumer learns the expected session from that trusted source/recovery exchange,
 not merely from arbitrary packets. IDs have no numerical recency ordering.
 
@@ -122,5 +123,103 @@ No generated file is hand-edited and no schema-421 bytes or template IDs change.
 
 Tests cover golden bytes, malformed frames, boundaries, compatibility, atomic
 snapshots/batches, recovery overlap, duplicates, gaps, resets, resource limits,
-and reconciliation with the existing order book. Runtime publication is separate
-implementation work.
+and reconciliation with the existing order book. Native-driver publication tests additionally cover frame order, snapshot overlap,
+backpressure recovery, bounded failure, and opt-in exchange integration.
+
+## Local publisher and resource ownership
+
+`local_exchange --md-session-state /absolute/persistent/path/feed-state` enables
+schema-422 publication for symbol 1. Configure the driver and trading routes as
+in [local trading](local-trading.md). The state directory must already exist.
+Market data is disabled by default. The wire schema and dependency pins are unchanged.
+
+| Exchange option | Default | Meaning |
+| --- | --- | --- |
+| `--md-incremental-stream` | 3001 | Ordered LevelUpdate batches on `aeron:ipc` |
+| `--md-snapshot-stream` | 3002 | SnapshotBegin/Level/End on `aeron:ipc` |
+| `--md-snapshot-interval-ms` | 1000 | Delay after one snapshot completes before capturing another; 1..60000 |
+| `--md-max-orders` | 65536 | Maximum live orders after a completed command |
+| `--md-max-levels` | 4096 | Maximum aggregate side/price levels |
+| `--md-max-updates` | 8192 | Maximum changed levels in one batch |
+
+Streams must be positive and distinct from each other and all four trading
+streams. Limits are positive integers up to INT32_MAX and must fit available
+startup memory. All `--md-*` options require `--md-session-state`; trader tools do
+not accept them. A publisher requires a subscriber on each feed stream to make
+progress; no artificial reverse stream is registered.
+
+`hft_market_data_publisher` has no Aeron dependency. Its noncopyable, single-owner
+`md::Publisher` consumes exactly one completed command's ordered exchange-event
+batch via `process`. It supports the current engine's acceptance, paired
+maker/taker execution, cancellation, and rejection events; replacement events are
+unsupported and fail the feed. Processing an empty batch is a no-op. Call
+`drain_updates` before processing the next command or capturing a snapshot.
+Callbacks must send the supplied frame completely or throw, and must not reenter
+the publisher. `capture_snapshot` starts one immutable snapshot;
+`drain_snapshot_frame` delivers at most one frame per call. A callback exception,
+inconsistent batch, overflow, or capacity breach permanently fails this instance.
+The caller must stop publication and establish a new session before restarting.
+
+Live orders use preallocated sorted vectors. The publisher retains accepted
+limit prices and final leaves quantities, rebuilds bounded aggregate levels,
+and compares them with the previous command boundary. Fills at the same price
+coalesce, and a taker's execution price never changes its remaining resting
+limit price. No-change commands do not advance the feed sequence. Storage for
+live orders, both aggregate images, updates, and an immutable snapshot is reserved
+at startup; processing, snapshot capture/draining, and fixed-size codec encoding
+introduce no application allocations or synchronous logging on successful paths.
+An extra temporary order slot permits a fully filled incoming taker when live
+order capacity is full. Failure diagnostics may allocate. This is a bounded
+correctness implementation, with no throughput or latency acceptance claim;
+the existing engine's own allocations are unchanged.
+
+The exchange publishes incrementals after matching commits each command and
+before routing private replies, with one absolute `--timeout-ms` deadline shared
+by that command's feed batch and replies. It captures an initial empty snapshot
+at sequence 0, then periodic snapshots at completed command boundaries. At most
+one snapshot frame is sent per exchange-loop iteration; subsequent commands can
+publish incrementals while the captured snapshot is delivered. Each whole
+snapshot has a single `--timeout-ms` deadline, including time spent servicing
+commands and private replies. Partial progress never resets this deadline, and
+the next periodic interval begins only after the previous end frame succeeds.
+Idle snapshots do not extend the existing command-idle timeout.
+
+`hft_market_data_transport` owns publication-only Aeron resources. It retries
+NOT_CONNECTED, BACK_PRESSURED, and ADMIN_ACTION with the same encoded frame until
+the supplied deadline. Timeout, closed/max-position publications, and asynchronous
+client errors fail the transport permanently. Any feed failure stops the exchange
+with a feed-specific diagnostic and nonzero exit. A command may already have
+changed matching state, and some feed frames/private replies may already have
+been accepted: there is no rollback, automatic replay, or same-session retry
+after failure. Consumers must treat incomplete batches/snapshots as stale.
+
+## Persistent sessions
+
+`md::FeedSession` holds an exclusive, nonblocking lock on `PATH.lock` for the
+publisher lifetime. A missing PATH reserves session 1; an existing PATH contains
+the next unused session ID as decimal ASCII followed by one newline. Startup
+writes the following ID to a sibling temporary file, fsyncs it, atomically renames
+it over PATH, and fsyncs the parent directory **before** exposing the reserved ID.
+A failed startup can consume an ID; skipped IDs are safe. UINT64_MAX is stored
+only as the exhausted marker after reserving UINT64_MAX-1, and is never published.
+Snapshot IDs start at 1 per session and never wrap; feed sequences also never wrap.
+
+Use one stable state path per configured feed source on a local persistent
+filesystem supporting flock, atomic rename, and file/directory fsync. Do not
+unlink or replace the lock file, delete/restore/copy the counter, or move the
+source between independent state files: those actions can reuse session IDs.
+Malformed state, symlinks/nonregular state or lock files, concurrent ownership,
+identifier exhaustion, and persistence failures prevent startup. Crash-left
+temporary files are unused and can be removed when the publisher is stopped.
+There are no per-command disk writes or matching-state persistence guarantees.
+
+Consumers must obtain the expected session from a trusted source configuration;
+packets do not establish trust or numerical recency. Subscribe to incrementals
+before selecting a complete periodic snapshot whose boundary covers subscription
+activation, then replay contiguous later batches. Periodic snapshots provide a
+capture opportunity, not a request/acknowledgment or a gap-free recovery service.
+Validation, bounded buffering, and resubscription remain consumer responsibilities.
+
+Run `ctest --preset debug -R 'market_data|local_trading_options' --output-on-failure`
+for publisher, allocation, codec/model, option, and native-driver tests. The IPC
+launcher retains logs under `build/<preset>/logs/market-data-ipc.*`.

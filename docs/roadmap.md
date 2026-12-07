@@ -1,9 +1,11 @@
 # Ordered implementation roadmap
 
-Only task 1's source implementation is present. Local Ubuntu 26.04 verification
-passed; task 1 still requires Ubuntu 24.04 validation (verification.md). The
-NewOrder example is a starting point for task 2, not completion of the trading
-protocol.
+The foundation, trading contracts, single-symbol matching, local trading loop,
+and aggregated market-data codecs/publisher are present. Market-data consumption
+and a live recovery service remain separate work. Local verification uses Ubuntu
+26.04; Ubuntu 24.04 reference-runtime validation remains outstanding
+(verification.md). Contract/review markers and remaining acceptance gates are
+not implied complete by this implementation status.
 
 1. **Build and Aeron smoke test.** Complete the current verification on Ubuntu
    24.04. Acceptance: clean Debug/Release/ASan builds generate real SBE codecs;
@@ -60,7 +62,9 @@ protocol.
     against held-out scenarios and are never treated as trading signals.
 
 Parallel team ownership can start after shared contracts are agreed, but do not
-skip dependency acceptance gates. Suggested next three tasks: unblock task 1's
-verification, finish task 2's protocol contracts, then implement task 3's book.
+skip dependency acceptance gates. Suggested next tasks: complete Ubuntu 24.04
+reference-runtime validation, resolve remaining protocol/matching review and
+acceptance gaps, then implement the production market-data consumer and recovery
+workflow.
 
 Pending non-feature decision: team license selection before publication.

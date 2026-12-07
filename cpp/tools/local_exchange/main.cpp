@@ -1,5 +1,8 @@
 #include "../local_trading/options.hpp"
+#include "hft/feed_session.hpp"
 #include "hft/gateway.hpp"
+#include "hft/market_data_publisher.hpp"
+#include "hft/market_data_transport.hpp"
 #include "hft/order_book.hpp"
 #include "hft/scripted_client.hpp"
 #include <algorithm>
@@ -80,6 +83,19 @@ int main(int argc, char** argv) {
         hft::TradingEndpoint a(config.a, hft::TradingRole::exchange, hft::ConnectionMode::deferred);
         hft::TradingEndpoint b(config.b, hft::TradingRole::exchange, hft::ConnectionMode::deferred);
         hft::local::wait_ready(a, b, hft::Clock::now() + config.a.startup_timeout);
+        std::unique_ptr<hft::md::FeedSession> feed_session;
+        std::unique_ptr<hft::md::Publisher> feed;
+        std::unique_ptr<hft::md::Publications> publications;
+        if (!config.md_session_state.empty()) {
+            feed_session = std::make_unique<hft::md::FeedSession>(config.md_session_state);
+            feed = std::make_unique<hft::md::Publisher>(feed_session->id(), 1, config.md_limits);
+            publications = std::make_unique<hft::md::Publications>(
+                config.a.aeron_dir, config.md_incremental_stream, config.md_snapshot_stream,
+                config.a.startup_timeout);
+            feed->capture_snapshot();
+        }
+        auto snapshot_deadline = hft::Clock::now() + config.timeout;
+        auto next_snapshot = hft::Clock::now() + config.md_snapshot_interval;
         MatchingSink engine;
         const std::array<std::uint32_t, 1> symbols{1};
         hft::GatewaySession session_a(1, symbols, engine), session_b(2, symbols, engine);
@@ -114,6 +130,12 @@ int main(int argc, char** argv) {
                     check_book(engine.book, scenario->steps()[commands - 1]);
                 }
                 const auto deadline = hft::Clock::now() + config.timeout;
+                if (feed) {
+                    feed->process(engine.events);
+                    feed->drain_updates([&](const hft::md::Message& message) {
+                        publications->send(message, deadline);
+                    });
+                }
                 for (const auto& event : engine.events) {
                     const auto recipient =
                         std::visit([](const auto& e) { return e.client_id; }, event);
@@ -123,6 +145,19 @@ int main(int argc, char** argv) {
                     ++sent;
                 }
                 idle_deadline = hft::Clock::now() + config.timeout;
+            }
+            if (feed) {
+                if (!feed->snapshot_pending() && hft::Clock::now() >= next_snapshot) {
+                    feed->capture_snapshot();
+                    snapshot_deadline = hft::Clock::now() + config.timeout;
+                }
+                if (feed->snapshot_pending()) {
+                    feed->drain_snapshot_frame([&](const hft::md::Message& message) {
+                        publications->send(message, snapshot_deadline);
+                    });
+                    if (!feed->snapshot_pending())
+                        next_snapshot = hft::Clock::now() + config.md_snapshot_interval;
+                }
             }
             first = (first + 1) % routes.size();
             if (hft::Clock::now() >= idle_deadline)

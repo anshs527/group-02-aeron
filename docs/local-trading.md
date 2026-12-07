@@ -23,7 +23,10 @@ client transport creation.
 Each side subscribes to its configured private route over `aeron:ipc`. Streams
 must all differ. Identity is bound to that route, never trusted from command
 payloads. These are trusted local demo routes, not authentication against other
-processes with driver access. A new public market-data feed is not attached here.
+processes with driver access. Market data can be enabled separately with
+`--md-session-state /absolute/persistent/path/feed-state`; see
+[market-data publication](market-data.md#local-publisher-and-resource-ownership)
+for stream IDs, limits, periodic snapshots, and session-state requirements.
 
 Both endpoints register before waiting for all publications/subscriptions to be
 connected. Polling alternates the first route to avoid starving the other client.
@@ -118,3 +121,19 @@ timeout --kill-after=5s 180s ctest --preset debug -L integration --no-tests=erro
 
 Repeat with release and asan. Reference runtime is Ubuntu 24.04; record the actual
 host environment and every blocker in `docs/verification.md`.
+
+## Optional market-data publication
+
+Pass `--md-session-state` to the exchange only; the scripted trader's command line
+is unchanged. Start subscribers for the configured incremental and snapshot IPC
+streams (defaults 3001/3002). All six stream IDs must differ. The exchange publishes
+the command's aggregate updates before private replies. An initial empty snapshot
+and periodic immutable snapshots use the separate snapshot stream. Backpressure
+on either feed stream can fail the exchange within the operation deadline, even
+when private trading peers are healthy. Matching may have committed before that
+failure; clients must not assume a missing reply means the command was rejected.
+
+The existing launcher leaves market data disabled. The native-driver opt-in
+exchange scenario runs with `bash scripts/market_data_ipc.sh build/debug` and
+verifies initial/periodic snapshots and a known order/fill/cancel scenario. No
+production market-data consumer is added.
