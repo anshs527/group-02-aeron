@@ -103,7 +103,7 @@ target_link_libraries(hft_scripted_client PUBLIC hft_common)
 hft_target(hft_scripted_client)
 
 add_executable(local_exchange cpp/tools/local_exchange/main.cpp)
-target_link_libraries(local_exchange PRIVATE hft_transport hft_gateway hft_matching hft_market_data_publisher hft_market_data_transport)
+target_link_libraries(local_exchange PRIVATE hft_transport hft_gateway hft_matching hft_market_data_publisher hft_market_data_transport hft_scripted_client)
 hft_target(local_exchange)
 add_executable(scripted_trader cpp/tools/scripted_trader/main.cpp)
 target_link_libraries(scripted_trader PRIVATE hft_transport hft_scripted_client)
