@@ -749,3 +749,74 @@ market-data IPC, and trading IPC tests. Formatting and `git diff --check` passed
 Logs: `build/md-rejection-build-debug.log` and
 `build/md-rejection-tests-debug.log`. No environmental blockers encountered;
 Release/ASan suites were not rerun for this regression change.
+
+## Trading failure tests (issue #18)
+
+Verified on Ubuntu 26.04.1 LTS (x86-64) using GCC 15.2.0, CMake 4.2.3, and
+clang-format 18. Ubuntu 24.04 LTS reference-runtime validation remains open.
+
+| Preset | Configure and build | CTest unit | CTest native-driver integration |
+| --- | --- | --- | --- |
+| Debug | Passed | 9/9 | 26/26 |
+| Release | Passed | 9/9 | 26/26 |
+| ASan | Passed | 9/9 | 26/26 |
+
+Ran `cmake --preset <preset>`, `cmake --build --preset <preset> --parallel 2`,
+and `ctest --preset <preset> -L <unit or integration> --output-on-failure --no-tests=error`
+with two parallel jobs for integration. The reference scenario reconciled three
+commands, five events, and an empty book on every preset. New cases covered
+disconnect after the peer received the command, duplicate command rejection,
+an isolated restart, recovery after a full event publication window, and a
+stalled event consumer whose command-specific publication timed out.
+
+`bash scripts/format.sh --check`, `bash -n scripts/local_trading.sh`, and
+`git diff --check` passed. SBE 1.35.0 generated both schemas into a fresh
+`build/issue18-codecs.*` directory with the CMake validation flags.
+
+The sandbox denied the Aeron driver's IPv4 datagram socket probe with
+`Operation not permitted`. It also caused LeakSanitizer to fail during process
+inspection after the ASan unit assertions ran. Native-driver integration and
+ASan unit reruns with sandbox restrictions lifted passed as shown above.
+Per-process IPC logs are under each preset's `logs/` directory.
+
+## PR #50 conflict resolution (issue #18)
+
+Verified the resolved working tree based on PR head `8401a253dda6`. The
+exchange fixture parser is linked and accepts `--fixture`, and the trader
+stores the `--stop-after-step` option. The happy case checks fixture-derived
+totals and `EXCHANGE BOOK OK`. The integration matrix includes wrong-book,
+exchange-crash, and all five issue #18 scenarios. The slow-consumer peer waits
+within its deadline for a matching rejection offer to return Aeron's
+`BACK_PRESSURED` status before it starts draining. It then verifies reply order,
+routing, and count.
+
+Tests ran on Ubuntu 26.04.1 LTS x86-64 with GCC 15.2.0, CMake 4.2.3,
+OpenJDK 17.0.21.1, and clang-format 18.1.8.
+
+| Preset | Configure and build | CTest unit | CTest native-driver integration |
+| --- | --- | --- | --- |
+| Debug | Passed | 9/9 | 28/28 |
+| Release | Passed | 9/9 | 28/28 |
+| ASan/UBSan | Passed | 9/9 | 28/28 |
+
+Ran `cmake --preset <preset>`, `cmake --build --preset <preset> --parallel 3`,
+and `ctest --preset <preset> -L <unit or integration> --output-on-failure --no-tests=error`,
+with `-j2` for integration. The Debug slow-consumer test also passed 10
+consecutive runs with `--repeat until-fail:10`. Each run logged the exchange's
+backpressured rejection for command 513 and verified all 513 replies.
+
+`bash -n` passed for each shell script under `scripts/`.
+`bash scripts/format.sh --check` and `git diff --check` passed. The tracked
+files had no remaining conflict markers. Both SBE 1.35.0 codec targets ran in
+the fresh `build/pr50-codecs` tree using the cached pinned Aeron source and SBE
+JAR. Both generated header trees matched the Debug headers.
+
+The sandbox denied the Aeron driver's IPv4 datagram probe with
+`Operation not permitted`. The passing unit and integration runs used
+execution outside the sandbox with no sanitizer overrides. Logs are in
+`build/pr50-*.log`, with exchange and trader logs under each preset's `logs/`.
+
+Ubuntu 24.04 verification remains outstanding. The local Docker socket
+`/var/run/docker.sock` returned permission denied outside the sandbox, and the
+Docker Desktop daemon at `~/.docker/desktop/docker.sock` was unreachable.
+The Ubuntu 24.04 CI matrix was not run for this working tree.

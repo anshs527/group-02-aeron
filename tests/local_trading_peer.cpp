@@ -1,16 +1,19 @@
 #include "hft/transport.hpp"
 #include <array>
+#include <fstream>
 #include <iostream>
 #include <thread>
 
 int main(int argc, char** argv) {
     try {
-        if (argc != 3)
+        if (argc < 3)
             throw std::invalid_argument("driver directory and scenario required");
         const std::string mode = argv[2];
+        if (argc != (mode == "slow-consumer" ? 4 : 3))
+            throw std::invalid_argument("slow consumer also requires the exchange log path");
         hft::TradingOptions ao{argv[1]}, bo{argv[1], 2003, 2004};
         if (mode == "missing-response" || mode == "duplicate-response" ||
-            mode == "misrouted-response") {
+            mode == "misrouted-response" || mode == "disconnect-after-command") {
             hft::TradingEndpoint a(ao, hft::TradingRole::exchange, hft::ConnectionMode::deferred);
             hft::TradingEndpoint b(bo, hft::TradingRole::exchange, hft::ConnectionMode::deferred);
             const auto deadline = hft::Clock::now() + std::chrono::seconds(10);
@@ -22,7 +25,14 @@ int main(int argc, char** argv) {
             }
             if (!a.ready() || !b.ready())
                 throw std::runtime_error("fault peer startup timeout");
-            static_cast<void>(a.receive_command(deadline));
+            const auto command = a.receive_command(deadline);
+            const hft::NewOrder order{1, 101, 1, hft::Side::sell, 100, 10};
+            if (command != hft::OrderCommand{order})
+                throw std::runtime_error("fault peer received wrong command");
+            if (mode == "disconnect-after-command") {
+                std::cout << "PEER OK received clientId=1 clientOrderId=101 and exiting\n";
+                return 0;
+            }
             const hft::OrderAccepted accepted{1, 101, 1, 1, hft::Side::sell, 100, 10};
             if (mode == "duplicate-response") {
                 a.send_event(accepted, deadline);
@@ -32,6 +42,105 @@ int main(int argc, char** argv) {
                 b.send_event(accepted, deadline);
             std::this_thread::sleep_for(std::chrono::seconds(2));
             std::cout << "PEER OK injected " << mode << '\n';
+            return 0;
+        }
+        if (mode == "slow-consumer" || mode == "stalled-consumer") {
+            using namespace std::chrono_literals;
+            hft::TradingEndpoint a(ao, hft::TradingRole::client, hft::ConnectionMode::deferred);
+            hft::TradingEndpoint b(bo, hft::TradingRole::client, hft::ConnectionMode::deferred);
+            const auto startup = hft::Clock::now() + 10s;
+            a.wait_ready(startup);
+            b.wait_ready(startup);
+            aeron::Context context;
+            context.aeronDir(argv[1]);
+            auto monitor = aeron::Aeron::connect(context);
+            // IPC nonexclusive publications for the same stream share a log.
+            const auto registration = monitor->addPublication("aeron:ipc", ao.event_stream);
+            std::shared_ptr<aeron::Publication> publication;
+            while (!(publication = monitor->findPublication(registration))) {
+                if (hft::Clock::now() >= startup)
+                    throw std::runtime_error("event publication registration timeout");
+                std::this_thread::yield();
+            }
+            const auto deadline = hft::Clock::now() + 4s;
+            std::uint64_t sent = 0;
+            while (publication->availableWindow() > 0 || sent == 0) {
+                const auto before = publication->position();
+                a.send_command(hft::CancelOrder{1, ++sent, 999999, 1}, deadline);
+                // Allow the exchange to publish each reject before sending the next.
+                // Publication position advances without consuming from A's subscription.
+                while (publication->position() == before && publication->availableWindow() > 0 &&
+                       hft::Clock::now() < deadline)
+                    std::this_thread::yield();
+                if (hft::Clock::now() >= deadline)
+                    throw std::runtime_error("event window did not fill before deadline");
+            }
+            a.send_command(hft::CancelOrder{1, ++sent, 999999, 1}, deadline);
+            std::cout << "PEER event window exhausted clientOrderId=" << sent << std::endl;
+            if (mode == "stalled-consumer") {
+                const auto shutdown = hft::Clock::now() + 8s;
+                while (a.ready() && hft::Clock::now() < shutdown)
+                    std::this_thread::yield();
+                if (a.ready())
+                    throw std::runtime_error("stalled exchange did not exit");
+            } else {
+                // A full window is only a readiness hint. Wait for the exchange's actual
+                // BACK_PRESSURED offer for this reply before advancing the subscription.
+                const auto marker = "EXCHANGE REJECT BACKPRESSURED clientId=1 clientOrderId=" +
+                                    std::to_string(sent);
+                bool observed = false;
+                while (!observed && hft::Clock::now() < deadline) {
+                    std::ifstream exchange_log(argv[3]);
+                    if (!exchange_log)
+                        throw std::runtime_error("cannot open exchange log");
+                    for (std::string line; std::getline(exchange_log, line);) {
+                        if (line == marker) {
+                            observed = true;
+                            break;
+                        }
+                    }
+                    if (!observed)
+                        std::this_thread::sleep_for(1ms);
+                }
+                if (!observed)
+                    throw std::runtime_error("exchange did not report " + marker);
+                for (std::uint64_t id = 1; id <= sent; ++id) {
+                    const hft::OrderRejected expected{1, id, 1, hft::RequestType::cancel_order,
+                                                      hft::RejectReason::unknown_order};
+                    if (a.receive_event(deadline) != hft::OrderEvent{expected} || b.poll_event())
+                        throw std::runtime_error("slow consumer reply mismatch");
+                }
+                if (a.poll_event())
+                    throw std::runtime_error("extra slow consumer reply");
+            }
+            std::cout << "PEER OK " << mode << " commands=" << sent << '\n';
+            return 0;
+        }
+        if (mode == "duplicate-command" || mode == "before-restart" || mode == "after-restart") {
+            hft::TradingEndpoint a(ao, hft::TradingRole::client, hft::ConnectionMode::deferred);
+            hft::TradingEndpoint b(bo, hft::TradingRole::client, hft::ConnectionMode::deferred);
+            const auto startup = hft::Clock::now() + std::chrono::seconds(10);
+            a.wait_ready(startup);
+            b.wait_ready(startup);
+            const auto deadline = hft::Clock::now() + std::chrono::seconds(3);
+            const auto check = [&](const hft::OrderCommand& command,
+                                   const hft::OrderEvent& expected) {
+                a.send_command(command, deadline);
+                if (a.receive_event(deadline) != expected || b.poll_event())
+                    throw std::runtime_error("unexpected event for " + mode);
+            };
+            const hft::NewOrder order{1, 101, 1, hft::Side::sell, 100, 10};
+            if (mode == "after-restart")
+                check(hft::CancelOrder{1, 103, 101, 1},
+                      hft::OrderRejected{1, 103, 1, hft::RequestType::cancel_order,
+                                         hft::RejectReason::unknown_order});
+            check(order, hft::OrderAccepted{1, 101, 1, 1, hft::Side::sell, 100, 10});
+            if (mode == "duplicate-command")
+                check(order, hft::OrderRejected{1, 101, 1, hft::RequestType::new_order,
+                                                hft::RejectReason::duplicate_client_order_id});
+            if (mode != "before-restart")
+                check(hft::CancelOrder{1, 102, 101, 1}, hft::OrderCancelled{1, 102, 101, 1, 1, 10});
+            std::cout << "PEER OK " << mode << '\n';
             return 0;
         }
         hft::Options raw;

@@ -223,6 +223,39 @@ TEST(TradingIpc, RealBackpressureAndTypedSendDeadline) {
     EXPECT_TRUE(raw.subscription->isConnected());
 }
 
+TEST(TradingIpc, SlowEventConsumerResumesAfterBackpressure) {
+    const auto opts = options();
+    RawPeer raw(opts, true);
+    hft::TradingEndpoint client(opts, hft::TradingRole::client);
+    const auto until = deadline();
+    auto event = std::get<hft::OrderAccepted>(events[0]);
+    const auto first = event.order_id;
+    for (; hft::Clock::now() < until; ++event.order_id) {
+        auto frame = hft::encode_order_accepted(event);
+        std::int64_t result;
+        do {
+            result = raw.offer(frame);
+            if (result == aeron::BACK_PRESSURED)
+                break;
+        } while (hft::classify_offer(result) == hft::OfferResult::retry &&
+                 hft::Clock::now() < until);
+        if (result != aeron::BACK_PRESSURED) {
+            ASSERT_GE(result, 0);
+            continue;
+        }
+        ASSERT_GT(event.order_id, first);
+        const auto resumed = deadline();
+        for (auto expected = std::get<hft::OrderAccepted>(events[0]);
+             expected.order_id < event.order_id; ++expected.order_id)
+            ASSERT_EQ(client.receive_event(resumed), hft::OrderEvent{expected});
+        hft::offer_until([&] { return raw.offer(frame); }, resumed);
+        EXPECT_EQ(client.receive_event(resumed), hft::OrderEvent{event});
+        EXPECT_FALSE(client.poll_event());
+        return;
+    }
+    FAIL() << "event publication never reported backpressure";
+}
+
 TEST(TradingIpc, InvalidOptionsFailBeforeConnecting) {
     auto opts = options();
     EXPECT_THROW((hft::TradingEndpoint(opts, static_cast<hft::TradingRole>(99))),

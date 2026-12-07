@@ -6,6 +6,7 @@
 
 #include <Aeron.h>
 
+#include <functional>
 #include <memory>
 #include <mutex>
 #include <span>
@@ -27,7 +28,9 @@ class Endpoint {
     // Poll one unfragmented frame. Zero means no frame; malformed input throws.
     // Call ready/wait_ready to complete registration before polling or sending.
     std::size_t poll(std::span<char> storage);
-    void send(std::span<char> bytes, Deadline deadline);
+    // Notify once per send, on the first BACK_PRESSURED offer.
+    void send(std::span<char> bytes, Deadline deadline,
+              const std::function<void()>& on_backpressure = {});
     EchoFrame receive(Deadline deadline);
     std::size_t receive(std::span<char> storage, Deadline deadline);
 
@@ -65,7 +68,8 @@ class TradingEndpoint {
     std::size_t poll_command_frame(std::span<char> storage);
     std::optional<OrderEvent> poll_event();
     void send_command(const OrderCommand& command, Deadline deadline);
-    void send_event(const OrderEvent& event, Deadline deadline);
+    void send_event(const OrderEvent& event, Deadline deadline,
+                    const std::function<void()>& on_backpressure = {});
     OrderCommand receive_command(Deadline deadline);
     OrderEvent receive_event(Deadline deadline);
 

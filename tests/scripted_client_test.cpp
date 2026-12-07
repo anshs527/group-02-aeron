@@ -375,6 +375,32 @@ TEST(ScriptedClient, DeadlinesCoverSubmissionAndAllResponsesWithoutExtension) {
     client.check_timeout(now + 190ms);
     EXPECT_EQ(client.status(), ScriptStatus::failed);
 }
+TEST(ScriptedClient, ReportsPublicationAndResponseProgress) {
+    ScriptedClient unpublished(scenario());
+    unpublished.start(now, 100ms);
+    unpublished.fail_send("publication closed");
+    EXPECT_NE(unpublished.command_progress().find(
+                  "clientId=1 clientOrderId=101 outcome=unpublished replies=0/1"),
+              std::string::npos);
+
+    ScriptedClient partial(scenario());
+    reach_step(partial, 1);
+    EXPECT_NE(partial.command_progress().find(
+                  "clientId=2 clientOrderId=201 outcome=unpublished replies=0/3"),
+              std::string::npos);
+    partial.mark_sent(now);
+    deliver(partial, 1, 0);
+    partial.check_timeout(now + 100ms);
+    EXPECT_NE(partial.command_progress().find(
+                  "outcome=acknowledged-incomplete replies=1/3 received=2a@2 missing=2b@1"),
+              std::string::npos);
+
+    ScriptedClient late(scenario());
+    late.start(now, 100ms);
+    late.mark_sent(now + 100ms);
+    EXPECT_EQ(late.status(), ScriptStatus::failed);
+    EXPECT_NE(late.command_progress().find("outcome=unknown replies=0/1"), std::string::npos);
+}
 TEST(ScriptedClient, RejectsInvalidTimeoutAndDeadlineOverflow) {
     for (auto duration : {0ms, -1ms}) {
         ScriptedClient client(scenario());

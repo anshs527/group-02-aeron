@@ -81,13 +81,14 @@ void ScriptedClient::fail(const std::string& reason) {
     status_ = ScriptStatus::failed;
 }
 void ScriptedClient::begin_step(TimePoint now) {
+    published_ = false;
+    std::fill(received_.begin(), received_.end(), 0);
     // Subtract the positive duration from max, avoiding overflowing time-point addition.
     if (now > TimePoint::max() - timeout_) {
         fail("deadline overflow");
         return;
     }
     deadline_ = now + timeout_;
-    std::fill(received_.begin(), received_.end(), 0);
     status_ = ScriptStatus::pending_send;
 }
 void ScriptedClient::start(TimePoint now, Clock::duration step_timeout) {
@@ -127,14 +128,42 @@ void ScriptedClient::check_timeout(TimePoint now) {
     }
 }
 void ScriptedClient::mark_sent(TimePoint now) {
-    check_timeout(now);
     if (status_ == ScriptStatus::failed)
         return;
     if (status_ != ScriptStatus::pending_send) {
         fail("submission confirmation without a pending command");
         return;
     }
+    published_ = true;
     status_ = ScriptStatus::awaiting_responses;
+    check_timeout(now);
+}
+std::string ScriptedClient::command_progress() const {
+    if (status_ == ScriptStatus::not_started || status_ == ScriptStatus::complete ||
+        step_ >= scenario_.steps().size())
+        return {};
+    const auto& step = scenario_.steps()[step_];
+    std::ostringstream out;
+    out << "clientId=" << step.command.sender << " clientOrderId="
+        << std::visit([](const auto& command) { return command.client_order_id; },
+                      step.command.message);
+    bool acknowledged = false;
+    for (std::size_t i = 0; i < step.responses.size(); ++i) {
+        const auto& reply = step.responses[i];
+        acknowledged |= received_[i] && reply.recipient == step.command.sender &&
+                        !std::holds_alternative<OrderExecuted>(reply.message);
+    }
+    const auto count = std::count(received_.begin(), received_.end(), 1);
+    out << " outcome="
+        << (!published_                                                   ? "unpublished"
+            : count == static_cast<std::ptrdiff_t>(step.responses.size()) ? "resolved"
+            : acknowledged ? "acknowledged-incomplete"
+                           : "unknown")
+        << " replies=" << count << "/" << step.responses.size();
+    for (std::size_t i = 0; i < step.responses.size(); ++i)
+        out << (received_[i] ? " received=" : " missing=") << step.responses[i].ref << "@"
+            << step.responses[i].recipient;
+    return out.str();
 }
 void ScriptedClient::fail_send(const std::string& reason) { fail("submission failed: " + reason); }
 void ScriptedClient::on_event(std::uint32_t recipient, const OrderEvent& event, TimePoint now) {

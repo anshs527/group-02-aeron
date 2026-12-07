@@ -7,7 +7,7 @@ shift
 root=$(cd "$(dirname "$0")/.." && pwd)
 build=$(realpath "${1:-$root/build/debug}")
 scenario=${2:-happy}
-case "$scenario" in happy|no-driver|no-peer|wrong-response|missing-response|session-closed|identity-reject|invalid-command|peer-exit|duplicate-response|misrouted-response|wrong-book|exchange-crash) ;; *) echo "Unknown scenario: $scenario" >&2; exit 2;; esac
+case "$scenario" in happy|no-driver|no-peer|wrong-response|missing-response|session-closed|identity-reject|invalid-command|peer-exit|duplicate-response|misrouted-response|wrong-book|exchange-crash|disconnect-after-command|duplicate-command|restart|slow-consumer|stalled-consumer) ;; *) echo "Unknown scenario: $scenario" >&2; exit 2;; esac
 mkdir -p "$build/logs"
 logs=$(mktemp -d "$build/logs/local-trading.XXXXXXXX")
 runtime=$(mktemp -d /tmp/hft-local-trading.XXXXXXXX)
@@ -36,18 +36,20 @@ cleanup() {
 trap cleanup EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
-if [[ $scenario != no-driver ]]; then
-  env -i PATH="$PATH" AERON_DIR="$runtime/aeron" AERON_THREADING_MODE=SHARED \
+start_driver() {
+  local directory=$1 log=$2
+  env -i PATH="$PATH" AERON_DIR="$directory" AERON_THREADING_MODE=SHARED \
     AERON_DIR_DELETE_ON_START=false AERON_DIR_DELETE_ON_SHUTDOWN=false \
-    AERON_IPC_TERM_BUFFER_LENGTH=65536 "$build/bin/aeronmd_s" >"$logs/driver.log" 2>&1 &
+    AERON_IPC_TERM_BUFFER_LENGTH=65536 "$build/bin/aeronmd_s" >"$log" 2>&1 &
   driver=$!; pids+=("$driver")
   for ((i=0;i<100;++i)); do
     kill -0 "$driver" 2>/dev/null || { echo 'Driver exited during startup' >&2; exit 1; }
-    [[ -s $runtime/aeron/cnc.dat ]] && break
+    [[ -s $directory/cnc.dat ]] && break
     sleep 0.1
   done
-  [[ -s $runtime/aeron/cnc.dat ]] || { echo 'Driver readiness timeout' >&2; exit 1; }
-fi
+  [[ -s $directory/cnc.dat ]] || { echo 'Driver readiness timeout' >&2; exit 1; }
+}
+if [[ $scenario != no-driver ]]; then start_driver "$runtime/aeron" "$logs/driver.log"; fi
 args=(--aeron-dir "$runtime/aeron" --a-command 2001 --a-event 2002 --b-command 2003 --b-event 2004 --startup-timeout-ms 10000 --timeout-ms 5000)
 if [[ $scenario == no-driver || $scenario == no-peer ]]; then
   args=(--aeron-dir "$runtime/aeron" --startup-timeout-ms 1000 --timeout-ms 1000)
@@ -70,7 +72,25 @@ if [[ $scenario == wrong-book ]]; then
   changed=$(diff "$fixture" "$exchange_fixture" | grep -c '^>' || true)
   [[ $changed == 1 ]] || { echo "wrong-book setup changed $changed lines, expected 1" >&2; exit 1; }
 fi
-if [[ $scenario == missing-response || $scenario == duplicate-response || $scenario == misrouted-response ]]; then
+if [[ $scenario == restart ]]; then
+  "$build/bin/local_exchange" "${args[@]}" >"$logs/before-exchange.log" 2>&1 &
+  exchange=$!; pids+=("$exchange")
+  "$build/bin/local_trading_peer" "$runtime/aeron" before-restart >"$logs/before-trader.log" 2>&1 &
+  before_trader=$!; pids+=("$before_trader")
+  wait "$before_trader"
+  kill -TERM "$exchange"
+  status=0; wait "$exchange" || status=$?
+  [[ $status == 1 ]]
+  grep -qx 'EXCHANGE STOP commands=1 events=1 resting=1' "$logs/before-exchange.log"
+  kill -TERM "$driver"
+  status=0; wait "$driver" || status=$?
+  [[ $status == 15 ]]
+  grep -qx "Shutting down driver..." "$logs/driver.log"
+  pids=()
+  start_driver "$runtime/restarted" "$logs/restarted-driver.log"
+  args[1]="$runtime/restarted"
+fi
+if [[ $scenario == missing-response || $scenario == duplicate-response || $scenario == misrouted-response || $scenario == disconnect-after-command ]]; then
   "$build/bin/local_trading_peer" "$runtime/aeron" "$scenario" >"$logs/exchange.log" 2>&1 &
   exchange=$!; pids+=("$exchange")
   args=(--aeron-dir "$runtime/aeron" --timeout-ms 1000)
@@ -79,19 +99,27 @@ else
   if [[ $scenario == happy || $scenario == wrong-book || $scenario == exchange-crash ]]; then
     exchange_args+=(--fixture "$exchange_fixture")
   fi
-  "$build/bin/local_exchange" "${exchange_args[@]}" >"$logs/exchange.log" 2>&1 &
+  exchange_env=()
+  if [[ $scenario == slow-consumer ]]; then
+    exchange_env=(env HFT_TEST_TRACE_EVENT_BACKPRESSURE=1)
+  fi
+  "${exchange_env[@]}" "$build/bin/local_exchange" "${exchange_args[@]}" >"$logs/exchange.log" 2>&1 &
   exchange=$!; pids+=("$exchange")
 fi
 if [[ $scenario == wrong-response ]]; then
   sed 's/fillPriceTicks=100/fillPriceTicks=99/g' "$fixture" >"$runtime/wrong.txt"
   fixture="$runtime/wrong.txt"
 fi
-if [[ $scenario == happy || $scenario == wrong-response || $scenario == missing-response || $scenario == duplicate-response || $scenario == misrouted-response || $scenario == wrong-book ]]; then
+if [[ $scenario == happy || $scenario == wrong-response || $scenario == missing-response || $scenario == duplicate-response || $scenario == misrouted-response || $scenario == wrong-book || $scenario == disconnect-after-command ]]; then
   "$build/bin/scripted_trader" "${args[@]}" --fixture "$fixture" >"$logs/trader.log" 2>&1 &
 elif [[ $scenario == exchange-crash ]]; then
   "$build/bin/scripted_trader" "${args[@]}" --fixture "$fixture" --stop-after-step 1 >"$logs/trader.log" 2>&1 &
 else
-  "$build/bin/local_trading_peer" "$runtime/aeron" "$scenario" >"$logs/trader.log" 2>&1 &
+  mode=$scenario
+  if [[ $scenario == restart ]]; then mode=after-restart; fi
+  peer_args=("${args[1]}" "$mode")
+  if [[ $scenario == slow-consumer ]]; then peer_args+=("$logs/exchange.log"); fi
+  "$build/bin/local_trading_peer" "${peer_args[@]}" >"$logs/trader.log" 2>&1 &
 fi
 trader=$!; pids+=("$trader")
 if [[ $scenario == exchange-crash ]]; then
@@ -125,6 +153,11 @@ case "$scenario" in
   wrong-response)
     [[ $status == 1 ]] || exit 1
     grep -q 'TRADER FAILED:.*response mismatch' "$logs/trader.log" ;;
+  disconnect-after-command)
+    [[ $status == 1 ]]
+    wait "$exchange"
+    grep -q "^PEER OK received clientId=1 clientOrderId=101" "$logs/exchange.log"
+    grep -q "^TRADER FAILED:.*timeout.*clientId=1 clientOrderId=101 outcome=unknown replies=0/1" "$logs/trader.log" ;;
   missing-response|duplicate-response|misrouted-response)
     [[ $status == 1 ]] || exit 1
     if [[ $scenario == missing-response ]]; then grep -q 'TRADER FAILED:.*timeout' "$logs/trader.log";
@@ -136,7 +169,14 @@ case "$scenario" in
     [[ $status == 1 ]] || exit 1
     if [[ $scenario == session-closed ]]; then grep -q 'gateway session closed' "$logs/exchange.log";
     else grep -q 'exchange idle timeout' "$logs/exchange.log"; fi ;;
-  happy|identity-reject|invalid-command)
+  stalled-consumer)
+    [[ $status == 0 ]]
+    status=0; wait "$exchange" || status=$?
+    [[ $status == 1 ]]
+    id=$(sed -n 's/^PEER event window exhausted clientOrderId=//p' "$logs/trader.log")
+    [[ $id =~ ^[0-9]+$ ]]
+    grep -q "^EXCHANGE FAILED:.*publication timeout.*for command clientId=1 clientOrderId=$id$" "$logs/exchange.log" ;;
+  happy|identity-reject|invalid-command|duplicate-command|restart|slow-consumer)
     [[ $status == 0 ]] || exit 1
     kill -0 "$driver" 2>/dev/null || { echo "Driver exited" >&2; exit 1; }
     kill -TERM "$exchange"
@@ -159,6 +199,14 @@ case "$scenario" in
       grep -q "^TRADER OK commands=$commands events=$events\$" "$logs/trader.log"
       grep -q "^EXCHANGE STOP commands=$commands events=$events resting=0\$" "$logs/exchange.log"
       grep -q "^EXCHANGE BOOK OK steps=$steps\$" "$logs/exchange.log"
+    elif [[ $scenario == slow-consumer ]]; then
+      id=$(sed -n 's/^PEER event window exhausted clientOrderId=//p' "$logs/trader.log")
+      [[ $id =~ ^[0-9]+$ ]]
+      grep -qx "EXCHANGE STOP commands=$id events=$id resting=0" "$logs/exchange.log"
+      grep -qx "PEER OK slow-consumer commands=$id" "$logs/trader.log"
+    elif [[ $scenario == duplicate-command || $scenario == restart ]]; then
+      grep -qx "EXCHANGE STOP commands=3 events=3 resting=0" "$logs/exchange.log"
+      grep -q "^PEER OK" "$logs/trader.log"
     else grep -q '^PEER OK' "$logs/trader.log"; fi ;;
 esac
 cat "$logs/trader.log" "$logs/exchange.log"

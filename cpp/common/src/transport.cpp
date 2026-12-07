@@ -68,7 +68,8 @@ void Endpoint::check() {
     }
 }
 
-void Endpoint::send(std::span<char> bytes, Deadline deadline) {
+void Endpoint::send(std::span<char> bytes, Deadline deadline,
+                    const std::function<void()>& on_backpressure) {
     if (!publication_)
         throw std::logic_error("endpoint not registered yet");
     if (bytes.empty() || bytes.size() > frame_limit_ ||
@@ -77,10 +78,16 @@ void Endpoint::send(std::span<char> bytes, Deadline deadline) {
     }
     aeron::concurrent::AtomicBuffer buffer(reinterpret_cast<std::uint8_t*>(bytes.data()),
                                            bytes.size());
+    bool notified = false;
     offer_until(
         [&] {
             check();
-            return publication_->offer(buffer);
+            const auto status = publication_->offer(buffer);
+            if (status == aeron::BACK_PRESSURED && on_backpressure && !notified) {
+                notified = true;
+                on_backpressure();
+            }
+            return status;
         },
         deadline);
 }
@@ -178,7 +185,8 @@ void TradingEndpoint::send_command(const OrderCommand& command, Deadline deadlin
         },
         command);
 }
-void TradingEndpoint::send_event(const OrderEvent& event, Deadline deadline) {
+void TradingEndpoint::send_event(const OrderEvent& event, Deadline deadline,
+                                 const std::function<void()>& on_backpressure) {
     require_role(TradingRole::exchange);
     std::visit(
         [&](const auto& value) {
@@ -195,7 +203,7 @@ void TradingEndpoint::send_event(const OrderEvent& event, Deadline deadline) {
                 else
                     return encode_order_replaced(value);
             }();
-            endpoint_.send(frame, deadline);
+            endpoint_.send(frame, deadline, on_backpressure);
         },
         event);
 }
