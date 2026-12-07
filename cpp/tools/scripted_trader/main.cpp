@@ -31,29 +31,19 @@ int main(int argc, char** argv) {
         std::cout << "TRADER READY clients=1,2\n" << std::flush;
         client.start(hft::Clock::now(), config.timeout);
         std::size_t first = 0, sent = 0, received = 0;
-<<<<<<< Updated upstream
-        while (!hft::local::stopping && client.status() != hft::ScriptStatus::complete &&
-               client.status() != hft::ScriptStatus::failed) {
-            client.check_timeout(hft::Clock::now());
-            // Test hook (exchange-crash): once step N's gate is met, report it and stop
-            // this process so the launcher can kill the exchange before step N+1 is sent.
-            if (config.stop_after_step != 0 &&
-                client.pending_command() ==
-                    &client.scenario().steps()[config.stop_after_step].command) {
-                std::cout << "TRADER STEP " << config.stop_after_step << " DONE\n" << std::flush;
-                std::raise(SIGSTOP);
-            }
-            if (const auto* command = client.pending_command()) {
-                try {
-                    routes[command->sender - 1]->send_command(command->message, *client.deadline());
-                } catch (const std::exception& e) {
-                    client.fail_send(e.what());
-                    break;
-=======
         try {
             while (!hft::local::stopping && client.status() != hft::ScriptStatus::complete &&
                    client.status() != hft::ScriptStatus::failed) {
                 client.check_timeout(hft::Clock::now());
+                // Test hook (exchange-crash): once step N's gate is met, report it and stop
+                // this process so the launcher can kill the exchange before step N+1 is sent.
+                if (config.stop_after_step != 0 &&
+                    client.pending_command() ==
+                        &client.scenario().steps()[config.stop_after_step].command) {
+                    std::cout << "TRADER STEP " << config.stop_after_step << " DONE\n"
+                              << std::flush;
+                    std::raise(SIGSTOP);
+                }
                 if (const auto* command = client.pending_command()) {
                     try {
                         routes[command->sender - 1]->send_command(command->message,
@@ -64,7 +54,6 @@ int main(int argc, char** argv) {
                     }
                     ++sent;
                     client.mark_sent(hft::Clock::now());
->>>>>>> Stashed changes
                 }
                 bool progress = false;
                 for (std::size_t i = 0; i < routes.size(); ++i) {

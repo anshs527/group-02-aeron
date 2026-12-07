@@ -7,11 +7,7 @@ shift
 root=$(cd "$(dirname "$0")/.." && pwd)
 build=$(realpath "${1:-$root/build/debug}")
 scenario=${2:-happy}
-<<<<<<< Updated upstream
-case "$scenario" in happy|no-driver|no-peer|wrong-response|missing-response|session-closed|identity-reject|invalid-command|peer-exit|duplicate-response|misrouted-response|wrong-book|exchange-crash) ;; *) echo "Unknown scenario: $scenario" >&2; exit 2;; esac
-=======
-case "$scenario" in happy|no-driver|no-peer|wrong-response|missing-response|session-closed|identity-reject|invalid-command|peer-exit|duplicate-response|misrouted-response|disconnect-after-command|duplicate-command|restart|slow-consumer|stalled-consumer) ;; *) echo "Unknown scenario: $scenario" >&2; exit 2;; esac
->>>>>>> Stashed changes
+case "$scenario" in happy|no-driver|no-peer|wrong-response|missing-response|session-closed|identity-reject|invalid-command|peer-exit|duplicate-response|misrouted-response|wrong-book|exchange-crash|disconnect-after-command|duplicate-command|restart|slow-consumer|stalled-consumer) ;; *) echo "Unknown scenario: $scenario" >&2; exit 2;; esac
 mkdir -p "$build/logs"
 logs=$(mktemp -d "$build/logs/local-trading.XXXXXXXX")
 runtime=$(mktemp -d /tmp/hft-local-trading.XXXXXXXX)
@@ -66,7 +62,6 @@ if [[ $scenario == no-driver || $scenario == no-peer ]]; then
   grep -Eq 'startup timeout|driver|Driver|cnc|CnC' "$logs/exchange.log"
   exit 0
 fi
-<<<<<<< Updated upstream
 fixture="$root/tests/fixtures/acceptance/partial_fill_then_cancel.txt"
 exchange_fixture=$fixture
 if [[ $scenario == wrong-book ]]; then
@@ -77,8 +72,6 @@ if [[ $scenario == wrong-book ]]; then
   changed=$(diff "$fixture" "$exchange_fixture" | grep -c '^>' || true)
   [[ $changed == 1 ]] || { echo "wrong-book setup changed $changed lines, expected 1" >&2; exit 1; }
 fi
-if [[ $scenario == missing-response || $scenario == duplicate-response || $scenario == misrouted-response ]]; then
-=======
 if [[ $scenario == restart ]]; then
   "$build/bin/local_exchange" "${args[@]}" >"$logs/before-exchange.log" 2>&1 &
   exchange=$!; pids+=("$exchange")
@@ -98,7 +91,6 @@ if [[ $scenario == restart ]]; then
   args[1]="$runtime/restarted"
 fi
 if [[ $scenario == missing-response || $scenario == duplicate-response || $scenario == misrouted-response || $scenario == disconnect-after-command ]]; then
->>>>>>> Stashed changes
   "$build/bin/local_trading_peer" "$runtime/aeron" "$scenario" >"$logs/exchange.log" 2>&1 &
   exchange=$!; pids+=("$exchange")
   args=(--aeron-dir "$runtime/aeron" --timeout-ms 1000)
@@ -107,25 +99,27 @@ else
   if [[ $scenario == happy || $scenario == wrong-book || $scenario == exchange-crash ]]; then
     exchange_args+=(--fixture "$exchange_fixture")
   fi
-  "$build/bin/local_exchange" "${exchange_args[@]}" >"$logs/exchange.log" 2>&1 &
+  exchange_env=()
+  if [[ $scenario == slow-consumer ]]; then
+    exchange_env=(env HFT_TEST_TRACE_EVENT_BACKPRESSURE=1)
+  fi
+  "${exchange_env[@]}" "$build/bin/local_exchange" "${exchange_args[@]}" >"$logs/exchange.log" 2>&1 &
   exchange=$!; pids+=("$exchange")
 fi
 if [[ $scenario == wrong-response ]]; then
   sed 's/fillPriceTicks=100/fillPriceTicks=99/g' "$fixture" >"$runtime/wrong.txt"
   fixture="$runtime/wrong.txt"
 fi
-<<<<<<< Updated upstream
-if [[ $scenario == happy || $scenario == wrong-response || $scenario == missing-response || $scenario == duplicate-response || $scenario == misrouted-response || $scenario == wrong-book ]]; then
-=======
-if [[ $scenario == happy || $scenario == wrong-response || $scenario == missing-response || $scenario == duplicate-response || $scenario == misrouted-response || $scenario == disconnect-after-command ]]; then
->>>>>>> Stashed changes
+if [[ $scenario == happy || $scenario == wrong-response || $scenario == missing-response || $scenario == duplicate-response || $scenario == misrouted-response || $scenario == wrong-book || $scenario == disconnect-after-command ]]; then
   "$build/bin/scripted_trader" "${args[@]}" --fixture "$fixture" >"$logs/trader.log" 2>&1 &
 elif [[ $scenario == exchange-crash ]]; then
   "$build/bin/scripted_trader" "${args[@]}" --fixture "$fixture" --stop-after-step 1 >"$logs/trader.log" 2>&1 &
 else
   mode=$scenario
   if [[ $scenario == restart ]]; then mode=after-restart; fi
-  "$build/bin/local_trading_peer" "${args[1]}" "$mode" >"$logs/trader.log" 2>&1 &
+  peer_args=("${args[1]}" "$mode")
+  if [[ $scenario == slow-consumer ]]; then peer_args+=("$logs/exchange.log"); fi
+  "$build/bin/local_trading_peer" "${peer_args[@]}" >"$logs/trader.log" 2>&1 &
 fi
 trader=$!; pids+=("$trader")
 if [[ $scenario == exchange-crash ]]; then
@@ -198,7 +192,6 @@ case "$scenario" in
     [[ $status == 0 ]] || exit 1
     grep -q 'resting=0$' "$logs/exchange.log"
     if [[ $scenario == happy ]]; then
-<<<<<<< Updated upstream
       # Expected totals come from the fixture: one cmd: and one book: per step.
       steps=$(grep -c '^step: ' "$fixture"); commands=$(grep -c '^cmd: ' "$fixture")
       events=$(grep -c '^expect: ' "$fixture")
@@ -206,9 +199,6 @@ case "$scenario" in
       grep -q "^TRADER OK commands=$commands events=$events\$" "$logs/trader.log"
       grep -q "^EXCHANGE STOP commands=$commands events=$events resting=0\$" "$logs/exchange.log"
       grep -q "^EXCHANGE BOOK OK steps=$steps\$" "$logs/exchange.log"
-=======
-      grep -q '^TRADER OK commands=3 events=5$' "$logs/trader.log"
-      grep -q '^EXCHANGE STOP commands=3 events=5 resting=0$' "$logs/exchange.log"
     elif [[ $scenario == slow-consumer ]]; then
       id=$(sed -n 's/^PEER event window exhausted clientOrderId=//p' "$logs/trader.log")
       [[ $id =~ ^[0-9]+$ ]]
@@ -217,7 +207,6 @@ case "$scenario" in
     elif [[ $scenario == duplicate-command || $scenario == restart ]]; then
       grep -qx "EXCHANGE STOP commands=3 events=3 resting=0" "$logs/exchange.log"
       grep -q "^PEER OK" "$logs/trader.log"
->>>>>>> Stashed changes
     else grep -q '^PEER OK' "$logs/trader.log"; fi ;;
 esac
 cat "$logs/trader.log" "$logs/exchange.log"

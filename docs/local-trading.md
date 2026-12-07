@@ -132,9 +132,9 @@ exchange. The restart case runs this procedure with market data disabled.
 
 CTest registers the reference scenario, no driver/peer, wrong fixture response,
 missing/duplicate/misrouted replies, malformed-session closure, identity rejection,
-<<<<<<< Updated upstream
-peer exit, wrong book, exchange crash, and simultaneous isolated runs under the
-integration label. The reference scenario derives its expected counts from the
+peer exit, wrong book, exchange crash, disconnect after receipt, duplicate commands,
+a clean restart, slow and stalled event consumers, and simultaneous isolated runs under
+the integration label. The reference scenario derives its expected counts from the
 fixture's `step:`, `cmd:` and `expect:` lines and requires `EXCHANGE BOOK OK`.
 `wrong-book` gives only the exchange a fixture copy whose step-2 `resting:` line
 says `leavesQuantity=5` (setup fails unless exactly one line changed); the
@@ -146,18 +146,9 @@ trader, which must fail with a step-2 timeout. Negative
 cases require an expected diagnostic and exit code; watchdog kills are failures.
 Existing adapter tests cover real backpressure and now also deferred readiness,
 raw polling and typed nonblocking polling. Unit tests cover the client's deadline
-accessor.
-=======
-peer exit, disconnect after receipt, duplicate commands, a clean restart,
-slow and stalled event consumers, and simultaneous isolated runs under the
-integration label. Negative
-cases require an expected diagnostic and exit code; watchdog kills are failures.
-Existing adapter tests cover real backpressure and now also deferred readiness,
-raw polling and typed nonblocking polling. Unit tests cover the client's deadline
-accessor. The slow-consumer cases exhaust the event publication window before draining
-or waiting for the exchange deadline. The stalled case verifies the command
-ID on the exchange's publication timeout.
->>>>>>> Stashed changes
+accessor. The slow-consumer test waits for a backpressured offer from the exchange
+for its final reply before draining and checking all replies in order. The stalled
+case verifies the command ID on the exchange publication timeout.
 
 ```bash
 ctest --preset debug -L unit --no-tests=error

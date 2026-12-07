@@ -16,6 +16,7 @@ inline void stop(int) { stopping = 1; }
 struct Options {
     TradingOptions a, b;
     std::string fixture;
+    std::size_t stop_after_step = 0;
     std::string md_session_state;
     std::int32_t md_incremental_stream = 3001, md_snapshot_stream = 3002;
     std::chrono::milliseconds md_snapshot_interval{1000};
@@ -36,7 +37,7 @@ inline Options options(int argc, char** argv, bool trader) {
             result.a.aeron_dir = result.b.aeron_dir = value;
         else if (key == "--md-session-state" && !trader)
             result.md_session_state = value;
-        else if (key == "--fixture" && trader)
+        else if (key == "--fixture")
             result.fixture = value;
         else {
             std::int32_t n{};

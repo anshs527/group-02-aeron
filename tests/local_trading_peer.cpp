@@ -1,13 +1,16 @@
 #include "hft/transport.hpp"
 #include <array>
+#include <fstream>
 #include <iostream>
 #include <thread>
 
 int main(int argc, char** argv) {
     try {
-        if (argc != 3)
+        if (argc < 3)
             throw std::invalid_argument("driver directory and scenario required");
         const std::string mode = argv[2];
+        if (argc != (mode == "slow-consumer" ? 4 : 3))
+            throw std::invalid_argument("slow consumer also requires the exchange log path");
         hft::TradingOptions ao{argv[1]}, bo{argv[1], 2003, 2004};
         if (mode == "missing-response" || mode == "duplicate-response" ||
             mode == "misrouted-response" || mode == "disconnect-after-command") {
@@ -81,6 +84,26 @@ int main(int argc, char** argv) {
                 if (a.ready())
                     throw std::runtime_error("stalled exchange did not exit");
             } else {
+                // A full window is only a readiness hint. Wait for the exchange's actual
+                // BACK_PRESSURED offer for this reply before advancing the subscription.
+                const auto marker = "EXCHANGE REJECT BACKPRESSURED clientId=1 clientOrderId=" +
+                                    std::to_string(sent);
+                bool observed = false;
+                while (!observed && hft::Clock::now() < deadline) {
+                    std::ifstream exchange_log(argv[3]);
+                    if (!exchange_log)
+                        throw std::runtime_error("cannot open exchange log");
+                    for (std::string line; std::getline(exchange_log, line);) {
+                        if (line == marker) {
+                            observed = true;
+                            break;
+                        }
+                    }
+                    if (!observed)
+                        std::this_thread::sleep_for(1ms);
+                }
+                if (!observed)
+                    throw std::runtime_error("exchange did not report " + marker);
                 for (std::uint64_t id = 1; id <= sent; ++id) {
                     const hft::OrderRejected expected{1, id, 1, hft::RequestType::cancel_order,
                                                       hft::RejectReason::unknown_order};
