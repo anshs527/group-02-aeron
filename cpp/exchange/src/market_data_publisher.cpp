@@ -77,21 +77,24 @@ void Publisher::apply(std::span<const OrderEvent> events) {
         require(std::none_of(orders_.begin(), orders_.end(), [&](const Order& o) {
             return o.client == a.client_id && o.client_order == a.client_order_id;
         }));
-        orders_.insert(
-            it, {a.order_id, a.client_order_id, a.client_id, a.side, a.price_ticks, a.quantity});
+        orders_.insert(it, {a.order_id, a.client_order_id, a.client_id, a.side, a.price_ticks,
+                            a.quantity, a.quantity});
         taker_id = a.order_id;
     } else if (replaced) {
-        // The order keeps its IDs and side; its price and open quantity change
-        // (protocol.md D-30, matching-rules.md M-29). A terminal replace (leaves 0)
-        // never trades: find() below rejects any fill of an order with nothing open.
+        // The order keeps its IDs, side and cumulative fills; its price, total and
+        // open quantity change (protocol.md D-30, matching-rules.md M-29, M-32). A
+        // terminal replace (leaves 0) never trades: find() below rejects any fill
+        // of an order with nothing open.
         const auto& r = *replaced;
         require(r.symbol_id == symbol_ && r.replace_client_order_id &&
                 r.replace_client_order_id != UINT64_MAX && r.price_ticks > 0 && r.quantity &&
                 r.quantity != UINT64_MAX && r.leaves_quantity <= r.quantity);
         auto& o = find(r.order_id, r.client_id, r.orig_client_order_id);
-        require(o.side == r.side);
+        require(o.side == r.side &&
+                r.quantity - r.leaves_quantity == o.total - o.quantity); // Fills preserved.
         o.price = r.price_ticks;
         o.quantity = r.leaves_quantity;
+        o.total = r.quantity;
         taker_id = r.order_id;
     } else {
         require(events.size() == 1 && cancelled->symbol_id == symbol_);

@@ -223,6 +223,53 @@ TEST(MarketDataPublisher, InconsistentReplaceEventsFailFeed) {
         EXPECT_TRUE(p.failed());
     }
 }
+// matching-rules.md M-29, M-32: a replace keeps the order's cumulative fills, so
+// reported total minus reported leaves must equal the fills already published.
+TEST(MarketDataPublisher, ReplaceThatChangesCumulativeFillsFailsFeed) {
+    for (int variant = 0; variant < 3; ++variant) {
+        SCOPED_TRACE(variant);
+        OrderBook book(1);
+        Publisher p(1, 1);
+        std::vector<OrderEvent> events;
+        const auto feed = [&] {
+            p.process(events);
+            p.drain_updates([](const Message&) {});
+            events.clear();
+        };
+        book.submit({1, 1, 1, Side::sell, 100, 10}, events);
+        feed();
+        book.submit({2, 1, 1, Side::buy, 100, 4}, events); // Fills 4; 6 stay open.
+        feed();
+        book.replace({1, 2, 1, 1, 100, 4}, events); // Terminal: total 4 = filled.
+        ASSERT_EQ(events.size(), 1U);
+        auto& r = std::get<OrderReplaced>(events[0]);
+        ASSERT_EQ(r.quantity, 4U);
+        ASSERT_EQ(r.leaves_quantity, 0U);
+        if (variant == 0) { // The genuine acknowledgement is accepted.
+            feed();
+            EXPECT_FALSE(p.failed());
+            continue;
+        }
+        if (variant == 1)
+            r.quantity = 10; // False terminal acknowledgement: claims all 10 filled.
+        if (variant == 2)
+            r = OrderReplaced{1, 2, 1, 1, 1, Side::sell, 100, 10, 8, QueuePriority::lost};
+        EXPECT_THROW(p.process(events), std::runtime_error);
+        EXPECT_TRUE(p.failed());
+        EXPECT_THROW(p.process(events), std::runtime_error) << "the failure is permanent";
+    }
+}
+TEST(MarketDataPublisher, ReplacesAfterPartialFillsReconcile) {
+    Harness h;
+    h.submit({1, 1, 1, Side::sell, 100, 10});
+    h.submit({2, 1, 1, Side::buy, 100, 4}); // 4 filled, 6 open at 100.
+    h.submit({2, 2, 1, Side::buy, 97, 3});
+    h.replace({1, 2, 1, 1, 97, 12}); // Crossing: 8 open, takes 3 at 97, rests 5.
+    EXPECT_EQ(h.model.book, (md_test::Book{{{Side::sell, 97}, 5}}));
+    h.replace({1, 3, 1, 1, 97, 6}); // Terminal: 6 is below the 7 filled.
+    EXPECT_TRUE(h.model.book.empty());
+    EXPECT_FALSE(h.publisher.failed());
+}
 TEST(MarketDataPublisher, FullOrderCapacityAllowsFullyFilledIncomingTaker) {
     Publisher p(1, 1, {1, 1, 2});
     OrderBook book(1);
