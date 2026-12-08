@@ -1,0 +1,22 @@
+# Overload workload: 2000 commands per second while the launcher pauses the
+# exchange for 1.5 s. Short send and response timeouts make failed sends,
+# timeouts and late responses certain; the drain lets late responses arrive.
+name=overload
+seed=9022
+symbolId=1
+clients=2
+profile=steady
+rate=2000
+warmupMs=200
+measureMs=2000
+drainMs=3000
+sendTimeoutMs=20
+responseTimeoutMs=100
+lateThresholdUs=1000
+cancelPercent=20
+unknownCancelPercent=5
+priceMin=95
+priceMax=105
+quantityMin=1
+quantityMax=20
+maxCommands=20000

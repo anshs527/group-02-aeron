@@ -1,0 +1,179 @@
+#pragma once
+
+#include "hft/protocol.hpp"
+
+#include <array>
+#include <chrono>
+#include <cstddef>
+#include <cstdint>
+#include <istream>
+#include <optional>
+#include <string>
+#include <unordered_map>
+#include <vector>
+
+// Deterministic open-loop workload (issue #22, docs/workload.md). The generator
+// turns a seed and a spec into a fixed command plan with scheduled send offsets.
+// The runner sends on that schedule whatever the responses do, and accounts for
+// every planned command. Neither part touches a transport or reads a clock.
+namespace hft::workload {
+
+using Nanos = std::uint64_t; // offset from the run start, in nanoseconds
+
+enum class Profile : std::uint8_t { steady, burst };
+enum class Phase : std::uint8_t { warmup = 0, measurement = 1, cleanup = 2 };
+inline constexpr std::size_t phase_count = 3;
+const char* phase_name(Phase phase);
+
+struct Spec {
+    std::string name;
+    std::uint64_t seed{};
+    std::uint32_t symbol_id{};
+    std::uint32_t clients{}; // 1: client 1 only; 2: clients 1 and 2
+    Profile profile{};
+    std::uint64_t rate{};       // commands per second (the base rate for burst)
+    std::uint64_t burst_rate{}; // burst profile only
+    std::uint64_t burst_period_ms{};
+    std::uint64_t burst_length_ms{};
+    std::uint64_t warmup_ms{};
+    std::uint64_t measure_ms{};
+    std::uint64_t drain_ms{};
+    std::uint64_t send_timeout_ms{};
+    std::uint64_t response_timeout_ms{};
+    std::uint64_t late_threshold_us{};
+    std::uint32_t cancel_percent{};
+    std::uint32_t unknown_cancel_percent{};
+    std::int64_t price_min{};
+    std::int64_t price_max{};
+    std::uint64_t quantity_min{};
+    std::uint64_t quantity_max{};
+    std::uint64_t max_commands{};
+};
+// One `key=value` per line; `#` comment lines and blank lines are ignored. Every
+// key is required (burst keys only with profile=burst); unknown or duplicate keys,
+// malformed integers and inconsistent values throw std::invalid_argument.
+Spec parse_spec(std::istream& input);
+// Canonical text of every field in a fixed order; parse_spec(canonical) == spec.
+std::string canonical(const Spec& spec);
+
+struct PlannedCommand {
+    Nanos scheduled;
+    Phase phase;
+    std::uint32_t sender;
+    OrderCommand command;
+};
+struct Plan {
+    std::vector<PlannedCommand> commands;
+    std::uint64_t digest; // FNV-1a over scheduled offsets, senders and encoded frames
+};
+// Same spec, same plan, on every platform: own PRNG, integer arithmetic only.
+Plan generate(const Spec& spec);
+
+struct Counters {
+    std::uint64_t scheduled = 0, sent = 0, send_failed = 0, send_timeouts = 0, unsent = 0;
+    std::uint64_t accepted = 0, cancelled = 0, rejected = 0, timed_out = 0, outstanding = 0;
+    std::uint64_t late_responses = 0, fills = 0;
+    std::uint64_t late_sends = 0, lateness_sum_ns = 0, lateness_max_ns = 0;
+    std::uint64_t responses = 0, response_sum_ns = 0, response_max_ns = 0;
+    std::uint64_t first_send_ns = 0, last_send_ns = 0;
+};
+
+class Runner {
+  public:
+    using Clock = std::chrono::steady_clock;
+    using TimePoint = Clock::time_point;
+    // Allocates every record and the correlation index here, before the run.
+    Runner(Spec spec, Plan plan);
+    void start(TimePoint now);
+    // The next command whose scheduled time has come, or none. Late commands are
+    // sent late, never skipped; only the send cutoff turns them into `unsent`.
+    const PlannedCommand* due(TimePoint now) const;
+    void mark_sent(TimePoint now);
+    // The transport did not publish the command (deadline or closed publication).
+    void mark_send_failed(TimePoint now, bool timeout);
+    // recipient is the route the event arrived on, independent of its clientId.
+    void on_event(std::uint32_t recipient, const OrderEvent& event, TimePoint now);
+    // Applies response timeouts and the send cutoff.
+    void tick(TimePoint now);
+    // Planned work is over: everything sent or unsent, nothing outstanding, and
+    // either every timed-out command answered late or the drain bound passed.
+    bool settled(TimePoint now) const;
+    // Queues one CancelOrder per sent NewOrder not known to be done, so the book
+    // can end empty. Cleanup commands are accounted in Phase::cleanup.
+    void begin_cleanup(TimePoint now);
+    // Every cleanup command was sent and answered, on time or late.
+    bool cleanup_settled() const;
+    bool cleanup_expired(TimePoint now) const;
+
+    bool failed() const { return !diagnostic_.empty(); }
+    const std::string& diagnostic() const { return diagnostic_; }
+    const Counters& counters(Phase phase) const {
+        return counters_[static_cast<std::size_t>(phase)];
+    }
+    Counters total() const;
+    // Empty when every invariant of docs/workload.md section 4 holds.
+    std::string check_invariants() const;
+    std::uint64_t events() const { return events_; }
+    std::uint64_t response_digest() const { return response_digest_; }
+    const Spec& spec() const { return spec_; }
+    const Plan& plan() const { return plan_; }
+    Nanos elapsed(TimePoint now) const;
+
+  private:
+    enum class State : std::uint8_t {
+        planned,
+        sent,
+        send_failed,
+        unsent,
+        accepted,
+        cancelled,
+        rejected,
+        timed_out
+    };
+    struct Record {
+        Nanos sent_at = 0;
+        State state = State::planned;
+        bool answered_late = false;
+        bool accept_seen = false; // NewOrder: OrderAccepted arrived (on time or late)
+        bool order_done = false;  // NewOrder: filled, cancelled or rejected
+    };
+    struct Key {
+        std::uint32_t client;
+        std::uint64_t client_order_id;
+        bool operator==(const Key&) const = default;
+    };
+    struct KeyHash {
+        std::size_t operator()(const Key& key) const noexcept;
+    };
+    Counters& counters_for(std::size_t index);
+    Phase phase_of(std::size_t index) const;
+    void fail(const std::string& reason);
+    void index(std::size_t position);
+    std::size_t* find(std::uint32_t client, std::uint64_t client_order_id);
+    void answer(std::size_t position, State outcome, Nanos now);
+
+    Spec spec_;
+    Plan plan_;
+    std::vector<Record> records_;
+    std::unordered_map<Key, std::size_t, KeyHash> index_;
+    std::array<Counters, phase_count> counters_{};
+    std::array<std::uint64_t, 3> next_client_order_id_{};
+    TimePoint start_{};
+    std::size_t next_ = 0;
+    std::size_t timeout_cursor_ = 0; // lowest index that may still be outstanding
+    std::size_t planned_ = 0;        // size of the seeded plan, before cleanup commands
+    std::size_t awaiting_late_ = 0;
+    bool started_ = false;
+    bool cleanup_ = false;
+    Nanos cleanup_start_ = 0;
+    std::uint64_t events_ = 0;
+    std::uint64_t response_digest_ = 1469598103934665603ULL;
+    std::string diagnostic_;
+};
+
+// Key=value metadata for one run (docs/workload.md section 5). `extra` lines
+// such as the commit, host and start time are appended unchanged.
+std::string metadata(const Runner& runner, const std::vector<std::string>& extra);
+// One summary line per phase plus a total line, for logs and scripts.
+std::string summary(const Runner& runner);
+} // namespace hft::workload

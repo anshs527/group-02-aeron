@@ -155,6 +155,11 @@ ctest --preset debug -L unit --no-tests=error
 timeout --kill-after=5s 180s ctest --preset debug -L integration --no-tests=error
 ```
 
+The open-loop workload (issue #22) runs the same exchange with `workload_trader`
+instead of `scripted_trader`: `local_workload_steady`, `_burst`, `_repeat` and
+`_overload`, labelled `integration` and `workload`. See
+[workload](workload.md).
+
 Repeat with release and asan. Reference runtime is Ubuntu 24.04; record the actual
 host environment and every blocker in `docs/verification.md`.
 
