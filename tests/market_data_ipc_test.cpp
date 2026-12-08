@@ -338,8 +338,20 @@ void local_exchange_scenario(bool reject_unknown_symbol) {
         }
     }
     EXPECT_TRUE(periodic);
+    // Replace (matching-rules.md section 7): total 7 with 4 filled leaves 3 at 101.
+    // One batch empties level 100 and creates level 101.
+    a.send_command(ReplaceOrder{1, 3, 1, 1, 101, 7}, deadline());
+    EXPECT_EQ(a.receive_event(deadline()), (OrderEvent{OrderReplaced{1, 3, 1, 1, 1, Side::sell, 101,
+                                                                     7, 3, QueuePriority::lost}}));
+    const auto removed = updates.receive();
+    EXPECT_EQ(removed, (Message{LevelUpdate{1, 1, 3, 0, 2, Side::sell, 100, 0}}));
+    model.accept(removed);
+    const auto added = updates.receive();
+    EXPECT_EQ(added, (Message{LevelUpdate{1, 1, 3, 1, 2, Side::sell, 101, 3}}));
+    model.accept(added);
+    EXPECT_EQ(model.book, (md_test::Book{{{Side::sell, 101}, 3}}));
     a.send_command(CancelOrder{1, 2, 1, 1}, deadline());
-    EXPECT_TRUE(std::holds_alternative<OrderCancelled>(a.receive_event(deadline())));
+    EXPECT_EQ(a.receive_event(deadline()), (OrderEvent{OrderCancelled{1, 2, 1, 1, 1, 3}}));
     model.accept(updates.receive());
     EXPECT_TRUE(model.book.empty());
     ASSERT_EQ(::kill(child.pid, SIGTERM), 0);

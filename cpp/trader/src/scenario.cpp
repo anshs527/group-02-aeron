@@ -8,6 +8,7 @@
 #include <sstream>
 #include <stdexcept>
 #include <utility>
+#include <vector>
 
 namespace hft {
 namespace {
@@ -55,13 +56,42 @@ struct Fields {
             return Side::sell;
         invalid(line, "invalid side " + value);
     }
+    // Enum values use the schema's validValue names (schemas/trading.xml).
+    template <typename T>
+    T choice(const std::string& key, const std::vector<std::pair<const char*, T>>& names) {
+        auto value = take(key);
+        for (const auto& [name, result] : names)
+            if (value == name)
+                return result;
+        invalid(line, "invalid " + key + " " + value);
+    }
     Liquidity liquidity() {
-        auto value = take("liquidity");
-        if (value == "Maker")
-            return Liquidity::maker;
-        if (value == "Taker")
-            return Liquidity::taker;
-        invalid(line, "invalid liquidity " + value);
+        return choice<Liquidity>("liquidity",
+                                 {{"Maker", Liquidity::maker}, {"Taker", Liquidity::taker}});
+    }
+    QueuePriority priority() {
+        return choice<QueuePriority>(
+            "priority", {{"Retained", QueuePriority::retained}, {"Lost", QueuePriority::lost}});
+    }
+    RequestType request_type() {
+        return choice<RequestType>("requestType", {{"NewOrder", RequestType::new_order},
+                                                   {"CancelOrder", RequestType::cancel_order},
+                                                   {"ReplaceOrder", RequestType::replace_order}});
+    }
+    RejectReason reason() {
+        using R = RejectReason;
+        return choice<R>("rejectReason", {{"MalformedMessage", R::malformed_message},
+                                          {"UnsupportedVersion", R::unsupported_version},
+                                          {"UnknownClient", R::unknown_client},
+                                          {"UnknownSymbol", R::unknown_symbol},
+                                          {"InvalidSide", R::invalid_side},
+                                          {"InvalidPrice", R::invalid_price},
+                                          {"InvalidQuantity", R::invalid_quantity},
+                                          {"DuplicateClientOrderId", R::duplicate_client_order_id},
+                                          {"UnknownOrder", R::unknown_order},
+                                          {"OrderAlreadyDone", R::order_already_done},
+                                          {"Throttled", R::throttled},
+                                          {"InternalError", R::internal_error}});
     }
     void finish() const {
         if (!values.empty())
@@ -93,7 +123,12 @@ std::vector<std::string> pending(Fields& fields, const std::set<std::string>& re
             invalid(fields.line, "unknown pending requirement " + id);
     return result;
 }
-OrderCommand command(Fields& f) {
+// Replace messages exist from schema version 2 (protocol.md section 14).
+void require_replace_version(std::uint16_t version, std::size_t line, const std::string& type) {
+    if (version < replace_min_version)
+        invalid(line, type + " requires fixture version 2");
+}
+OrderCommand command(Fields& f, std::uint16_t version) {
     auto type = f.take("msg");
     if (type == "NewOrder")
         return NewOrder{f.id32("clientId"), f.id64("clientOrderId"), f.id32("symbolId"),
@@ -101,9 +136,15 @@ OrderCommand command(Fields& f) {
     if (type == "CancelOrder")
         return CancelOrder{f.id32("clientId"), f.id64("clientOrderId"), f.id64("origClientOrderId"),
                            f.id32("symbolId")};
+    if (type == "ReplaceOrder") {
+        require_replace_version(version, f.line, type);
+        return ReplaceOrder{f.id32("clientId"),          f.id64("clientOrderId"),
+                            f.id64("origClientOrderId"), f.id32("symbolId"),
+                            f.price("priceTicks"),       f.id64("quantity")};
+    }
     invalid(f.line, "unsupported command " + type);
 }
-OrderEvent event(Fields& f) {
+OrderEvent event(Fields& f, std::uint16_t version) {
     auto type = f.take("msg");
     if (type == "OrderAccepted")
         return OrderAccepted{
@@ -124,6 +165,28 @@ OrderEvent event(Fields& f) {
         return OrderCancelled{f.id32("clientId"),          f.id64("cancelClientOrderId"),
                               f.id64("origClientOrderId"), f.id64("orderId"),
                               f.id32("symbolId"),          f.id64("cancelledQuantity")};
+    if (type == "OrderReplaced") {
+        require_replace_version(version, f.line, type);
+        return OrderReplaced{f.id32("clientId"),
+                             f.id64("replaceClientOrderId"),
+                             f.id64("origClientOrderId"),
+                             f.id64("orderId"),
+                             f.id32("symbolId"),
+                             f.side(),
+                             f.price("priceTicks"),
+                             f.id64("quantity"),
+                             f.id64("leavesQuantity", true),
+                             f.priority()};
+    }
+    if (type == "OrderRejected") {
+        // A fixture names the symbol: rejects with a null symbol are gateway-only
+        // (protocol.md section 5.1) and belong in gateway tests.
+        OrderRejected rejected{f.id32("clientId"), f.id64("clientOrderId"), f.id32("symbolId"),
+                               f.request_type(), f.reason()};
+        if (rejected.request_type == RequestType::replace_order)
+            require_replace_version(version, f.line, "ReplaceOrder reject");
+        return rejected;
+    }
     invalid(f.line, "unsupported response " + type);
 }
 template <typename Message>
@@ -197,7 +260,7 @@ Scenario parse_scenario(std::istream& input) {
         } else if (directive == "cmd:" && phase == Phase::command) {
             auto& c = result.steps_.back().command;
             c.sender = f.id32("from");
-            c.message = command(f);
+            c.message = command(f, result.version_);
             identity(c.message, c.sender, result.symbol_id_, line_number);
             c.pending = pending(f, requirements);
             c.line = line_number;
@@ -208,7 +271,7 @@ Scenario parse_scenario(std::istream& input) {
             if (e.ref.find(',') != std::string::npos || !refs.insert(e.ref).second)
                 invalid(line_number, "invalid or duplicate response ref " + e.ref);
             e.recipient = f.id32("to");
-            e.message = event(f);
+            e.message = event(f, result.version_);
             identity(e.message, e.recipient, result.symbol_id_, line_number);
             e.pending = pending(f, requirements);
             e.line = line_number;

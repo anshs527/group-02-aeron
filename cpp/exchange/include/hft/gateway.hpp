@@ -13,6 +13,7 @@ class CommandSink {
     virtual ~CommandSink() = default;
     virtual void submit(const NewOrder& order) = 0;
     virtual void cancel(const CancelOrder& request) = 0;
+    virtual void replace(const ReplaceOrder& request) = 0;
 };
 
 enum class GatewayAction : std::uint8_t { forwarded, rejected, session_closed };
@@ -45,6 +46,8 @@ class GatewaySession {
                                std::uint64_t client_order_id);
     GatewayResult on_cancel_order(std::span<char> frame, std::uint16_t version, std::uint16_t block,
                                   std::uint64_t client_order_id);
+    GatewayResult on_replace_order(std::span<char> frame, std::uint16_t version,
+                                   std::uint16_t block, std::uint64_t client_order_id);
 
     std::optional<std::uint32_t> bound_client_id_;
     std::vector<std::uint32_t> symbols_;

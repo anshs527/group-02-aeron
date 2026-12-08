@@ -34,6 +34,9 @@ class OrderBook {
 
     void submit(const NewOrder& order, std::vector<OrderEvent>& events);
     void cancel(const CancelOrder& request, std::vector<OrderEvent>& events);
+    // matching-rules.md section 7 (M-28 to M-37). The order keeps its IDs; `quantity`
+    // of RestingOrder becomes the order's current total after the replace.
+    void replace(const ReplaceOrder& request, std::vector<OrderEvent>& events);
 
     std::uint32_t symbol_id() const { return symbol_id_; }
     std::optional<std::int64_t> best_bid() const;
@@ -70,6 +73,10 @@ class OrderBook {
     template <typename Ladder>
     void match(Ladder& opposite, std::uint64_t& opposite_quantity, RestingOrder& taker,
                std::vector<OrderEvent>& events);
+    template <typename Own, typename Opposite>
+    void replace_live(Own& own, std::uint64_t& own_quantity, Opposite& opposite,
+                      std::uint64_t& opposite_quantity, Record& record, const Key& key,
+                      const ReplaceOrder& request, std::vector<OrderEvent>& events);
     OrderRejected reject(const Key& key, RequestType type, RejectReason reason) const;
 
     std::uint32_t symbol_id_;

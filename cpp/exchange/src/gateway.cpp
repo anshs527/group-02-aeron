@@ -3,6 +3,7 @@
 #include <hft_sbe/CancelOrder.h>
 #include <hft_sbe/MessageHeader.h>
 #include <hft_sbe/NewOrder.h>
+#include <hft_sbe/ReplaceOrder.h>
 
 #include <algorithm>
 #include <limits>
@@ -10,10 +11,13 @@
 
 namespace hft {
 namespace {
-// protocol.md section 5.1: both command templates carry clientOrderId at body
+// protocol.md section 5.1: all three command templates carry clientOrderId at body
 // offset 4 in every accepted version, so a frame of at least 20 bytes has it.
 static_assert(sbe::NewOrder::clientOrderIdEncodingOffset() == 4);
 static_assert(sbe::CancelOrder::clientOrderIdEncodingOffset() == 4);
+static_assert(sbe::ReplaceOrder::clientOrderIdEncodingOffset() == 4);
+static_assert(sbe::ReplaceOrder::sbeTemplateId() ==
+              static_cast<std::uint16_t>(TemplateId::replace_order));
 static_assert(sbe::NewOrder::sbeTemplateId() == static_cast<std::uint16_t>(TemplateId::new_order));
 static_assert(sbe::CancelOrder::sbeTemplateId() ==
               static_cast<std::uint16_t>(TemplateId::cancel_order));
@@ -90,8 +94,9 @@ GatewayResult GatewaySession::on_frame(std::span<char> frame) {
     const std::uint16_t template_id = header.templateId();
     const bool new_order = template_id == sbe::NewOrder::sbeTemplateId();
     const bool cancel_order = template_id == sbe::CancelOrder::sbeTemplateId();
+    const bool replace_order = template_id == sbe::ReplaceOrder::sbeTemplateId();
     // D-26: without a valid command template and clientOrderId, no reject can be sent.
-    if (header.schemaId() != schema_id || !(new_order || cancel_order) ||
+    if (header.schemaId() != schema_id || !(new_order || cancel_order || replace_order) ||
         frame.size() < min_correlatable_size) {
         return close();
     }
@@ -101,6 +106,9 @@ GatewayResult GatewaySession::on_frame(std::span<char> frame) {
     }
     if (new_order) {
         return on_new_order(frame, header.version(), header.blockLength(), client_order_id);
+    }
+    if (replace_order) {
+        return on_replace_order(frame, header.version(), header.blockLength(), client_order_id);
     }
     return on_cancel_order(frame, header.version(), header.blockLength(), client_order_id);
 }
@@ -163,6 +171,40 @@ GatewayResult GatewaySession::on_cancel_order(std::span<char> frame, std::uint16
     }
     engine_.cancel(
         CancelOrder{*bound_client_id_, client_order_id, orig_client_order_id, symbol_id});
+    return {GatewayAction::forwarded, std::nullopt};
+}
+
+// protocol.md D-40: framing, client, symbol, target, price, then quantity.
+GatewayResult GatewaySession::on_replace_order(std::span<char> frame, std::uint16_t version,
+                                               std::uint16_t block, std::uint64_t client_order_id) {
+    const auto type = RequestType::replace_order;
+    if (const auto reason = framing_reason(
+            check_framing<sbe::ReplaceOrder>(frame.size(), version, block, replace_min_version))) {
+        return reject(client_order_id, std::nullopt, type, *reason);
+    }
+    sbe::ReplaceOrder message;
+    message.wrapForDecode(frame.data(), header_size, block, version, frame.size());
+    const std::uint32_t symbol_id = message.symbolId();
+    if (message.clientId() != *bound_client_id_) {
+        return reject(client_order_id, symbol_id, type, RejectReason::unknown_client);
+    }
+    if (!known_symbol(symbol_id)) {
+        return reject(client_order_id, symbol_id, type, RejectReason::unknown_symbol);
+    }
+    const std::uint64_t orig_client_order_id = message.origClientOrderId();
+    if (!valid_id64(orig_client_order_id)) {
+        return reject(client_order_id, symbol_id, type, RejectReason::malformed_message);
+    }
+    const std::int64_t price_ticks = message.priceTicks();
+    if (price_ticks <= 0) {
+        return reject(client_order_id, symbol_id, type, RejectReason::invalid_price);
+    }
+    const std::uint64_t quantity = message.quantity();
+    if (!valid_id64(quantity)) {
+        return reject(client_order_id, symbol_id, type, RejectReason::invalid_quantity);
+    }
+    engine_.replace(ReplaceOrder{*bound_client_id_, client_order_id, orig_client_order_id,
+                                 symbol_id, price_ticks, quantity});
     return {GatewayAction::forwarded, std::nullopt};
 }
 

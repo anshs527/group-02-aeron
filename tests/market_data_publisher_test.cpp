@@ -66,6 +66,11 @@ struct Harness {
         engine.cancel(order, events);
         check();
     }
+    void replace(ReplaceOrder order) {
+        events.clear();
+        engine.replace(order, events);
+        check();
+    }
 };
 TEST(MarketDataPublisher, EngineReconciliationCoalescingAndCanonicalOrder) {
     Harness h;
@@ -105,6 +110,94 @@ TEST(MarketDataPublisher, FixedSeedCommandsReconcileEveryBoundary) {
             h.submit({1, id, 1, side, 90 + static_cast<std::int64_t>(random() % 21),
                       1 + static_cast<std::uint64_t>(random() % 10)});
         }
+    }
+}
+// matching-rules.md section 7: a replace moves quantity between levels and may trade.
+TEST(MarketDataPublisher, ReplacesReconcileWithEngine) {
+    Harness h;
+    h.submit({1, 1, 1, Side::sell, 100, 3});
+    h.submit({1, 2, 1, Side::sell, 101, 4});
+    h.submit({2, 1, 1, Side::buy, 98, 5});
+    h.replace({1, 3, 1, 1, 100, 2}); // Same price, smaller: one level changes.
+    ASSERT_EQ(h.received.size(), 1U);
+    EXPECT_EQ(std::get<LevelUpdate>(h.received[0]),
+              (LevelUpdate{17, 1, 4, 0, 1, Side::sell, 100, 2}));
+    h.replace({1, 4, 1, 1, 101, 2}); // Move: the old level empties, the new one grows.
+    ASSERT_EQ(h.received.size(), 2U);
+    EXPECT_EQ(std::get<LevelUpdate>(h.received[0]),
+              (LevelUpdate{17, 1, 5, 0, 2, Side::sell, 100, 0}));
+    EXPECT_EQ(std::get<LevelUpdate>(h.received[1]),
+              (LevelUpdate{17, 1, 5, 1, 2, Side::sell, 101, 6}));
+    h.replace({2, 2, 1, 1, 101, 7}); // Crossing: takes 6 at 101, rests 1 at 101.
+    EXPECT_EQ(h.model.book, (md_test::Book{{{Side::buy, 101}, 1}}));
+    h.submit({1, 5, 1, Side::sell, 103, 4});
+    h.submit({2, 3, 1, Side::buy, 103, 1}); // Fills 1 of 4; leaves 3 at 103.
+    h.replace({1, 6, 5, 1, 103, 1});        // Total at filled: terminal, level removed.
+    EXPECT_FALSE(h.engine.live_order(1, 5));
+    EXPECT_EQ(h.model.book, (md_test::Book{{{Side::buy, 101}, 1}}));
+    h.replace({2, 4, 1, 1, 101, 7}); // Same price and total: no level changes, no sequence.
+    EXPECT_TRUE(h.received.empty());
+    EXPECT_EQ(h.engine.live_order(2, 1)->leaves_quantity, 1U);
+    const auto seq = h.publisher.sequence();
+    h.replace({2, 4, 1, 1, 102, 1}); // Duplicate request ID: rejected, nothing published.
+    h.replace({2, 5, 9, 1, 102, 1}); // Unknown target.
+    h.replace({2, 6, 3, 1, 102, 1}); // Filled target.
+    EXPECT_TRUE(h.received.empty());
+    EXPECT_EQ(h.publisher.sequence(), seq);
+}
+TEST(MarketDataPublisher, FixedSeedCommandsWithReplacesReconcileEveryBoundary) {
+    Harness h;
+    std::mt19937 random(38);
+    for (std::uint64_t id = 1; id <= 1000; ++id) {
+        const auto side = random() % 2 == 0 ? Side::buy : Side::sell;
+        const auto resting = h.engine.resting(side);
+        const auto roll = random() % 8;
+        const auto price = 90 + static_cast<std::int64_t>(random() % 21);
+        const auto quantity = 1 + static_cast<std::uint64_t>(random() % 10);
+        if (!resting.empty() && roll < 2) {
+            const auto& order = resting[random() % resting.size()];
+            h.cancel({1, id, order.client_order_id, 1});
+        } else if (!resting.empty() && roll < 5) {
+            const auto& order = resting[random() % resting.size()];
+            h.replace({1, id, order.client_order_id, 1, price, quantity});
+        } else {
+            h.submit({1, id, 1, side, price, quantity});
+        }
+    }
+}
+TEST(MarketDataPublisher, InconsistentReplaceEventsFailFeed) {
+    for (int field = 0; field < 7; ++field) {
+        OrderBook book(1);
+        Publisher p(1, 1);
+        std::vector<OrderEvent> events;
+        book.submit({1, 1, 1, Side::sell, 100, 5}, events);
+        book.submit({2, 1, 1, Side::buy, 98, 4}, events);
+        p.process(std::span<const OrderEvent>(events).first(1));
+        p.drain_updates([](const Message&) {});
+        p.process(std::span<const OrderEvent>(events).subspan(1));
+        p.drain_updates([](const Message&) {});
+        events.clear();
+        book.replace({2, 2, 1, 1, 100, 4}, events); // Crosses 4 of the 5 at 100.
+        ASSERT_EQ(events.size(), 3U);
+        auto& r = std::get<OrderReplaced>(events[0]);
+        auto& taker = std::get<OrderExecuted>(events[2]);
+        if (field == 0)
+            r.side = Side::sell;
+        if (field == 1)
+            r.orig_client_order_id = 2;
+        if (field == 2)
+            r.leaves_quantity = 3; // Fills would exceed the open quantity.
+        if (field == 3)
+            r.price_ticks = 99; // The taker could not have paid 100.
+        if (field == 4)
+            r.leaves_quantity = 0; // A terminal replace never trades.
+        if (field == 5)
+            taker.order_id = 1;
+        if (field == 6)
+            r.symbol_id = 2;
+        SCOPED_TRACE(field);
+        EXPECT_THROW(p.process(events), std::runtime_error);
+        EXPECT_TRUE(p.failed());
     }
 }
 TEST(MarketDataPublisher, FullOrderCapacityAllowsFullyFilledIncomingTaker) {

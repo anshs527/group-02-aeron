@@ -14,8 +14,8 @@ Decision IDs (D-n) and open questions (Q-n) refer to protocol.md.
 > **Replace (issue #37, 2026-12-01).** Section 7, rules M-28 to M-37 and the
 > examples in section 8.4 and 8.5 add replace semantics. They are also
 > **Proposed - pending joint review**. The wire messages are in protocol.md
-> section 14 (schema version 2). The order book does not implement replace yet;
-> that is issue #38.
+> section 14 (schema version 2). Issue #38 (2026-12-07) implements them in
+> `OrderBook::replace`; implementing them does not approve them.
 
 ## 1. Scope
 
@@ -424,8 +424,8 @@ class OrderBook {
 - Schema version 2 adds `OrderReplaced` to `OrderEvent` and `ReplaceOrder` to
   `OrderCommand` in `hft/protocol.hpp`. Issue #38 adds
   `void replace(const ReplaceOrder& request, std::vector<OrderEvent>& events);`
-  to the book with the same append-only, throw-without-change contract. Until
-  then the book has no replace entry point.
+  to the book with the same append-only, throw-without-change contract.
+  `RestingOrder::quantity` is the order's current total (M-10, M-29).
 
 ## 10. Open decisions for the protocol owner
 
@@ -452,6 +452,6 @@ protocol.md section 12, then remove the "Proposed" status here.
 - Used IDs and finished orders are kept for the life of the book (M-22), so
   memory grows with the number of commands. A bounded window needs a revised
   Q-5.
-- The order book does not implement replace yet (issue #38); section 7 is its
-  contract. No market orders, time-in-force or exchange-initiated cancels.
+- No market orders, time-in-force or exchange-initiated cancels. A replace
+  cannot change side or symbol (D-30).
 - No durability, restart or replay semantics. Those are roadmap task 4.
