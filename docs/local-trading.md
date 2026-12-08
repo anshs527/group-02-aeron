@@ -158,6 +158,73 @@ timeout --kill-after=5s 180s ctest --preset debug -L integration --no-tests=erro
 Repeat with release and asan. Reference runtime is Ubuntu 24.04; record the actual
 host environment and every blocker in `docs/verification.md`.
 
+## UDP private trading routes
+
+Run the fixture with two native drivers and four distinct loopback UDP ports.
+The launcher assigns the ports and records the channel arguments and both driver
+logs under `build/debug/logs`. It coordinates port selection across runs in the
+same checkout. Run UDP tests on a host that permits local datagram sockets.
+
+```bash
+bash scripts/local_trading.sh build/debug happy udp
+ctest --preset debug -L udp --no-tests=error
+```
+
+For a manual run, start one `aeronmd_s` per service with a different
+`AERON_DIR` and `AERON_SPIES_SIMULATE_CONNECTION=false`. Pass each service
+its driver's absolute path via `--aeron-dir` and the same acceptance fixture
+via `--fixture`. Use the channel flags below on both services. Each
+publication points at the endpoint where its subscription receives data.
+
+| Channel flag | Publisher → subscriber | Default stream | Example receiver endpoint |
+| --- | --- | ---: | --- |
+| `--a-command-channel` | Trader → exchange | 2001 | `127.0.0.1:18001` |
+| `--a-event-channel` | Exchange → trader | 2002 | `127.0.0.1:18002` |
+| `--b-command-channel` | Trader → exchange | 2003 | `127.0.0.1:18003` |
+| `--b-event-channel` | Exchange → trader | 2004 | `127.0.0.1:18004` |
+
+For example, pass
+`--a-command-channel 'aeron:udp?endpoint=127.0.0.1:18001|interface=127.0.0.1'`.
+Supply all four UDP channels with numeric unicast addresses and ports in
+1–65535. Use brackets around IPv6 addresses. The optional `interface` is
+local to each service. For separate hosts, use the subscriber's reachable
+address in `endpoint` on both ends, and that service's own local address
+in `interface`. Match the stream IDs on both ends. Set the four channel
+flags to `aeron:ipc` or omit them for IPC. Optional market data uses local
+IPC subscribers on the exchange's driver.
+
+For manual startup and shutdown, supervise both drivers and services with
+a process deadline. Wait for both service readiness messages, then let the
+trader finish and send TERM to the exchange before stopping its driver.
+Separate trading runs by driver directories and receiver ports. For
+cross-host use, allow Aeron data and return control traffic on the chosen
+network and use distinct endpoints for independent sessions.
+
+On Ubuntu, use `ss -lunp` to check bound UDP sockets, `ip -br address` to
+check local interfaces, and `ip route get <peer-address>` to check routing.
+While the drivers are alive, inspect each driver's `cnc.dat` with the
+Aeron release's matching sample tools if built. For example,
+`java -Daeron.dir=/path/to/driver -cp samples.jar io.aeron.samples.AeronStat`
+shows channel status, publication/subscription positions, and counters for
+backpressure and NAKs. Use service and driver logs to correlate these with
+startup errors or command publication timeouts.
+
+The optional impairment test requires Python 3, `unshare`, `ip`, `tc`,
+kernel `netem` support, and permission to create and configure a private
+network namespace. The fault runner creates its own namespace and applies
+loss and reordering only to its loopback device. It records packet counters
+and verifies out-of-order delivery with a UDP probe.
+
+```bash
+bash scripts/local_trading_udp_faults.sh build/debug
+```
+
+The trading acceptance fixture measures correctness. For RTT, take the
+send and correlated reply timestamps on the same client's monotonic clock.
+Cross-host one-way timing requires recording clock source, synchronization
+method, measured offset and drift, and uncertainty. See
+[measurement discipline](measurement.md).
+
 ## Optional market-data publication
 
 Pass `--md-session-state` to the exchange only; the scripted trader's command line

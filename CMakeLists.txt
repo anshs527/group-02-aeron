@@ -157,6 +157,12 @@ if(BUILD_TESTING)
       COMMAND bash "${CMAKE_CURRENT_SOURCE_DIR}/scripts/local_trading.sh" "${CMAKE_BINARY_DIR}" "${scenario}")
     set_tests_properties(local_trading_${scenario} PROPERTIES LABELS integration TIMEOUT 50)
   endforeach()
+  foreach(scenario IN ITEMS happy no-peer disconnect-after-command slow-consumer stalled-consumer)
+    add_test(NAME local_trading_udp_${scenario}
+      COMMAND bash "${CMAKE_CURRENT_SOURCE_DIR}/scripts/local_trading.sh" "${CMAKE_BINARY_DIR}" "${scenario}" udp)
+    set_tests_properties(local_trading_udp_${scenario} PROPERTIES
+      LABELS "integration;udp" RESOURCE_LOCK local_trading_udp TIMEOUT 50)
+  endforeach()
   add_executable(hft_unit_tests tests/common_test.cpp tests/protocol_test.cpp
     tests/order_protocol_test.cpp tests/trading_protocol_test.cpp)
   target_link_libraries(hft_unit_tests PRIVATE hft_common GTest::gtest_main)

@@ -55,6 +55,8 @@ struct TradingOptions {
     std::int32_t command_stream = 2001;
     std::int32_t event_stream = 2002;
     std::chrono::milliseconds startup_timeout{10000};
+    std::string command_channel = "aeron:ipc";
+    std::string event_channel = "aeron:ipc";
 };
 
 // One application thread per endpoint; publication acceptance is not an acknowledgment.

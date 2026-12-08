@@ -7,6 +7,11 @@ shift
 root=$(cd "$(dirname "$0")/.." && pwd)
 build=$(realpath "${1:-$root/build/debug}")
 scenario=${2:-happy}
+transport=${3:-ipc}
+case "$transport:$scenario" in
+  ipc:*|udp:happy|udp:no-peer|udp:disconnect-after-command|udp:slow-consumer|udp:stalled-consumer) ;;
+  *) echo "Unsupported transport/scenario: $transport/$scenario" >&2; exit 2 ;;
+esac
 case "$scenario" in happy|no-driver|no-peer|wrong-response|missing-response|session-closed|identity-reject|invalid-command|peer-exit|duplicate-response|misrouted-response|wrong-book|exchange-crash|disconnect-after-command|duplicate-command|restart|slow-consumer|stalled-consumer) ;; *) echo "Unknown scenario: $scenario" >&2; exit 2;; esac
 mkdir -p "$build/logs"
 logs=$(mktemp -d "$build/logs/local-trading.XXXXXXXX")
@@ -38,8 +43,14 @@ trap 'exit 130' INT
 trap 'exit 143' TERM
 start_driver() {
   local directory=$1 log=$2
+  local -a udp_env=()
+  if [[ $transport == udp ]]; then
+    udp_env=(AERON_SPIES_SIMULATE_CONNECTION=false AERON_TERM_BUFFER_LENGTH=65536
+             AERON_RCV_INITIAL_WINDOW_LENGTH=16384)
+  fi
   env -i PATH="$PATH" AERON_DIR="$directory" AERON_THREADING_MODE=SHARED \
     AERON_DIR_DELETE_ON_START=false AERON_DIR_DELETE_ON_SHUTDOWN=false \
+    "${udp_env[@]}" \
     AERON_IPC_TERM_BUFFER_LENGTH=65536 "$build/bin/aeronmd_s" >"$log" 2>&1 &
   driver=$!; pids+=("$driver")
   for ((i=0;i<100;++i)); do
@@ -49,17 +60,47 @@ start_driver() {
   done
   [[ -s $directory/cnc.dat ]] || { echo 'Driver readiness timeout' >&2; exit 1; }
 }
+channels=()
+trader_dir="$runtime/aeron"
+if [[ $transport == udp ]]; then
+  # Serialize port selection and use across presets of this checkout.
+  exec 9<"$root"
+  flock -x -w 20 9
+  ports=$(python3 - <<'PY'
+import socket
+
+sockets = [socket.socket(socket.AF_INET, socket.SOCK_DGRAM) for _ in range(4)]
+for sock in sockets:
+    sock.bind(("127.0.0.1", 0))
+print(*(sock.getsockname()[1] for sock in sockets))
+PY
+)
+  read -r a_command a_event b_command b_event <<<"$ports"
+  channels=(
+    --a-command-channel "aeron:udp?endpoint=127.0.0.1:$a_command|interface=127.0.0.1"
+    --a-event-channel "aeron:udp?endpoint=127.0.0.1:$a_event|interface=127.0.0.1"
+    --b-command-channel "aeron:udp?endpoint=127.0.0.1:$b_command|interface=127.0.0.1"
+    --b-event-channel "aeron:udp?endpoint=127.0.0.1:$b_event|interface=127.0.0.1"
+  )
+  printf '%s\n' "${channels[@]}" >"$logs/channels.log"
+  trader_dir="$runtime/trader-aeron"
+  if [[ $scenario != no-peer ]]; then start_driver "$trader_dir" "$logs/trader-driver.log"; fi
+fi
 if [[ $scenario != no-driver ]]; then start_driver "$runtime/aeron" "$logs/driver.log"; fi
-args=(--aeron-dir "$runtime/aeron" --a-command 2001 --a-event 2002 --b-command 2003 --b-event 2004 --startup-timeout-ms 10000 --timeout-ms 5000)
+args=(--aeron-dir "$runtime/aeron" --a-command 2001 --a-event 2002 --b-command 2003 --b-event 2004 --startup-timeout-ms 10000 --timeout-ms 5000 "${channels[@]}")
 if [[ $scenario == no-driver || $scenario == no-peer ]]; then
-  args=(--aeron-dir "$runtime/aeron" --startup-timeout-ms 1000 --timeout-ms 1000)
+  args=(--aeron-dir "$runtime/aeron" --startup-timeout-ms 1000 --timeout-ms 1000 "${channels[@]}")
   status=0
   "$build/bin/local_exchange" "${args[@]}" >"$logs/exchange.log" 2>&1 &
   exchange=$!; pids+=("$exchange")
   wait "$exchange" || status=$?
   [[ $status == 1 ]] || exit 1
   grep -q '^EXCHANGE FAILED:' "$logs/exchange.log"
-  grep -Eq 'startup timeout|driver|Driver|cnc|CnC' "$logs/exchange.log"
+  if [[ $transport == udp ]]; then
+    grep -qx 'EXCHANGE FAILED: startup timeout waiting for both client routes' "$logs/exchange.log"
+  else
+    grep -Eq 'startup timeout|driver|Driver|cnc|CnC' "$logs/exchange.log"
+  fi
   exit 0
 fi
 fixture="$root/tests/fixtures/acceptance/partial_fill_then_cancel.txt"
@@ -75,7 +116,7 @@ fi
 if [[ $scenario == restart ]]; then
   "$build/bin/local_exchange" "${args[@]}" >"$logs/before-exchange.log" 2>&1 &
   exchange=$!; pids+=("$exchange")
-  "$build/bin/local_trading_peer" "$runtime/aeron" before-restart >"$logs/before-trader.log" 2>&1 &
+  "$build/bin/local_trading_peer" before-restart --aeron-dir "$runtime/aeron" >"$logs/before-trader.log" 2>&1 &
   before_trader=$!; pids+=("$before_trader")
   wait "$before_trader"
   kill -TERM "$exchange"
@@ -89,11 +130,12 @@ if [[ $scenario == restart ]]; then
   pids=()
   start_driver "$runtime/restarted" "$logs/restarted-driver.log"
   args[1]="$runtime/restarted"
+  trader_dir="$runtime/restarted"
 fi
 if [[ $scenario == missing-response || $scenario == duplicate-response || $scenario == misrouted-response || $scenario == disconnect-after-command ]]; then
-  "$build/bin/local_trading_peer" "$runtime/aeron" "$scenario" >"$logs/exchange.log" 2>&1 &
+  "$build/bin/local_trading_peer" "$scenario" "${args[@]}" >"$logs/exchange.log" 2>&1 &
   exchange=$!; pids+=("$exchange")
-  args=(--aeron-dir "$runtime/aeron" --timeout-ms 1000)
+  args=(--aeron-dir "$runtime/aeron" --timeout-ms 1000 "${channels[@]}")
 else
   exchange_args=("${args[@]}")
   if [[ $scenario == happy || $scenario == wrong-book || $scenario == exchange-crash ]]; then
@@ -106,6 +148,7 @@ else
   "${exchange_env[@]}" "$build/bin/local_exchange" "${exchange_args[@]}" >"$logs/exchange.log" 2>&1 &
   exchange=$!; pids+=("$exchange")
 fi
+args[1]="$trader_dir"
 if [[ $scenario == wrong-response ]]; then
   sed 's/fillPriceTicks=100/fillPriceTicks=99/g' "$fixture" >"$runtime/wrong.txt"
   fixture="$runtime/wrong.txt"
@@ -117,9 +160,11 @@ elif [[ $scenario == exchange-crash ]]; then
 else
   mode=$scenario
   if [[ $scenario == restart ]]; then mode=after-restart; fi
-  peer_args=("${args[1]}" "$mode")
-  if [[ $scenario == slow-consumer ]]; then peer_args+=("$logs/exchange.log"); fi
-  "$build/bin/local_trading_peer" "${peer_args[@]}" >"$logs/trader.log" 2>&1 &
+  peer_args=("$mode")
+  if [[ $scenario == slow-consumer || $scenario == stalled-consumer ]]; then
+    peer_args+=("$logs/exchange.log" "$runtime/aeron")
+  fi
+  "$build/bin/local_trading_peer" "${peer_args[@]}" "${args[@]}" >"$logs/trader.log" 2>&1 &
 fi
 trader=$!; pids+=("$trader")
 if [[ $scenario == exchange-crash ]]; then

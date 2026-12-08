@@ -13,6 +13,8 @@ struct Options {
     std::int32_t response_stream = 1002;
     std::chrono::milliseconds startup_timeout{10000};
     std::chrono::milliseconds response_timeout{2000};
+    std::string request_channel = "aeron:ipc";
+    std::string response_channel = "aeron:ipc";
     [[nodiscard]] std::uint64_t total() const { return messages + warmup; }
 };
 Options parse_options(int argc, char** argv);
