@@ -7,6 +7,7 @@
 #include <chrono>
 #include <csignal>
 #include <cstddef>
+#include <cstring>
 #include <set>
 #include <stdexcept>
 #include <string>
@@ -55,16 +56,20 @@ inline bool valid_udp_channel(std::string_view uri) {
     if (error != std::errc{} || end != port.data() + port.size() || number == 0 || number > 65535)
         return false;
     auto address = endpoint.substr(0, colon);
+    in_addr ipv4{};
     if (address.starts_with('[') && address.ends_with(']')) {
         address.remove_prefix(1);
         address.remove_suffix(1);
         in6_addr ipv6{};
-        return inet_pton(AF_INET6, std::string(address).c_str(), &ipv6) == 1 &&
-               !IN6_IS_ADDR_UNSPECIFIED(&ipv6) && !IN6_IS_ADDR_MULTICAST(&ipv6);
+        if (inet_pton(AF_INET6, std::string(address).c_str(), &ipv6) != 1)
+            return false;
+        if (!IN6_IS_ADDR_V4MAPPED(&ipv6))
+            return !IN6_IS_ADDR_UNSPECIFIED(&ipv6) && !IN6_IS_ADDR_MULTICAST(&ipv6);
+        std::memcpy(&ipv4.s_addr, ipv6.s6_addr + 12, sizeof(ipv4.s_addr));
+    } else if (inet_pton(AF_INET, std::string(address).c_str(), &ipv4) != 1) {
+        return false;
     }
-    in_addr ipv4{};
-    return inet_pton(AF_INET, std::string(address).c_str(), &ipv4) == 1 &&
-           ipv4.s_addr != INADDR_ANY && ipv4.s_addr != INADDR_BROADCAST &&
+    return ipv4.s_addr != INADDR_ANY && ipv4.s_addr != INADDR_BROADCAST &&
            !IN_MULTICAST(ntohl(ipv4.s_addr));
 }
 inline Options options(int argc, char** argv, bool trader) {

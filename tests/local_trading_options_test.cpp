@@ -67,6 +67,15 @@ TEST(LocalTradingOptions, RejectsInvalidUdpChannels) {
         EXPECT_FALSE(hft::local::valid_udp_channel(uri)) << uri;
     }
 }
+TEST(LocalTradingOptions, ValidatesMappedIpv6AsIpv4) {
+    EXPECT_TRUE(hft::local::valid_udp_channel("aeron:udp?endpoint=[::ffff:127.0.0.1]:100"));
+    for (const auto* uri :
+         {"aeron:udp?endpoint=[::ffff:0.0.0.0]:100", "aeron:udp?endpoint=[::ffff:239.0.0.1]:100",
+          "aeron:udp?endpoint=[::ffff:255.255.255.255]:100",
+          "aeron:udp?endpoint=[::ffff:ef00:1]:100"}) {
+        EXPECT_FALSE(hft::local::valid_udp_channel(uri)) << uri;
+    }
+}
 TEST(LocalTradingOptions, RejectsInvalidConfigurationBeforeConnecting) {
     EXPECT_THROW(parse({"tool"}), std::invalid_argument);
     EXPECT_THROW(parse({"tool", "--aeron-dir", "relative"}), std::invalid_argument);
