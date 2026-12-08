@@ -606,6 +606,62 @@ TEST_F(OrderBookTest, ReplaceAggregateOverflowIsRejectedWithoutEffect) {
     EXPECT_EQ(book.side_quantity(Side::buy), u64_max);
 }
 
+// M-14, M-36: one price level holds at most UINT64_MAX-1, the largest quantity
+// market data can publish; a side spread over several levels may reach UINT64_MAX.
+TEST_F(OrderBookTest, LevelCapIsTheLargestPublishableQuantity) {
+    const auto largest = buy(1, 1, 100, u64_max - 1);
+    EXPECT_EQ(submit(largest), Events{accepted(largest, 1)});
+    EXPECT_EQ(book.level_quantity(Side::buy, 100), u64_max - 1);
+    // The side would fit at UINT64_MAX, but level 100 would not.
+    EXPECT_EQ(submit(buy(2, 1, 100, 1)),
+              Events{rejected(2, 1, RequestType::new_order, RejectReason::invalid_quantity)});
+    EXPECT_EQ(book.level_quantity(Side::buy, 100), u64_max - 1);
+    EXPECT_EQ(book.live_order_count(), 1U);
+    EXPECT_EQ(submit(buy(2, 1, 99, 1)), Events{rejected(2, 1, RequestType::new_order,
+                                                        RejectReason::duplicate_client_order_id)});
+    const auto other_level = buy(2, 2, 99, 1);
+    EXPECT_EQ(submit(other_level), Events{accepted(other_level, 2)});
+    EXPECT_EQ(book.side_quantity(Side::buy), u64_max);
+}
+
+TEST_F(OrderBookTest, ReplaceLevelCapRejectsWithoutEffect) {
+    submit(buy(1, 1, 100, u64_max - 3));
+    submit(buy(2, 1, 100, 1));
+    submit(sell(3, 1, 101, 1));
+    // Same price, 1 -> 3: level 100 would be UINT64_MAX; the side alone would fit.
+    EXPECT_EQ(replace(replace_of(2, 3, 1, 100, 3)),
+              Events{rejected(2, 3, RequestType::replace_order, RejectReason::invalid_quantity)});
+    submit(buy(2, 2, 99, 1));
+    const auto bids = book.resting(Side::buy);
+    const auto asks = book.resting(Side::sell);
+    // Price move of 2 onto level 100 (UINT64_MAX-2); the side would reach UINT64_MAX.
+    EXPECT_EQ(replace(replace_of(2, 4, 2, 100, 2)),
+              Events{rejected(2, 4, RequestType::replace_order, RejectReason::invalid_quantity)});
+    EXPECT_EQ(book.resting(Side::buy), bids); // Prices, quantities and queue order.
+    EXPECT_EQ(book.resting(Side::sell), asks);
+    EXPECT_EQ(book.level_quantity(Side::buy, 100), u64_max - 2);
+    EXPECT_EQ(submit(buy(2, 3, 90, 1)), Events{rejected(2, 3, RequestType::new_order,
+                                                        RejectReason::duplicate_client_order_id)});
+    EXPECT_EQ(submit(buy(2, 4, 90, 1)), Events{rejected(2, 4, RequestType::new_order,
+                                                        RejectReason::duplicate_client_order_id)});
+    // Same price, 1 -> 2: the largest valid level, with the side at UINT64_MAX.
+    EXPECT_EQ(replace(replace_of(2, 5, 1, 100, 2)),
+              Events{replaced(2, 5, 1, 2, Side::buy, 100, 2, 2, QueuePriority::lost)});
+    EXPECT_EQ(book.level_quantity(Side::buy, 100), u64_max - 1);
+    EXPECT_EQ(book.side_quantity(Side::buy), u64_max);
+    EXPECT_EQ(cancel(cancel_of(2, 6, 2)), Events{cancelled(2, 6, 2, 4, 1)});
+    // Crossing move: only the post-match remainder joins the new level. Leaves of
+    // UINT64_MAX-1 take 1 at 101 and rest UINT64_MAX-2 there.
+    EXPECT_EQ(
+        replace(replace_of(1, 2, 1, 101, u64_max - 1)),
+        (Events{replaced(1, 2, 1, 1, Side::buy, 101, u64_max - 1, u64_max - 1, QueuePriority::lost),
+                executed(3, 1, 3, Side::sell, 1, 101, 1, 0, Liquidity::maker),
+                executed(1, 1, 1, Side::buy, 1, 101, 1, u64_max - 2, Liquidity::taker)}));
+    EXPECT_EQ(book.level_quantity(Side::buy, 101), u64_max - 2);
+    EXPECT_EQ(book.level_quantity(Side::buy, 100), 2U);
+    EXPECT_EQ(book.side_quantity(Side::buy), u64_max);
+}
+
 TEST_F(OrderBookTest, ReplaceInvalidInputThrowsWithoutChangingStateOrConsumingIds) {
     submit(buy(1, 1, 100, 10));
     const auto before = book.resting(Side::buy);

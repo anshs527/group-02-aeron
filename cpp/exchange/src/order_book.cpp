@@ -9,6 +9,14 @@ namespace hft {
 namespace {
 constexpr auto u32_max = std::numeric_limits<std::uint32_t>::max();
 constexpr auto u64_max = std::numeric_limits<std::uint64_t>::max();
+// M-14, M-36: market data publishes a level quantity of at most UINT64_MAX-1
+// (UINT64_MAX is the wire null), so no resting level may grow past it. Side
+// totals are only internal and may reach UINT64_MAX.
+constexpr auto level_max = u64_max - 1;
+
+bool fits_level(std::uint64_t level_quantity, std::uint64_t added) {
+    return added <= level_max - level_quantity;
+}
 
 void require(bool condition, const char* message) {
     if (!condition) {
@@ -125,7 +133,10 @@ void OrderBook::submit(const NewOrder& order, std::vector<OrderEvent>& events) {
     const auto plan = buy ? plan_matches(asks_, order.side, order.price_ticks, order.quantity)
                           : plan_matches(bids_, order.side, order.price_ticks, order.quantity);
     const auto same_side_quantity = buy ? bid_quantity_ : ask_quantity_;
-    if (plan.remainder > u64_max - same_side_quantity) {
+    const auto level_quantity =
+        buy ? quantity_at(bids_, order.price_ticks) : quantity_at(asks_, order.price_ticks);
+    if (plan.remainder > u64_max - same_side_quantity ||
+        !fits_level(level_quantity, plan.remainder)) {
         reserve_events(events);
         used_ids_.insert(key);
         events.emplace_back(reject(key, RequestType::new_order, RejectReason::invalid_quantity));
@@ -324,7 +335,7 @@ void OrderBook::replace_live(Own& own, std::uint64_t& own_quantity, Opposite& op
         }
         // M-36: check the level and side totals before changing anything.
         const auto added = leaves - current.leaves_quantity;
-        if (added > u64_max - level->second.quantity || added > u64_max - own_quantity) {
+        if (!fits_level(level->second.quantity, added) || added > u64_max - own_quantity) {
             overflow_reject();
             return;
         }
@@ -344,7 +355,9 @@ void OrderBook::replace_live(Own& own, std::uint64_t& own_quantity, Opposite& op
 
     // M-31: a new price may cross; plan the trades like a NewOrder of `leaves` units.
     const auto plan = plan_matches(opposite, current.side, request.price_ticks, leaves);
-    if (plan.remainder > u64_max - (own_quantity - current.leaves_quantity)) {
+    // M-36: only the post-match remainder joins level P'; L leaves level P, a different level.
+    if (plan.remainder > u64_max - (own_quantity - current.leaves_quantity) ||
+        !fits_level(quantity_at(own, request.price_ticks), plan.remainder)) {
         overflow_reject();
         return;
     }

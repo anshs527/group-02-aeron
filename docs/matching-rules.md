@@ -78,8 +78,12 @@ Each order has an original `quantity` and an open (`leaves`) quantity.
 - **M-13. Partial-fill cancel (answers Q-17).** OrderCancelled reports only the
   open quantity at cancel time. Fills already reported stand.
 - **M-14. Aggregate overflow.** Sums over several orders use checked
-  arithmetic (D-28). A NewOrder whose resting remainder would overflow an
-  aggregate is rejected with InvalidQuantity and leaves the book unchanged.
+  arithmetic (D-28). A price level may hold at most UINT64_MAX−1, the largest
+  quantity a market-data level can carry (UINT64_MAX is the wire null). A side
+  total may reach UINT64_MAX when it is spread over several levels. A NewOrder
+  whose resting remainder would push its level above UINT64_MAX−1 or its side
+  above UINT64_MAX is rejected with InvalidQuantity and leaves the book
+  unchanged.
 
 ## 5. Events
 
@@ -197,10 +201,11 @@ quantity the order has filled when the book processes the replace.
   rejects it (M-23). Gateway-owned defects are defensive assertions under M-27.
 - **M-35. A rejected replace has no effect.** The target's price, quantity,
   open quantity and queue position are unchanged, and nothing trades.
-- **M-36. Aggregate overflow.** Before any state changes, the book checks with
-  checked arithmetic (D-28) that every price level and side total it would
-  change still fits in uint64. At the same price, the level and side grow by
-  `L' − L` when `L' > L`. After a price change, `L` leaves level `P` and the
+- **M-36. Aggregate overflow.** Before any state changes or fills, the book
+  checks with checked arithmetic (D-28) that every price level it would change
+  stays at or below UINT64_MAX−1 and the side total at or below UINT64_MAX, the
+  same limits as a NewOrder (M-14). At the same price, the level and side grow
+  by `L' − L` when `L' > L`. After a price change, `L` leaves level `P` and the
   remainder left after the planned M-31 trades joins level `P'` and the side.
   A replace that would overflow is rejected with InvalidQuantity under M-35,
   like a NewOrder under M-14.
@@ -219,7 +224,7 @@ quantity the order has filled when the book processes the replace.
 | Order filled, cancelled, or made terminal by a replace | OrderRejected OrderAlreadyDone (D-37) |
 | ID the sender never used for an order, a request ID, or another client's order | OrderRejected UnknownOrder (D-36) |
 | Replace reuses a used `clientOrderId` | OrderRejected DuplicateClientOrderId (D-35) |
-| New open quantity would overflow an aggregate | OrderRejected InvalidQuantity (M-36) |
+| New open quantity would push its level above UINT64_MAX−1 or its side above UINT64_MAX | OrderRejected InvalidQuantity (M-36) |
 
 ## 8. Worked examples
 

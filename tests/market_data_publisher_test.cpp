@@ -145,6 +145,29 @@ TEST(MarketDataPublisher, ReplacesReconcileWithEngine) {
     EXPECT_TRUE(h.received.empty());
     EXPECT_EQ(h.publisher.sequence(), seq);
 }
+// The book rejects a level the wire cannot carry, so the feed never fails on it.
+TEST(MarketDataPublisher, LevelCapRejectionKeepsFeedPublishing) {
+    Harness h;
+    h.submit({1, 1, 1, Side::buy, 100, UINT64_MAX - 1}); // The largest valid level.
+    ASSERT_EQ(h.received.size(), 1U);
+    EXPECT_EQ(std::get<LevelUpdate>(h.received[0]),
+              (LevelUpdate{17, 1, 1, 0, 1, Side::buy, 100, UINT64_MAX - 1}));
+    h.submit({2, 1, 1, Side::buy, 100, 1}); // Level 100 would reach UINT64_MAX.
+    ASSERT_TRUE(std::holds_alternative<OrderRejected>(h.events.at(0)));
+    EXPECT_TRUE(h.received.empty());
+    h.submit({1, 2, 1, Side::buy, 99, 1});
+    const auto seq = h.publisher.sequence();
+    h.replace({1, 3, 2, 1, 100, 1}); // Move order 2 onto the full level.
+    ASSERT_TRUE(std::holds_alternative<OrderRejected>(h.events.at(0)));
+    EXPECT_TRUE(h.received.empty());
+    EXPECT_EQ(h.publisher.sequence(), seq);
+    EXPECT_FALSE(h.publisher.failed());
+    h.submit({2, 2, 1, Side::sell, 120, 4});
+    ASSERT_EQ(h.received.size(), 1U);
+    EXPECT_EQ(std::get<LevelUpdate>(h.received[0]),
+              (LevelUpdate{17, 1, seq + 1, 0, 1, Side::sell, 120, 4}));
+    EXPECT_FALSE(h.publisher.failed());
+}
 TEST(MarketDataPublisher, FixedSeedCommandsWithReplacesReconcileEveryBoundary) {
     Harness h;
     std::mt19937 random(38);
