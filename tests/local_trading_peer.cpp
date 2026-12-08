@@ -1,4 +1,4 @@
-#include "hft/transport.hpp"
+#include "../cpp/tools/local_trading/options.hpp"
 #include <array>
 #include <fstream>
 #include <iostream>
@@ -6,12 +6,17 @@
 
 int main(int argc, char** argv) {
     try {
-        if (argc < 3)
+        if (argc < 2)
             throw std::invalid_argument("driver directory and scenario required");
-        const std::string mode = argv[2];
-        if (argc != (mode == "slow-consumer" ? 4 : 3))
-            throw std::invalid_argument("slow consumer also requires the exchange log path");
-        hft::TradingOptions ao{argv[1]}, bo{argv[1], 2003, 2004};
+        const std::string mode = argv[1];
+        const bool paused_consumer = mode == "slow-consumer" || mode == "stalled-consumer";
+        const int config_start = paused_consumer ? 4 : 2;
+        if (argc < config_start + 2)
+            throw std::invalid_argument("missing peer configuration");
+        const auto options =
+            hft::local::options(argc - config_start + 1, argv + config_start - 1, false);
+        const auto& ao = options.a;
+        const auto& bo = options.b;
         if (mode == "missing-response" || mode == "duplicate-response" ||
             mode == "misrouted-response" || mode == "disconnect-after-command") {
             hft::TradingEndpoint a(ao, hft::TradingRole::exchange, hft::ConnectionMode::deferred);
@@ -44,7 +49,7 @@ int main(int argc, char** argv) {
             std::cout << "PEER OK injected " << mode << '\n';
             return 0;
         }
-        if (mode == "slow-consumer" || mode == "stalled-consumer") {
+        if (paused_consumer) {
             using namespace std::chrono_literals;
             hft::TradingEndpoint a(ao, hft::TradingRole::client, hft::ConnectionMode::deferred);
             hft::TradingEndpoint b(bo, hft::TradingRole::client, hft::ConnectionMode::deferred);
@@ -52,10 +57,10 @@ int main(int argc, char** argv) {
             a.wait_ready(startup);
             b.wait_ready(startup);
             aeron::Context context;
-            context.aeronDir(argv[1]);
+            context.aeronDir(argv[3]);
             auto monitor = aeron::Aeron::connect(context);
-            // IPC nonexclusive publications for the same stream share a log.
-            const auto registration = monitor->addPublication("aeron:ipc", ao.event_stream);
+            // A nonexclusive publication on the exchange driver shares its event log.
+            const auto registration = monitor->addPublication(ao.event_channel, ao.event_stream);
             std::shared_ptr<aeron::Publication> publication;
             while (!(publication = monitor->findPublication(registration))) {
                 if (hft::Clock::now() >= startup)
@@ -79,10 +84,17 @@ int main(int argc, char** argv) {
             std::cout << "PEER event window exhausted clientOrderId=" << sent << std::endl;
             if (mode == "stalled-consumer") {
                 const auto shutdown = hft::Clock::now() + 8s;
-                while (a.ready() && hft::Clock::now() < shutdown)
-                    std::this_thread::yield();
-                if (a.ready())
-                    throw std::runtime_error("stalled exchange did not exit");
+                const auto marker = "publication timeout";
+                bool observed = false;
+                while (!observed && hft::Clock::now() < shutdown) {
+                    std::ifstream exchange_log(argv[2]);
+                    for (std::string line; std::getline(exchange_log, line);)
+                        observed = observed || line.find(marker) != line.npos;
+                    if (!observed)
+                        std::this_thread::sleep_for(1ms);
+                }
+                if (!observed)
+                    throw std::runtime_error("stalled exchange did not report publication timeout");
             } else {
                 // A full window is only a readiness hint. Wait for the exchange's actual
                 // BACK_PRESSURED offer for this reply before advancing the subscription.
@@ -90,7 +102,7 @@ int main(int argc, char** argv) {
                                     std::to_string(sent);
                 bool observed = false;
                 while (!observed && hft::Clock::now() < deadline) {
-                    std::ifstream exchange_log(argv[3]);
+                    std::ifstream exchange_log(argv[2]);
                     if (!exchange_log)
                         throw std::runtime_error("cannot open exchange log");
                     for (std::string line; std::getline(exchange_log, line);) {
@@ -144,9 +156,11 @@ int main(int argc, char** argv) {
             return 0;
         }
         hft::Options raw;
-        raw.aeron_dir = argv[1];
-        raw.request_stream = 2001;
-        raw.response_stream = 2002;
+        raw.aeron_dir = ao.aeron_dir;
+        raw.request_stream = ao.command_stream;
+        raw.response_stream = ao.event_stream;
+        raw.request_channel = ao.command_channel;
+        raw.response_channel = ao.event_channel;
         hft::Endpoint a(raw, true, hft::header_size + 65535, hft::ConnectionMode::deferred);
         hft::TradingEndpoint b(bo, hft::TradingRole::client, hft::ConnectionMode::deferred);
         const auto startup = hft::Clock::now() + std::chrono::seconds(10);

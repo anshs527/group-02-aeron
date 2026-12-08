@@ -5,3 +5,5 @@ openjdk-17-jre-headless
 clang-format-18
 curl
 ca-certificates
+python3
+util-linux

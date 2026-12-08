@@ -13,9 +13,12 @@
 - curl, CA certificates, and internet access to GitHub and Maven Central on
   first configuration, or the dependency cache described under [offline builds](#offline-builds).
 
-No Python, Prometheus, Grafana, Terraform, VirtualBox, Java Media Driver, or
-system-installed Aeron is required to build/run these tools. Native driver
-optional BSD/UUID libraries are discovered by upstream; their fallbacks suffice.
+The UDP integration launcher uses Python 3 from the OS for ephemeral port
+selection and `flock` from util-linux to coordinate runs. The optional fault
+runner additionally uses `unshare`, iproute2 with `netem` support, and an
+isolated network namespace. See [UDP private trading routes](local-trading.md#udp-private-trading-routes).
+The services and native driver have no Python runtime dependency. Native driver
+optional BSD/UUID libraries are discovered by upstream and their fallbacks suffice.
 
 ## Platform setup
 

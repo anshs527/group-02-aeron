@@ -14,6 +14,10 @@ TEST(LocalTradingOptions, ExplicitRoutesAndDefaults) {
     EXPECT_EQ(options.b.command_stream, 2003);
     EXPECT_EQ(options.a.event_stream, 2002);
     EXPECT_EQ(options.b.event_stream, 2004);
+    EXPECT_EQ(options.a.command_channel, "aeron:ipc");
+    EXPECT_EQ(options.a.event_channel, "aeron:ipc");
+    EXPECT_EQ(options.b.command_channel, "aeron:ipc");
+    EXPECT_EQ(options.b.event_channel, "aeron:ipc");
     const auto trader =
         parse({"trader", "--aeron-dir", "/tmp/test", "--fixture", "scenario.txt", "--a-command",
                "3001", "--a-event", "3002", "--b-command", "3003", "--b-event", "3004",
@@ -33,6 +37,35 @@ TEST(LocalTradingOptions, ExplicitRoutesAndDefaults) {
                     true)
                   .stop_after_step,
               1U);
+}
+TEST(LocalTradingOptions, ExplicitUdpRoutes) {
+    std::vector<std::string> args{"exchange",
+                                  "--aeron-dir",
+                                  "/tmp/test",
+                                  "--a-command-channel",
+                                  "aeron:udp?endpoint=127.0.0.1:18001|interface=127.0.0.1",
+                                  "--a-event-channel",
+                                  "aeron:udp?endpoint=[::1]:18002",
+                                  "--b-command-channel",
+                                  "aeron:udp?endpoint=127.0.0.1:18003",
+                                  "--b-event-channel",
+                                  "aeron:udp?interface=127.0.0.1|endpoint=127.0.0.1:18004"};
+    const auto options = parse(args);
+    EXPECT_EQ(options.a.command_channel, args[4]);
+    EXPECT_EQ(options.a.event_channel, args[6]);
+    EXPECT_EQ(options.b.command_channel, args[8]);
+    EXPECT_EQ(options.b.event_channel, args[10]);
+    args.resize(9);
+    EXPECT_THROW(parse(args), std::invalid_argument);
+}
+TEST(LocalTradingOptions, RejectsInvalidUdpChannels) {
+    for (const auto* uri : {"aeron:udp?interface=127.0.0.1", "aeron:udp?endpoint=127.0.0.1",
+                            "aeron:udp?endpoint=127.0.0.1:0", "aeron:udp?endpoint=127.0.0.1:65536",
+                            "aeron:udp?endpoint=127.0.0.1:100|", "aeron:udp?endpoint=0.0.0.0:100",
+                            "aeron:udp?endpoint=239.0.0.1:100", "aeron:udp?endpoint=[ff02::1]:100",
+                            "aeron:udp?endpoint=127.0.0.1:100|control-mode=manual"}) {
+        EXPECT_FALSE(hft::local::valid_udp_channel(uri)) << uri;
+    }
 }
 TEST(LocalTradingOptions, RejectsInvalidConfigurationBeforeConnecting) {
     EXPECT_THROW(parse({"tool"}), std::invalid_argument);

@@ -1,6 +1,8 @@
 #pragma once
 #include "hft/market_data.hpp"
 #include "hft/transport.hpp"
+#include <algorithm>
+#include <arpa/inet.h>
 #include <charconv>
 #include <chrono>
 #include <csignal>
@@ -23,6 +25,48 @@ struct Options {
     md::PublisherLimits md_limits;
     std::chrono::milliseconds timeout{5000};
 };
+inline bool valid_udp_channel(std::string_view uri) {
+    constexpr std::string_view prefix = "aeron:udp?";
+    if (!uri.starts_with(prefix))
+        return false;
+    uri.remove_prefix(prefix.size());
+    std::string_view endpoint, interface;
+    while (!uri.empty()) {
+        const auto separator = uri.find('|');
+        const auto parameter = uri.substr(0, separator);
+        if (parameter.starts_with("endpoint=") && endpoint.empty() && parameter.size() > 9)
+            endpoint = parameter.substr(9);
+        else if (parameter.starts_with("interface=") && interface.empty() && parameter.size() > 10)
+            interface = parameter.substr(10);
+        else
+            return false;
+        if (separator == uri.npos)
+            break;
+        uri.remove_prefix(separator + 1);
+        if (uri.empty())
+            return false;
+    }
+    const auto colon = endpoint.rfind(':');
+    if (colon == endpoint.npos)
+        return false;
+    const auto port = endpoint.substr(colon + 1);
+    unsigned number{};
+    const auto [end, error] = std::from_chars(port.data(), port.data() + port.size(), number);
+    if (error != std::errc{} || end != port.data() + port.size() || number == 0 || number > 65535)
+        return false;
+    auto address = endpoint.substr(0, colon);
+    if (address.starts_with('[') && address.ends_with(']')) {
+        address.remove_prefix(1);
+        address.remove_suffix(1);
+        in6_addr ipv6{};
+        return inet_pton(AF_INET6, std::string(address).c_str(), &ipv6) == 1 &&
+               !IN6_IS_ADDR_UNSPECIFIED(&ipv6) && !IN6_IS_ADDR_MULTICAST(&ipv6);
+    }
+    in_addr ipv4{};
+    return inet_pton(AF_INET, std::string(address).c_str(), &ipv4) == 1 &&
+           ipv4.s_addr != INADDR_ANY && ipv4.s_addr != INADDR_BROADCAST &&
+           !IN_MULTICAST(ntohl(ipv4.s_addr));
+}
 inline Options options(int argc, char** argv, bool trader) {
     Options result;
     result.b.command_stream = 2003;
@@ -39,6 +83,14 @@ inline Options options(int argc, char** argv, bool trader) {
             result.md_session_state = value;
         else if (key == "--fixture")
             result.fixture = value;
+        else if (key == "--a-command-channel")
+            result.a.command_channel = value;
+        else if (key == "--a-event-channel")
+            result.a.event_channel = value;
+        else if (key == "--b-command-channel")
+            result.b.command_channel = value;
+        else if (key == "--b-event-channel")
+            result.b.event_channel = value;
         else {
             std::int32_t n{};
             auto [end, error] = std::from_chars(value.data(), value.data() + value.size(), n);
@@ -77,6 +129,11 @@ inline Options options(int argc, char** argv, bool trader) {
     if (result.a.aeron_dir.empty() || result.a.aeron_dir.front() != '/' ||
         (trader && result.fixture.empty()))
         throw std::invalid_argument("absolute --aeron-dir and trader --fixture required");
+    const auto channels = {result.a.command_channel, result.a.event_channel,
+                           result.b.command_channel, result.b.event_channel};
+    if (std::ranges::any_of(channels, [](const auto& channel) { return channel != "aeron:ipc"; }) &&
+        !std::ranges::all_of(channels, valid_udp_channel))
+        throw std::invalid_argument("UDP requires four unicast channels with explicit endpoints");
     if (std::set{result.a.command_stream, result.a.event_stream, result.b.command_stream,
                  result.b.event_stream}
             .size() != 4)

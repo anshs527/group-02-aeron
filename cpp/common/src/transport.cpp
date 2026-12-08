@@ -19,7 +19,7 @@ Endpoint::Endpoint(const Options& options, bool ping, std::size_t frame_limit, C
         options.aeron_dir.front() != '/' || options.startup_timeout.count() <= 0 ||
         options.startup_timeout > std::chrono::milliseconds(60000) || frame_limit == 0 ||
         frame_limit > header_size + 65535) {
-        throw std::invalid_argument("invalid IPC endpoint options");
+        throw std::invalid_argument("invalid Aeron endpoint options");
     }
     const auto deadline = Clock::now() + options.startup_timeout;
     aeron::Context context;
@@ -32,10 +32,12 @@ Endpoint::Endpoint(const Options& options, bool ping, std::size_t frame_limit, C
         }
     });
     client_ = aeron::Aeron::connect(context);
-    publication_id_ = client_->addPublication("aeron:ipc", ping ? options.request_stream
-                                                                : options.response_stream);
-    subscription_id_ = client_->addSubscription("aeron:ipc", ping ? options.response_stream
-                                                                  : options.request_stream);
+    publication_id_ =
+        client_->addPublication(ping ? options.request_channel : options.response_channel,
+                                ping ? options.request_stream : options.response_stream);
+    subscription_id_ =
+        client_->addSubscription(ping ? options.response_channel : options.request_channel,
+                                 ping ? options.response_stream : options.request_stream);
     if (mode == ConnectionMode::wait)
         wait_ready(deadline);
 }
@@ -145,6 +147,8 @@ Options trading_options(const TradingOptions& input, TradingRole role) {
     result.request_stream = input.command_stream;
     result.response_stream = input.event_stream;
     result.startup_timeout = input.startup_timeout;
+    result.request_channel = input.command_channel;
+    result.response_channel = input.event_channel;
     return result;
 }
 } // namespace

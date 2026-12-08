@@ -820,3 +820,45 @@ Ubuntu 24.04 verification remains outstanding. The local Docker socket
 `/var/run/docker.sock` returned permission denied outside the sandbox, and the
 Docker Desktop daemon at `~/.docker/desktop/docker.sock` was unreachable.
 The Ubuntu 24.04 CI matrix was not run for this working tree.
+
+## Private trading over Aeron UDP
+
+Verified on Ubuntu 26.04.1 LTS x86-64, Linux 7.0.0-44-generic, with GCC
+15.2.0, CMake 4.2.3, OpenJDK 17.0.21.1, and clang-format 18.1.8.
+Both services used the pinned native Aeron 1.48.0 driver. The loopback
+fixture used two driver directories and four receiver ports. It matched
+3 commands, 5 events, and all 3 book snapshots. The UDP suite also checked
+missing-peer startup timeout, disconnection after command receipt with
+an `unknown` outcome, successful ordered draining after observed
+backpressure, and a stalled subscriber with a command-correlated publication
+timeout.
+
+| Preset | Build | CTest unit | CTest integration |
+| --- | --- | --- | --- |
+| Debug | Passed | 9/9 | 33/33 (5 UDP, 28 existing) |
+| Release | Passed | 9/9 | 33/33 (5 UDP, 28 existing) |
+| ASan/UBSan | Passed | 9/9 | 33/33 (5 UDP, 28 existing) |
+
+Ran `cmake --build --preset <preset>`,
+`ctest --preset <preset> -L unit --no-tests=error`, and
+`ctest --preset <preset> -L integration --no-tests=error -j4`.
+The `format-check` target, `bash -n` for both launcher scripts, and
+`git diff --check` passed. Regenerated both SBE schemas with the cached
+SBE 1.35.0 JAR and CMake's strict validation flags in a fresh temporary
+directory. All 22 headers matched the Debug build's generated headers.
+
+`bash scripts/local_trading_udp_faults.sh build/debug` passed with iproute2
+6.19.0 and a private user/network namespace. The fixture passed under 10%
+configured random loss with seed 42 (66 packets sent and 9 dropped). It
+passed again with an 8 ms delay and every second packet eligible for
+immediate delivery (100% reorder probability at gap 2). The probe received
+`1,3,5,7,0,2,4,6` for send order `0,1,2,3,4,5,6,7`. The reordering qdisc
+recorded 49 sends and zero drops across the probe and fixture. The logs
+are under `build/<preset>/logs/`, including `udp-netem.NNWVaHYV.log` in Debug.
+
+The sandbox rejected IPv4 datagram socket creation with `EPERM` and
+blocked LeakSanitizer's process inspection. Native-driver integration,
+ASan unit tests with default leak detection, and the isolated fault runner
+passed outside the sandbox. Ubuntu 24.04, cross-host operation, and IPv6
+transport execution remain unverified. The UDP scenario collected no
+latency metrics.
