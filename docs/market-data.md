@@ -243,6 +243,14 @@ them to `on_malformed`.
   and the consumer waits for the next one. Buffered batches are replayed on a
   scratch copy, and the book is swapped in only when that succeeds. A trailing
   partial batch continues to stage after synchronizing.
+- **Minimum sequence.** A recovered book is published only if snapshot plus
+  replay reaches the session's minimum: the last committed sequence, or the
+  highest update recovery had to discard (after a gap, timeout, overflow or
+  failed replay). An older snapshot is counted in `snapshots_not_covering` and
+  the consumer waits for a newer one, so the book never moves backwards or skips
+  an update it knows happened. Timeouts and retries never lower the minimum;
+  `select_session` resets it. Replayed batches count in `batches_applied` only
+  once the recovered book is committed.
 - **Cross-check.** While synchronized, a snapshot whose S equals `sequence()`
   (with no batch partly staged) is compared to the book. A match counts in
   `cross_checks_passed`. A mismatch adopts the snapshot and is counted in

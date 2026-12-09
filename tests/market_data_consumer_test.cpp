@@ -186,6 +186,71 @@ TEST(MarketDataConsumer, BufferedUpdatesAtOrBeforeSnapshotAreDiscarded) {
     EXPECT_EQ(c.sequence(), 2U);
 }
 
+TEST(MarketDataConsumer, TimeoutAfterGapStillRequiresTheKnownUpdates) {
+    Consumer c(symbol, session, t0);
+    sync(c, 0, {});
+    c.on_message(update(1, 0, 1, bid(99, 1)), t0);
+    c.on_message(update(2, 0, 1, bid(98, 1)), t0);
+    c.on_message(update(4, 0, 1, bid(97, 1)), t0); // 3 lost; 4 is buffered
+    c.tick(t0 + 5s);                               // recovery timeout clears the buffer
+    EXPECT_STREQ(c.last_failure(), "recovery timeout");
+    snapshot(c, 1, 1, {bid(99, 1)}, t0 + 5s); // older than the committed book (2)
+    EXPECT_FALSE(c.synchronized());
+    snapshot(c, 2, 3, {bid(99, 1), bid(98, 1), bid(96, 1)}, t0 + 5s); // before known update 4
+    EXPECT_FALSE(c.synchronized());
+    EXPECT_EQ(c.stats().snapshots_not_covering, 2U);
+    EXPECT_EQ(c.sequence(), 2U); // the stale book is unchanged
+    EXPECT_EQ(book(c), (Book{bid(99, 1), bid(98, 1)}));
+    snapshot(c, 3, 4, {bid(99, 1), bid(98, 1), bid(97, 1)}, t0 + 5s);
+    EXPECT_TRUE(c.synchronized());
+    EXPECT_EQ(c.sequence(), 4U);
+}
+
+TEST(MarketDataConsumer, SnapshotOlderThanCommittedBookIsNotPublished) {
+    Consumer c(symbol, session, t0);
+    sync(c, 0, {});
+    for (std::uint64_t s = 1; s <= 5; ++s) {
+        c.on_message(update(s, 0, 1, bid(90 + static_cast<std::int64_t>(s), 1)), t0);
+    }
+    c.on_malformed(t0); // lose sync with nothing buffered
+    snapshot(c, 1, 3, {bid(93, 1), bid(92, 1), bid(91, 1)});
+    EXPECT_FALSE(c.synchronized());
+    EXPECT_EQ(c.sequence(), 5U);
+    EXPECT_EQ(c.stats().snapshots_not_covering, 1U);
+    // A buffered replay may carry an older snapshot up to the minimum.
+    c.on_message(update(6, 0, 1, bid(96, 1)), t0);
+    snapshot(c, 2, 5, {bid(95, 1), bid(94, 1), bid(93, 1), bid(92, 1), bid(91, 1)});
+    EXPECT_TRUE(c.synchronized());
+    EXPECT_EQ(c.sequence(), 6U);
+}
+
+TEST(MarketDataConsumer, FailedReplayCommitsNothing) {
+    Consumer c(symbol, session, t0);
+    c.on_message(update(1, 0, 1, bid(99, 1)), t0);  // valid on the snapshot
+    c.on_message(update(2, 0, 1, bid(101, 1)), t0); // crosses the snapshot's ask
+    snapshot(c, 1, 0, {ask(100, 1)});
+    EXPECT_FALSE(c.synchronized());
+    EXPECT_FALSE(c.has_book());
+    EXPECT_STREQ(c.last_failure(), "crossed book");
+    EXPECT_EQ(c.stats().batches_applied, 0U);     // batch 1 only reached the scratch book
+    snapshot(c, 2, 1, {bid(99, 1), ask(100, 1)}); // update 2 is known: 1 is too old
+    EXPECT_FALSE(c.synchronized());
+    snapshot(c, 3, 2, {bid(99, 1)});
+    EXPECT_TRUE(c.synchronized());
+    EXPECT_EQ(c.stats().batches_applied, 0U);
+}
+
+TEST(MarketDataConsumer, NewSessionResetsTheMinimumSequence) {
+    Consumer c(symbol, session, t0);
+    sync(c, 0, {});
+    c.on_message(update(1, 0, 1, bid(99, 1)), t0);
+    c.on_message(update(2, 0, 1, bid(98, 1)), t0);
+    c.select_session(9, t0);
+    snapshot(c, 1, 0, {}, t0, 9); // a restarted exchange starts again at 0
+    EXPECT_TRUE(c.synchronized());
+    EXPECT_EQ(c.sequence(), 0U);
+}
+
 TEST(MarketDataConsumer, PartialBufferedBatchContinuesAfterRecovery) {
     Consumer c(symbol, session, t0);
     c.on_message(update(2, 0, 2, bid(99, 1)), t0);

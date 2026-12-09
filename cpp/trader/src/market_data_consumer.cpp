@@ -151,6 +151,7 @@ void Consumer::select_session(std::uint64_t session_id, Time now) {
     retired_[retired_count_++] = session_;
     session_ = session_id;
     restart_recovery("session changed", now, false);
+    required_sequence_ = 0; // the old session's sequence numbers mean nothing now
 }
 
 std::span<const BookLevel> Consumer::bids() const {
@@ -191,6 +192,7 @@ void Consumer::on_update(const LevelUpdate& update, Time now) {
         }
         book_.swap(candidate_);
         sequence_ = update.sequence;
+        required_sequence_ = sequence_;
         batch_.clear();
         ++stats_.batches_applied;
         return;
@@ -348,7 +350,9 @@ void Consumer::on_end(const SnapshotEnd& end, Time now) {
     discard_snapshot();
 }
 
-// Snapshot S plus buffered batches S+1, S+2, ... becomes the synchronized book.
+// Snapshot S plus buffered batches S+1, S+2, ... becomes the synchronized book,
+// but only if it reaches required_sequence_: never behind the last committed
+// book, and never before an update this session is known to have sent.
 void Consumer::complete_recovery(std::uint64_t snapshot_sequence, Time now) {
     buffer_.erase(std::remove_if(buffer_.begin(), buffer_.end(),
                                  [&](const LevelUpdate& update) {
@@ -364,6 +368,7 @@ void Consumer::complete_recovery(std::uint64_t snapshot_sequence, Time now) {
     }
     trial_ = staged_;
     auto sequence = snapshot_sequence;
+    std::uint64_t replayed = 0;
     batch_.clear();
     for (const auto& update : buffer_) {
         if (update.sequence <= sequence) {
@@ -381,25 +386,41 @@ void Consumer::complete_recovery(std::uint64_t snapshot_sequence, Time now) {
             trial_.swap(candidate_);
             sequence = update.sequence;
             batch_.clear();
-            ++stats_.batches_applied;
+            ++replayed;
             break;
         case Staged::gap: ++stats_.gaps; [[fallthrough]];
         case Staged::invalid: restart_recovery(stage_reason_, now, false); return;
         }
     }
+    if (sequence < required_sequence_) {
+        // Too old: publishing it would move the book backwards or skip known updates.
+        // Keep the buffer and wait for a snapshot that reaches the minimum.
+        ++stats_.snapshots_not_covering;
+        batch_.clear();
+        discard_snapshot();
+        return;
+    }
     // Any partial batch left in batch_ continues as the live batch.
     book_.swap(trial_);
     sequence_ = sequence;
+    required_sequence_ = sequence;
     has_book_ = true;
     state_ = ConsumerState::synchronized;
     buffer_.clear();
     discard_snapshot();
+    stats_.batches_applied += replayed;
     ++stats_.recoveries_completed;
 }
 
 void Consumer::restart_recovery(const char* reason, Time now, bool keep_snapshot) {
     last_failure_ = reason;
     state_ = ConsumerState::recovering;
+    // Discarded updates still happened: a recovered book must reach them.
+    for (const auto* updates : {&batch_, &buffer_}) {
+        for (const auto& update : *updates) {
+            required_sequence_ = std::max(required_sequence_, update.sequence);
+        }
+    }
     batch_.clear();
     buffer_.clear();
     if (!keep_snapshot) {

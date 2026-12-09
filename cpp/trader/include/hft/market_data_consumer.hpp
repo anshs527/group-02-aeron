@@ -108,6 +108,10 @@ class Consumer {
     ConsumerState state_ = ConsumerState::recovering;
     bool has_book_ = false;
     std::uint64_t sequence_ = 0;
+    // The lowest sequence a recovered book may be published at in this session:
+    // the last committed sequence, or the highest known update that recovery had
+    // to discard. Timeouts and retries only raise it; select_session resets it.
+    std::uint64_t required_sequence_ = 0;
     std::vector<BookLevel> book_, candidate_, trial_, staged_;
     std::vector<LevelUpdate> batch_, buffer_;
     std::optional<SnapshotBegin> snapshot_;
