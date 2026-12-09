@@ -217,6 +217,7 @@ struct BookSink final : hft::CommandSink {
     std::vector<hft::OrderEvent> events;
     void submit(const hft::NewOrder& o) override { book.submit(o, events); }
     void cancel(const hft::CancelOrder& c) override { book.cancel(c, events); }
+    void replace(const hft::ReplaceOrder& r) override { book.replace(r, events); }
 };
 struct Loop {
     BookSink sink;
