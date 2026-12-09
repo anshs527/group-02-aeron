@@ -148,7 +148,7 @@ TEST(WorkloadPlan, SameSeedSamePlanDifferentSeedDifferentPlan) {
     EXPECT_EQ(times(hft::workload::generate(other)), times(first)); // schedule ignores the seed
     // Golden digests pin the generator across compilers and architectures. A
     // deliberate generator change must update them and docs/workload.md.
-    EXPECT_EQ(first.digest, 12833259382182413034ULL) << first.digest;
+    EXPECT_EQ(first.digest, 9230920975045109064ULL) << first.digest;
 }
 
 TEST(WorkloadPlan, SteadyScheduleIsExactIntegerSpacing) {
@@ -458,6 +458,7 @@ TEST(WorkloadRunner, CleanupCommandsPendingAtTheDeadlineAreUnsent) {
     EXPECT_EQ(runner.cleanup_deadline(), at(210 * ms));
     EXPECT_EQ(runner.counters(Phase::cleanup).scheduled, 2U);
     runner.mark_sent(at(151 * ms));
+    runner.on_event(1, hft::OrderCancelled{1, 3, 1, 1, 1, 5}, at(152 * ms));
     ASSERT_NE(runner.due(at(209 * ms)), nullptr);
     EXPECT_EQ(runner.due(at(210 * ms)), nullptr) << "nothing is sent past the deadline";
     EXPECT_TRUE(runner.cleanup_expired(at(210 * ms)));
@@ -465,9 +466,62 @@ TEST(WorkloadRunner, CleanupCommandsPendingAtTheDeadlineAreUnsent) {
     const auto& c = runner.counters(Phase::cleanup);
     EXPECT_EQ(c.sent, 1U);
     EXPECT_EQ(c.unsent, 1U);
-    EXPECT_EQ(c.timed_out, 1U);
+    EXPECT_EQ(c.cancelled, 1U);
+    EXPECT_EQ(c.timed_out, 0U);
     EXPECT_FALSE(runner.cleanup_settled());
     EXPECT_EQ(runner.check_invariants(), "");
+}
+
+TEST(WorkloadRunner, CleanupReplyMustArriveByAbsoluteDeadline) {
+    for (const bool tick_first : {false, true}) {
+        auto runner = cleanup_runner(1);
+        runner.mark_sent(at(209 * ms));
+        if (tick_first)
+            runner.tick(at(210 * ms));
+        runner.on_event(1, hft::OrderCancelled{1, 2, 1, 1, 1, 5}, at(211 * ms));
+        const auto& c = runner.counters(Phase::cleanup);
+        EXPECT_EQ(c.outstanding, 0U);
+        EXPECT_EQ(c.timed_out, 1U);
+        EXPECT_EQ(c.late_responses, 1U);
+        EXPECT_FALSE(runner.cleanup_settled());
+        EXPECT_EQ(runner.check_invariants(), "");
+    }
+    auto runner = cleanup_runner(1);
+    runner.mark_sent(at(209 * ms));
+    runner.on_event(1, hft::OrderCancelled{1, 2, 1, 1, 1, 5}, at(210 * ms));
+    EXPECT_TRUE(runner.cleanup_settled());
+}
+
+TEST(WorkloadRunner, CleanupPublicationFailurePreventsSettlement) {
+    auto runner = cleanup_runner(1);
+    runner.mark_send_failed(at(151 * ms), true);
+    EXPECT_FALSE(runner.cleanup_settled());
+    EXPECT_EQ(runner.check_invariants(), "");
+}
+
+TEST(WorkloadRunner, DrainCapsPublicationAndResponseTimeouts) {
+    auto config = spec();
+    config.send_timeout_ms = 10;
+    auto plan = small_plan();
+    plan.commands.resize(1);
+    for (const bool reply_first : {false, true}) {
+        Runner runner(config, plan);
+        runner.start(t0);
+        ASSERT_NE(runner.due(at(149 * ms)), nullptr);
+        EXPECT_EQ(runner.send_deadline(at(149 * ms)), at(150 * ms));
+        runner.mark_sent(at(149 * ms));
+        if (reply_first)
+            runner.on_event(1, accepted(1, 1), at(150 * ms + 1));
+        else
+            runner.tick(at(150 * ms));
+        EXPECT_TRUE(runner.settled(at(150 * ms)));
+        runner.tick(at(151 * ms));
+        const auto& c = runner.counters(Phase::measurement);
+        EXPECT_EQ(c.outstanding, 0U);
+        EXPECT_EQ(c.timed_out, 1U);
+        EXPECT_EQ(c.late_responses, reply_first ? 1U : 0U);
+        EXPECT_EQ(runner.check_invariants(), "");
+    }
 }
 
 TEST(WorkloadRunner, ProtocolViolationsFailTheRun) {

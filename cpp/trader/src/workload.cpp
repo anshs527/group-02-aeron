@@ -13,7 +13,7 @@ namespace hft::workload {
 namespace {
 constexpr std::uint64_t ns_per_ms = 1'000'000;
 constexpr std::uint64_t ns_per_s = 1'000'000'000;
-constexpr std::uint64_t fnv_offset = 1469598103934665603ULL;
+constexpr std::uint64_t fnv_offset = 14695981039346656037ULL;
 constexpr std::uint64_t fnv_prime = 1099511628211ULL;
 // Cancel targets that no client order ever uses: generated client order IDs stay
 // far below 2^62, so these always produce UnknownOrder (matching-rules.md M-25).
@@ -294,7 +294,8 @@ std::size_t Runner::KeyHash::operator()(const Key& key) const noexcept {
     return std::hash<std::uint64_t>{}(key.client_order_id * 3 + key.client);
 }
 
-Runner::Runner(Spec spec, Plan plan) : spec_(std::move(spec)), plan_(std::move(plan)) {
+Runner::Runner(Spec spec, Plan plan)
+    : spec_(std::move(spec)), plan_(std::move(plan)), response_digest_(fnv_offset) {
     if (plan_.commands.empty())
         throw std::invalid_argument("workload: empty plan");
     planned_ = plan_.commands.size();
@@ -360,13 +361,18 @@ const PlannedCommand* Runner::due(TimePoint now) const {
         if (next_ >= planned_)
             return nullptr;
         const auto at = elapsed(now);
-        const Nanos cutoff = (spec_.warmup_ms + spec_.measure_ms + spec_.drain_ms) * ns_per_ms;
-        if (at < plan_.commands[next_].scheduled || at >= cutoff)
+        if (at < plan_.commands[next_].scheduled || at >= drain_end())
             return nullptr;
     } else if (elapsed(now) >= cleanup_end()) {
         return nullptr;
     }
     return &plan_.commands[next_];
+}
+
+Runner::TimePoint Runner::send_deadline(TimePoint now) const {
+    const auto phase_end =
+        cleanup_ ? cleanup_deadline() : start_ + std::chrono::nanoseconds(drain_end());
+    return std::min(now + std::chrono::milliseconds(spec_.send_timeout_ms), phase_end);
 }
 
 void Runner::mark_sent(TimePoint now) {
@@ -412,7 +418,8 @@ void Runner::tick(TimePoint now) {
         auto& record = records_[timeout_cursor_];
         if (record.state != State::sent)
             continue;
-        if (at - record.sent_at <= timeout)
+        if (at < (phase_of(timeout_cursor_) == Phase::cleanup ? cleanup_end() : drain_end()) &&
+            at - record.sent_at <= timeout)
             break;
         record.state = State::timed_out;
         auto& c = counters_for(timeout_cursor_);
@@ -420,9 +427,8 @@ void Runner::tick(TimePoint now) {
         ++c.timed_out;
         ++awaiting_late_;
     }
-    const Nanos cutoff = (spec_.warmup_ms + spec_.measure_ms + spec_.drain_ms) * ns_per_ms;
     const auto limit = cleanup_ ? plan_.commands.size() : planned_;
-    if (at >= (cleanup_ ? cleanup_end() : cutoff)) {
+    if (at >= (cleanup_ ? cleanup_end() : drain_end())) {
         for (; next_ < limit; ++next_) {
             records_[next_].state = State::unsent;
             ++counters_for(next_).unsent;
@@ -433,10 +439,16 @@ void Runner::tick(TimePoint now) {
 void Runner::answer(std::size_t position, State outcome, Nanos at) {
     auto& record = records_[position];
     auto& c = counters_for(position);
+    const bool cleanup = phase_of(position) == Phase::cleanup;
+    if (cleanup && at <= cleanup_end() &&
+        (record.state == State::sent ||
+         (record.state == State::timed_out && !record.answered_late)))
+        ++cleanup_answers_;
     // An answer past the response timeout is late even if tick() has not yet
     // run since the deadline. Exactly at the deadline is still on time, as in tick().
     if (record.state == State::sent &&
-        at - record.sent_at > spec_.response_timeout_ms * ns_per_ms) {
+        (at - record.sent_at > spec_.response_timeout_ms * ns_per_ms ||
+         (cleanup ? at > cleanup_end() : at >= drain_end()))) {
         record.state = State::timed_out;
         record.answered_late = true;
         --c.outstanding;
@@ -563,8 +575,7 @@ bool Runner::settled(TimePoint now) const {
     for (const auto& c : counters_)
         if (c.outstanding != 0)
             return false;
-    const Nanos drain_end = (spec_.warmup_ms + spec_.measure_ms + spec_.drain_ms) * ns_per_ms;
-    return awaiting_late_ == 0 || elapsed(now) >= drain_end;
+    return awaiting_late_ == 0 || elapsed(now) >= drain_end();
 }
 
 void Runner::begin_cleanup(TimePoint now) {
@@ -592,11 +603,11 @@ void Runner::begin_cleanup(TimePoint now) {
 }
 
 bool Runner::cleanup_settled() const {
-    const auto& c = counters(Phase::cleanup);
-    // A timed-out command is no longer outstanding, so also wait for its late
-    // answer: cleanup is complete only when every cancel has been answered.
-    return cleanup_ && next_ == plan_.commands.size() && c.outstanding == 0 &&
-           c.late_responses == c.timed_out;
+    return cleanup_ && !failed() && cleanup_answers_ == counters(Phase::cleanup).scheduled;
+}
+
+Nanos Runner::drain_end() const {
+    return (spec_.warmup_ms + spec_.measure_ms + spec_.drain_ms) * ns_per_ms;
 }
 
 Nanos Runner::cleanup_end() const {

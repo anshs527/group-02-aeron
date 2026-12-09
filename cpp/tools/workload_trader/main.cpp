@@ -4,7 +4,6 @@
 #include "../local_trading/options.hpp"
 #include "hft/workload.hpp"
 
-#include <algorithm>
 #include <array>
 #include <fstream>
 #include <iostream>
@@ -35,18 +34,13 @@ bool receive(Runner& runner, std::array<hft::TradingEndpoint*, 2>& routes) {
 }
 
 // One loop iteration: receive, then send at most one due command. A send that is
-// not published within sendTimeoutMs, or for cleanup by the absolute cleanup
-// deadline, is recorded as failed; it is never retried later or silently dropped.
-bool step(Runner& runner, std::array<hft::TradingEndpoint*, 2>& routes,
-          std::chrono::milliseconds send_timeout) {
+// not published within sendTimeoutMs or by the phase deadline is recorded as failed.
+bool step(Runner& runner, std::array<hft::TradingEndpoint*, 2>& routes) {
     bool progress = receive(runner, routes);
     const auto now = hft::Clock::now();
     if (const auto* command = runner.due(now)) {
-        hft::Clock::time_point deadline = now + send_timeout;
-        if (command->phase == hft::workload::Phase::cleanup)
-            deadline = std::min(deadline, runner.cleanup_deadline());
         try {
-            routes[command->sender - 1]->send_command(command->command, deadline);
+            routes[command->sender - 1]->send_command(command->command, runner.send_deadline(now));
             runner.mark_sent(hft::Clock::now());
         } catch (const std::runtime_error& error) {
             const bool timeout =
@@ -77,7 +71,6 @@ int main(int argc, char** argv) {
         hft::TradingEndpoint b(config.b, hft::TradingRole::client, hft::ConnectionMode::deferred);
         hft::local::wait_ready(a, b, hft::Clock::now() + config.a.startup_timeout);
         std::array<hft::TradingEndpoint*, 2> routes{&a, &b};
-        const std::chrono::milliseconds send_timeout(spec.send_timeout_ms);
         std::cout << "WORKLOAD READY name=" << spec.name << " seed=" << spec.seed
                   << " scheduled=" << runner.plan().commands.size()
                   << " planDigest=" << runner.plan().digest << std::endl;
@@ -87,7 +80,7 @@ int main(int argc, char** argv) {
         runner.start(hft::Clock::now());
         // Warm-up and measurement, then the bounded drain.
         while (!hft::local::stopping && !runner.failed() && !runner.settled(hft::Clock::now())) {
-            if (!step(runner, routes, send_timeout))
+            if (!step(runner, routes))
                 std::this_thread::yield();
         }
         // Cleanup: cancel every order that may still rest, so the book ends empty.
@@ -95,9 +88,10 @@ int main(int argc, char** argv) {
             runner.begin_cleanup(hft::Clock::now());
             while (!hft::local::stopping && !runner.failed() && !runner.cleanup_settled() &&
                    !runner.cleanup_expired(hft::Clock::now())) {
-                if (!step(runner, routes, send_timeout))
+                if (!step(runner, routes))
                     std::this_thread::yield();
             }
+            runner.tick(hft::Clock::now());
             // Bounded, receive-only check for stray or duplicate events after the
             // last answer. Nothing is published here, even if cleanup expired.
             const auto until = hft::Clock::now() + std::chrono::milliseconds(100);
@@ -106,7 +100,6 @@ int main(int argc, char** argv) {
                     std::this_thread::yield();
             }
         }
-        const auto& cleanup = runner.counters(hft::workload::Phase::cleanup);
         std::string failure;
         if (hft::local::stopping)
             failure = "interrupted";
@@ -116,7 +109,7 @@ int main(int argc, char** argv) {
             failure = "invariant violated: " + invariants;
         else if (runner.total().outstanding != 0)
             failure = "commands still outstanding after drain";
-        else if (!runner.cleanup_settled() || cleanup.send_failed != 0)
+        else if (!runner.cleanup_settled())
             failure = "cleanup incomplete: the exchange may still hold orders";
         std::cout << hft::workload::summary(runner);
         if (!config.metadata_out.empty()) {

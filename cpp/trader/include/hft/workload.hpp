@@ -88,6 +88,7 @@ class Runner {
     // The next command whose scheduled time has come, or none. Late commands are
     // sent late, never skipped; only the send cutoff turns them into `unsent`.
     const PlannedCommand* due(TimePoint now) const;
+    TimePoint send_deadline(TimePoint now) const;
     void mark_sent(TimePoint now);
     // The transport did not publish the command (deadline or closed publication).
     void mark_send_failed(TimePoint now, bool timeout);
@@ -101,7 +102,7 @@ class Runner {
     // Queues one CancelOrder per sent NewOrder not known to be done, so the book
     // can end empty. Cleanup commands are accounted in Phase::cleanup.
     void begin_cleanup(TimePoint now);
-    // Every cleanup command was sent and answered, on time or late.
+    // Every cleanup command was sent and answered by the absolute cleanup deadline.
     bool cleanup_settled() const;
     // Cleanup ends at begin_cleanup + drainMs + responseTimeoutMs. No cleanup
     // command is due, and no send may block, past this absolute deadline.
@@ -154,6 +155,7 @@ class Runner {
     void index(std::size_t position);
     std::size_t* find(std::uint32_t client, std::uint64_t client_order_id);
     void answer(std::size_t position, State outcome, Nanos now);
+    Nanos drain_end() const;
     Nanos cleanup_end() const;
 
     Spec spec_;
@@ -171,7 +173,8 @@ class Runner {
     bool cleanup_ = false;
     Nanos cleanup_start_ = 0;
     std::uint64_t events_ = 0;
-    std::uint64_t response_digest_ = 1469598103934665603ULL;
+    std::size_t cleanup_answers_ = 0;
+    std::uint64_t response_digest_;
     std::string diagnostic_;
 };
 
