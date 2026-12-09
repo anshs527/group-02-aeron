@@ -863,6 +863,95 @@ passed outside the sandbox. Ubuntu 24.04, cross-host operation, and IPv6
 transport execution remain unverified. The UDP scenario collected no
 latency metrics.
 
+## Open-loop workloads (issue #22) — 2026-12-07
+
+Verified in a Docker `ubuntu:24.04` container (aarch64) with GCC 13.3.0,
+Ninja 1.11.1, CMake 3.31.6 and clang-format 18. Baseline on `main` (`252bd9c`)
+before any change: format passed, unit 9/9, integration 33/33.
+
+| Preset | Format | Build | CTest unit | CTest integration |
+| --- | --- | --- | --- | --- |
+| Debug | Passed | Passed | 10/10 | 37/37 (4 workload, 33 existing) |
+| Release | Passed | Passed | 10/10 | 37/37 (4 workload, 33 existing) |
+| ASan/UBSan | Passed | Passed | 10/10 | 37/37 (4 workload, 33 existing) |
+
+Ran `bash scripts/format.sh --check`, `cmake --preset <preset>`,
+`cmake --build --preset <preset>`, `ctest --preset <preset> -L unit` and
+`ctest --preset <preset> -L integration`. The ASan logs contain no
+AddressSanitizer, LeakSanitizer or UBSan reports. Under ASan the unit tests
+`workload` took 2.68 s and `scripted_client` 14.73 s (limit 20 s); the
+`local_workload_overload` scenario took 8.01 s. `bash -n
+scripts/local_workload.sh` and `git diff --check` passed. No dependency
+changed.
+
+`local_workload_repeat` ran the one-client spec twice on fresh exchanges. Both
+runs gave plan digest `5853139868633722674` and response digest
+`5285922161048651516`. The unit test pins the steady spec's golden plan digest
+`12833259382182413034`.
+
+`local_workload_overload` pauses the exchange with SIGSTOP for 1.5 s. In every
+run the exchange's `EXCHANGE STOP` counts equalled the trader's sent commands
+and received events, invariants held, and the book ended empty:
+
+| Preset | Scheduled | Sent | Send failed (timeouts) | Unsent | Timed out | Late answers | Cleanup cancels (timed out, answered late) |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| Release | 4855 | 4797 | 58 (58) | 0 | 678 | 678 | 455 (0, 0) |
+| ASan/UBSan | 5250 | 4565 | 156 (156) | 529 | 4076 | 4076 | 850 (850, 850) |
+
+The first ASan run failed with `cleanup incomplete` although the exchange
+ended with `resting=0`. A timed-out command no longer counts as outstanding, so
+cleanup was declared settled before 132 late cancel answers arrived. Cleanup
+now settles only when every cancel has been answered, on time or late; the
+unit test covers a timed-out, unanswered cleanup cancel.
+
+Mutation checks: each mutation was applied to the container copy, built in
+Debug, and run against `ctest -L unit` and `ctest -L workload`. All 13 were
+detected:
+
+| Mutation | Detected by |
+| --- | --- |
+| Response timeouts never applied | `workload`, `local_workload_overload` |
+| Late responses not counted | `workload`, `local_workload_overload` |
+| Commands sent before their scheduled time | `workload`, `local_workload_overload` |
+| Send failures not counted | `workload`, `local_workload_overload` |
+| Generator ignores the seed | `workload` |
+| Steady spacing truncates the interval | `workload` |
+| Cleanup skips timed-out orders | `workload`, `local_workload_overload` |
+| Misrouted events accepted | `workload` |
+| Drain ignores late answers | `workload` |
+| Unsent commands not counted | `workload` |
+| Warm-up boundary shifted by 1 ms | `workload` |
+| Cleanup ignores unanswered timeouts | `workload` |
+| Trader counts failed sends as sent | `local_workload_overload` |
+
+Not verified: no native x86-64 run (CI will show whether the golden plan
+digest holds there), no UDP workload variant, and no latency histograms or
+percentiles (HdrHistogram remains deferred in `docs/dependencies.md`). The
+exact response digest is claimed only for one client (`docs/workload.md`
+section 7). All runs used one host and the trader's steady clock.
+
+Review follow-up (PR #54), 2026-12-08: replies are classified as late by time
+since send even before the timeout tick runs (exactly at the deadline is on
+time); a cleanup cancel completes only on OrderCancelled for its target or a
+reject with UnknownOrder or OrderAlreadyDone; the trailing check is
+receive-only; cleanup sends are capped at the cleanup deadline, after which
+unsent cleanup commands count as `unsent`. The existing test that answered a
+command 13 ms after its send with a 10 ms timeout and expected an on-time
+answer was corrected. Same container and toolchain as above:
+
+| Preset | Format | Build | CTest unit | CTest integration |
+| --- | --- | --- | --- | --- |
+| Debug | Passed | Passed | 10/10 | 37/37 |
+| Release | Passed | Passed | 10/10 | 37/37 |
+| ASan/UBSan | Passed | Passed | 10/10 | 37/37, no sanitizer reports |
+
+All four `local_workload_*` scenarios passed in each preset (overload 7.93 s
+under ASan). Six further mutations were each detected by the new unit tests:
+a late reply before tick counted on time, an exact-deadline reply counted late,
+any cleanup reject accepted, the OrderCancelled target unchecked, a cleanup
+command due past the deadline, and pending cleanup not marked unsent. The
+receive-only trailing check and the send cap at the cleanup deadline are not
+exercised by the IPC scenarios, which never exhaust cleanup.
 ## Replace processing end to end, issue #38 — 2026-12-07
 
 The replace contract of issue #37 (protocol.md section 14, matching-rules.md

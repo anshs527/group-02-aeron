@@ -7,6 +7,8 @@
 int main(int argc, char** argv) {
     try {
         const auto config = hft::local::options(argc, argv, true);
+        if (config.fixture.empty())
+            throw std::invalid_argument("scripted_trader runs --fixture; use workload_trader");
         std::ifstream fixture(config.fixture);
         if (!fixture)
             throw std::runtime_error("cannot open fixture");

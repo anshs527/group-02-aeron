@@ -20,6 +20,9 @@ struct Options {
     TradingOptions a, b;
     std::string fixture;
     std::size_t stop_after_step = 0;
+    // Open-loop workload trader (issue #22): spec file, metadata output, and a
+    // free-form commit label copied into the metadata.
+    std::string workload, metadata_out, commit;
     std::string md_session_state;
     std::int32_t md_incremental_stream = 3001, md_snapshot_stream = 3002;
     std::chrono::milliseconds md_snapshot_interval{1000};
@@ -88,6 +91,12 @@ inline Options options(int argc, char** argv, bool trader) {
             result.md_session_state = value;
         else if (key == "--fixture")
             result.fixture = value;
+        else if (key == "--workload" && trader)
+            result.workload = value;
+        else if (key == "--metadata-out" && trader)
+            result.metadata_out = value;
+        else if (key == "--commit" && trader)
+            result.commit = value;
         else if (key == "--a-command-channel")
             result.a.command_channel = value;
         else if (key == "--a-event-channel")
@@ -132,8 +141,13 @@ inline Options options(int argc, char** argv, bool trader) {
         }
     }
     if (result.a.aeron_dir.empty() || result.a.aeron_dir.front() != '/' ||
-        (trader && result.fixture.empty()))
-        throw std::invalid_argument("absolute --aeron-dir and trader --fixture required");
+        (trader && result.fixture.empty() == result.workload.empty()))
+        throw std::invalid_argument(
+            "absolute --aeron-dir and exactly one trader --fixture or --workload required");
+    if (!result.workload.empty() && result.stop_after_step != 0)
+        throw std::invalid_argument("--stop-after-step applies to --fixture only");
+    if ((!result.metadata_out.empty() || !result.commit.empty()) && result.workload.empty())
+        throw std::invalid_argument("--metadata-out and --commit require --workload");
     const auto channels = {result.a.command_channel, result.a.event_channel,
                            result.b.command_channel, result.b.event_channel};
     if (std::ranges::any_of(channels, [](const auto& channel) { return channel != "aeron:ipc"; }) &&

@@ -6,6 +6,13 @@ Issue #16 adds the `scripted_trader` executable and local launcher; see
 [local trading](../../docs/local-trading.md). Issue #17 adds the live book check
 in `local_exchange --fixture` and the wrong-book and exchange-crash scenarios.
 
+Issue #22 extends the trader side with an open-loop workload generator: the
+library `hft_workload` (`include/hft/workload.hpp`) builds a seeded command plan
+and accounts for every command, and `workload_trader` sends that plan on its own
+schedule over the same two client routes. See [workload](../../docs/workload.md).
+The scripted client itself is unchanged and remains closed-loop: it sends a step
+only after the previous step's gate.
+
 ## Loading a scenario
 
 Include `hft/scripted_client.hpp` and call `hft::parse_scenario(std::istream&)`.
