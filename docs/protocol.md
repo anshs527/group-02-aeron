@@ -21,8 +21,9 @@ pointer, or floating-point representation is placed on the wire.
 > ReplaceOrder=3 and the QueuePriority enum. Section 14 and
 > [matching-rules.md](matching-rules.md) section 7 define its semantics, which are
 > **Draft - pending review** like the rest of this document. The codecs and
-> adapters implement the wire contract only. Gateway validation and engine
-> processing of a replace are issue #38.
+> adapters implement the wire contract. Issue #38 (2026-12-07) adds gateway
+> validation (D-40) and engine processing (M-28 to M-37) of a replace; the rules
+> stay **Draft - pending review**.
 >
 > **Merge blockers.** The version 1 wire layout has no joint sign-off yet, and
 > three wire decisions are unresolved. See
@@ -324,11 +325,12 @@ only when it is **correlatable**, meaning all of the following hold:
    version.
 4. `clientOrderId` is in 1..2^64−2.
 
-**Interim gateway behavior until issue #38.** The gateway implemented by
-issue #10 accepts only templates 3 and 4 as commands. It treats a ReplaceOrder
-frame as uncorrelatable under D-26 and closes the session. Issue #38 adds
-template 9 to the gateway as this section defines it. A client must not send
-ReplaceOrder to an exchange that has not announced replace support.
+**Gateway support for template 9 (issue #38).** Until issue #38 the gateway
+accepted only templates 3 and 4 and closed the session on a ReplaceOrder frame
+under D-26. Since issue #38 it accepts template 9 as this section defines it
+and validates it under D-40. A client must still not send ReplaceOrder to an
+exchange that has not announced replace support, because an older exchange
+closes the session.
 
 Any other defect of a correlatable command, such as a bad version, a length
 that disagrees with `blockLength`, a wrong `clientId` field or an out-of-range
@@ -725,8 +727,9 @@ Implementation estimate: 1–2 developer days, excluding environment blockers.
 This section defines the messages, correlation, validation ownership,
 duplicate handling and acknowledgment meaning. The effect of a replace on the
 book, its quantity arithmetic and its priority consequences are matching rules
-M-28 to M-37 in [matching-rules.md](matching-rules.md) section 7. Gateway and
-engine processing are issue #38; until then section 5.1's interim note applies.
+M-28 to M-37 in [matching-rules.md](matching-rules.md) section 7. Issue #38
+implements gateway validation (D-40) in `GatewaySession` and engine processing
+in `OrderBook::replace`; section 5.1 records the change.
 
 ### 14.1 ReplaceOrder (template 9, since version 2)
 

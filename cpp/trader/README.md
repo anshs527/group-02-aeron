@@ -17,11 +17,14 @@ before creating any transport or submitting any command.
 The supported ASCII/LF grammar is documented in
 [the fixture README](../../tests/fixtures/acceptance/README.md). Schema 421
 versions 1 and 2 are accepted for NewOrder, CancelOrder, OrderAccepted,
-OrderExecuted and OrderCancelled. Replace and reject fixture directives are
-unsupported; an actual rejection always fails this positive scenario.
+OrderExecuted, OrderCancelled and OrderRejected. Version 2 fixtures may also
+use ReplaceOrder, OrderReplaced, and OrderRejected with
+`requestType=ReplaceOrder` (issue #38). A rejection that the fixture does not
+expect fails the scenario like any other mismatch.
 Identifiers, prices and quantities are range-checked integers. Signs, leading
 zeros, fractional values, missing/extra fields and unknown enums are errors.
-Zero is allowed for execution leaves and book resting counts only.
+Zero is allowed for execution and OrderReplaced leaves and book resting counts
+only.
 
 `requires:` metadata retains pending-review assumptions; `pending=` references
 must resolve. Parsing does not approve those decisions. Book snapshots and

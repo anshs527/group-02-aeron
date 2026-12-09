@@ -1,0 +1,132 @@
+# Acceptance fixture: replace priority, crossing replace with a partial fill,
+# replace rejects, and reducing to the filled quantity.
+# Format: tests/fixtures/acceptance/README.md. Schema 421 version 2
+# (schemas/trading.xml). Prices are integer ticks; quantities are integer units.
+# Rules: docs/protocol.md section 14 and docs/matching-rules.md section 7.
+#
+# Client 1 (A) and client 2 (B) rest sells at 100. A reduces its order and
+# keeps its place, then increases it and goes behind B. A buys 7 and fills B's
+# order first. B bids 3 @ 98; A moves its order to 97, which crosses the bid
+# and trades 3 at 98. Three replaces are rejected. A then lowers its total
+# below the filled 5, which ends the order, and a cancel of it is rejected.
+# The book ends empty.
+
+scenario: name=replace_priority_and_fills schemaId=421 version=2 symbolId=1
+
+requires: id=B-1 rule=version-1-wire-layout status=pending-review
+requires: id=R-1 rule=replace-contract-schema-version-2 status=pending-review
+requires: id=M-29 rule=replace-quantity-is-new-total status=pending-review
+requires: id=M-30 rule=replace-queue-priority status=pending-review
+requires: id=M-31 rule=crossing-replace-trades-at-resting-price status=pending-review
+requires: id=M-32 rule=replace-to-filled-ends-order status=pending-review
+requires: id=M-33 rule=order-replaced-before-fills status=pending-review
+requires: id=M-34 rule=replace-engine-check-order status=pending-review
+requires: id=M-19 rule=self-trade-allowed status=pending-review
+
+# Step 1: A rests a sell order.
+step: n=1
+cmd: from=1 msg=NewOrder clientId=1 clientOrderId=101 symbolId=1 side=Sell priceTicks=100 quantity=10
+expect: ref=1a to=1 msg=OrderAccepted clientId=1 clientOrderId=101 orderId=1 symbolId=1 side=Sell priceTicks=100 quantity=10
+gate: wait=1a
+book: symbolId=1 resting=1
+resting: side=Sell priceTicks=100 orderId=1 clientId=1 clientOrderId=101 leavesQuantity=10
+
+# Step 2: B rests behind A at the same price.
+step: n=2
+cmd: from=2 msg=NewOrder clientId=2 clientOrderId=201 symbolId=1 side=Sell priceTicks=100 quantity=5
+expect: ref=2a to=2 msg=OrderAccepted clientId=2 clientOrderId=201 orderId=2 symbolId=1 side=Sell priceTicks=100 quantity=5
+gate: wait=2a
+book: symbolId=1 resting=2
+resting: side=Sell priceTicks=100 orderId=1 clientId=1 clientOrderId=101 leavesQuantity=10
+resting: side=Sell priceTicks=100 orderId=2 clientId=2 clientOrderId=201 leavesQuantity=5
+
+# Step 3: A reduces its total to 6 at the same price and keeps its place.
+step: n=3
+cmd: from=1 msg=ReplaceOrder clientId=1 clientOrderId=102 origClientOrderId=101 symbolId=1 priceTicks=100 quantity=6 pending=R-1
+expect: ref=3a to=1 msg=OrderReplaced clientId=1 replaceClientOrderId=102 origClientOrderId=101 orderId=1 symbolId=1 side=Sell priceTicks=100 quantity=6 leavesQuantity=6 priority=Retained pending=R-1,M-29,M-30
+gate: wait=3a
+book: symbolId=1 resting=2
+resting: side=Sell priceTicks=100 orderId=1 clientId=1 clientOrderId=101 leavesQuantity=6
+resting: side=Sell priceTicks=100 orderId=2 clientId=2 clientOrderId=201 leavesQuantity=5
+
+# Step 4: A increases its total to 9 and moves behind B.
+step: n=4
+cmd: from=1 msg=ReplaceOrder clientId=1 clientOrderId=103 origClientOrderId=101 symbolId=1 priceTicks=100 quantity=9 pending=R-1
+expect: ref=4a to=1 msg=OrderReplaced clientId=1 replaceClientOrderId=103 origClientOrderId=101 orderId=1 symbolId=1 side=Sell priceTicks=100 quantity=9 leavesQuantity=9 priority=Lost pending=R-1,M-29,M-30
+gate: wait=4a
+book: symbolId=1 resting=2
+resting: side=Sell priceTicks=100 orderId=2 clientId=2 clientOrderId=201 leavesQuantity=5
+resting: side=Sell priceTicks=100 orderId=1 clientId=1 clientOrderId=101 leavesQuantity=9
+
+# Step 5: A buys 7. B's order is first and fills completely; A's own order
+# fills 2 (self-trade). A's fills still carry clientOrderId 101.
+step: n=5
+cmd: from=1 msg=NewOrder clientId=1 clientOrderId=104 symbolId=1 side=Buy priceTicks=100 quantity=7
+expect: ref=5a to=1 msg=OrderAccepted clientId=1 clientOrderId=104 orderId=3 symbolId=1 side=Buy priceTicks=100 quantity=7
+expect: ref=5b to=2 msg=OrderExecuted clientId=2 clientOrderId=201 orderId=2 symbolId=1 side=Sell tradeId=1 fillPriceTicks=100 fillQuantity=5 leavesQuantity=0 liquidity=Maker pending=M-30
+expect: ref=5c to=1 msg=OrderExecuted clientId=1 clientOrderId=104 orderId=3 symbolId=1 side=Buy tradeId=1 fillPriceTicks=100 fillQuantity=5 leavesQuantity=2 liquidity=Taker
+expect: ref=5d to=1 msg=OrderExecuted clientId=1 clientOrderId=101 orderId=1 symbolId=1 side=Sell tradeId=2 fillPriceTicks=100 fillQuantity=2 leavesQuantity=7 liquidity=Maker pending=M-19
+expect: ref=5e to=1 msg=OrderExecuted clientId=1 clientOrderId=104 orderId=3 symbolId=1 side=Buy tradeId=2 fillPriceTicks=100 fillQuantity=2 leavesQuantity=0 liquidity=Taker pending=M-19
+gate: wait=5a,5b,5c,5d,5e
+book: symbolId=1 resting=1
+resting: side=Sell priceTicks=100 orderId=1 clientId=1 clientOrderId=101 leavesQuantity=7
+
+# Step 6: B bids 3 @ 98.
+step: n=6
+cmd: from=2 msg=NewOrder clientId=2 clientOrderId=202 symbolId=1 side=Buy priceTicks=98 quantity=3
+expect: ref=6a to=2 msg=OrderAccepted clientId=2 clientOrderId=202 orderId=4 symbolId=1 side=Buy priceTicks=98 quantity=3
+gate: wait=6a
+book: symbolId=1 resting=2
+resting: side=Buy priceTicks=98 orderId=4 clientId=2 clientOrderId=202 leavesQuantity=3
+resting: side=Sell priceTicks=100 orderId=1 clientId=1 clientOrderId=101 leavesQuantity=7
+
+# Step 7: A moves to 97 with total 11. With 2 filled, 9 are open. The new
+# price crosses B's bid: OrderReplaced comes first, then 3 trade at 98, the
+# resting price, and 6 rest at 97.
+step: n=7
+cmd: from=1 msg=ReplaceOrder clientId=1 clientOrderId=105 origClientOrderId=101 symbolId=1 priceTicks=97 quantity=11 pending=R-1
+expect: ref=7a to=1 msg=OrderReplaced clientId=1 replaceClientOrderId=105 origClientOrderId=101 orderId=1 symbolId=1 side=Sell priceTicks=97 quantity=11 leavesQuantity=9 priority=Lost pending=R-1,M-29,M-30,M-33
+expect: ref=7b to=2 msg=OrderExecuted clientId=2 clientOrderId=202 orderId=4 symbolId=1 side=Buy tradeId=3 fillPriceTicks=98 fillQuantity=3 leavesQuantity=0 liquidity=Maker pending=M-31
+expect: ref=7c to=1 msg=OrderExecuted clientId=1 clientOrderId=101 orderId=1 symbolId=1 side=Sell tradeId=3 fillPriceTicks=98 fillQuantity=3 leavesQuantity=6 liquidity=Taker pending=M-31,M-33
+gate: wait=7a,7b,7c
+book: symbolId=1 resting=1
+resting: side=Sell priceTicks=97 orderId=1 clientId=1 clientOrderId=101 leavesQuantity=6
+
+# Step 8: A reuses request ID 105. Nothing else is checked; the book is unchanged.
+step: n=8
+cmd: from=1 msg=ReplaceOrder clientId=1 clientOrderId=105 origClientOrderId=101 symbolId=1 priceTicks=96 quantity=8 pending=R-1
+expect: ref=8a to=1 msg=OrderRejected clientId=1 clientOrderId=105 symbolId=1 requestType=ReplaceOrder rejectReason=DuplicateClientOrderId pending=R-1,M-34
+gate: wait=8a
+book: symbolId=1 resting=1
+resting: side=Sell priceTicks=97 orderId=1 clientId=1 clientOrderId=101 leavesQuantity=6
+
+# Step 9: B targets an ID it never used.
+step: n=9
+cmd: from=2 msg=ReplaceOrder clientId=2 clientOrderId=203 origClientOrderId=999 symbolId=1 priceTicks=97 quantity=5 pending=R-1
+expect: ref=9a to=2 msg=OrderRejected clientId=2 clientOrderId=203 symbolId=1 requestType=ReplaceOrder rejectReason=UnknownOrder pending=R-1,M-34
+gate: wait=9a
+book: symbolId=1 resting=1
+resting: side=Sell priceTicks=97 orderId=1 clientId=1 clientOrderId=101 leavesQuantity=6
+
+# Step 10: B targets its filled bid.
+step: n=10
+cmd: from=2 msg=ReplaceOrder clientId=2 clientOrderId=204 origClientOrderId=202 symbolId=1 priceTicks=98 quantity=5 pending=R-1
+expect: ref=10a to=2 msg=OrderRejected clientId=2 clientOrderId=204 symbolId=1 requestType=ReplaceOrder rejectReason=OrderAlreadyDone pending=R-1,M-34
+gate: wait=10a
+book: symbolId=1 resting=1
+resting: side=Sell priceTicks=97 orderId=1 clientId=1 clientOrderId=101 leavesQuantity=6
+
+# Step 11: A lowers its total to 4, below the 5 already filled. The open 6 are
+# removed, the reported total is the filled 5, and the order is terminal.
+step: n=11
+cmd: from=1 msg=ReplaceOrder clientId=1 clientOrderId=106 origClientOrderId=101 symbolId=1 priceTicks=97 quantity=4 pending=R-1
+expect: ref=11a to=1 msg=OrderReplaced clientId=1 replaceClientOrderId=106 origClientOrderId=101 orderId=1 symbolId=1 side=Sell priceTicks=97 quantity=5 leavesQuantity=0 priority=Lost pending=R-1,M-29,M-32
+gate: wait=11a
+book: symbolId=1 resting=0
+
+# Step 12: the order is terminal, so A's cancel is rejected.
+step: n=12
+cmd: from=1 msg=CancelOrder clientId=1 clientOrderId=107 origClientOrderId=101 symbolId=1
+expect: ref=12a to=1 msg=OrderRejected clientId=1 clientOrderId=107 symbolId=1 requestType=CancelOrder rejectReason=OrderAlreadyDone pending=M-32
+gate: wait=12a
+book: symbolId=1 resting=0

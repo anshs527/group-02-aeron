@@ -15,13 +15,16 @@ with each step's `book:`/`resting:` lines after that step's command. See the
 [client interface](../../../cpp/trader/README.md).
 
 The parser accepts schema 421 versions 1 and 2 for NewOrder, CancelOrder,
-OrderAccepted, OrderExecuted and OrderCancelled. Other message names are
-explicitly rejected. This version-1 fixture is unchanged. Requirement metadata
-remains pending review; successful parsing or execution does not approve it.
+OrderAccepted, OrderExecuted, OrderCancelled and OrderRejected. Version 2
+fixtures may also use ReplaceOrder and OrderReplaced, and OrderRejected with
+`requestType=ReplaceOrder` (issue #38). Other message names are explicitly
+rejected. The version-1 fixture is unchanged. Requirement metadata remains
+pending review; successful parsing or execution does not approve it.
 
 | File | Scenario |
 | --- | --- |
 | `partial_fill_then_cancel.txt` | A sells 10 @ 100, B buys 4 @ 100, A cancels the remaining 6; book ends empty |
+| `replace_priority_and_fills.txt` | Version 2. A reduce keeps priority, an increase loses it, a crossing replace partly fills at the resting price, three replaces are rejected (duplicate ID, unknown target, filled target), and a replace below the filled quantity ends the order; book ends empty |
 
 ## Format
 
@@ -34,8 +37,13 @@ remains pending review; successful parsing or execution does not approve it.
 - Integers are decimal with no sign, no separators and no leading zeros. No
   value is ever floating point. Prices are `priceTicks` or `fillPriceTicks` in
   integer ticks; quantities are integer instrument units. Literal `0` is allowed
-  only for execution `leavesQuantity` and the `book:` resting count.
-- Enum values use the schema names: `side=Buy|Sell`, `liquidity=Maker|Taker`.
+  only for execution and OrderReplaced `leavesQuantity` and the `book:`
+  resting count.
+- Enum values use the schema names: `side=Buy|Sell`, `liquidity=Maker|Taker`,
+  `priority=Retained|Lost`, `requestType=NewOrder|CancelOrder|ReplaceOrder`,
+  and `rejectReason` as in the schema's RejectReason enum.
+- OrderRejected lines always state `symbolId`. Rejects with a null symbol come
+  only from the gateway and are covered by gateway tests, not fixtures.
 
 ### Directives
 

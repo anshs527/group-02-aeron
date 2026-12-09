@@ -18,12 +18,13 @@ hft::OrderBook book(symbol_id);
 std::vector<hft::OrderEvent> events;
 book.submit(new_order, events);
 book.cancel(cancel_order, events);
+book.replace(replace_order, events); // issue #38
 ```
 
-Commands are the `NewOrder` and `CancelOrder` structs from `hft/protocol.hpp`.
-Each call appends its events to the caller's vector and never clears it. An
-`OrderEvent` is one of `OrderAccepted`, `OrderRejected`, `OrderCancelled` or
-`OrderExecuted`. Inspection functions return the best prices, per-level and
+Commands are the `NewOrder`, `CancelOrder` and `ReplaceOrder` structs from
+`hft/protocol.hpp`. Each call appends its events to the caller's vector and
+never clears it. An `OrderEvent` is one of `OrderAccepted`, `OrderRejected`,
+`OrderCancelled`, `OrderExecuted` or `OrderReplaced`. Inspection functions return the best prices, per-level and
 per-side resting quantity, resting orders in priority order, and a client's
 live order.
 
@@ -58,10 +59,27 @@ live order.
 | Cancel of an ID the client never used for an order | `OrderRejected` UnknownOrder (D-16) |
 | Cancel of another client's order | `OrderRejected` UnknownOrder; the order is untouched |
 | NewOrder whose resting remainder would overflow its side's total | `OrderRejected` InvalidQuantity; book unchanged (D-28) |
+| ReplaceOrder, same price, total not above the current one | `OrderReplaced` Retained; queue position kept (M-30) |
+| ReplaceOrder, same price, larger total | `OrderReplaced` Lost; back of its level (M-30) |
+| ReplaceOrder, new price | `OrderReplaced` Lost, then any fills as taker at resting prices; remainder rests at the back of the new level (M-31) |
+| ReplaceOrder total at or below the filled quantity | `OrderReplaced` with leaves 0, Lost; order terminal, nothing trades (M-32) |
+| ReplaceOrder reusing an ID, unknown or foreign target, terminal target, aggregate overflow | `OrderRejected` DuplicateClientOrderId, UnknownOrder, OrderAlreadyDone or InvalidQuantity, checked in that order (M-34); book unchanged (M-35) |
 
 The same clientOrderId may be used by different clients. Ownership comes from
 the (clientId, clientOrderId) key, so one client can never see or touch
 another's order.
+
+### Replace (issue #38)
+
+`replace` implements matching-rules.md section 7. `quantity` is the new total
+including filled quantity, so the open quantity becomes `quantity − filled`.
+The order keeps its side, `clientOrderId` and `orderId`; later fills, cancels
+and replaces use the original IDs, and `RestingOrder::quantity` becomes the
+current total. A replace never uses an `orderId`. `OrderReplaced` is always the
+first event of a successful replace and reports the open quantity before any
+fill. Moving an order relinks its existing list node, so a replace allocates
+only the request's ID entry and, after a price change, a new price level. Both
+are allocated before any state changes and rolled back if allocation fails.
 
 ### Matching rules specification
 
@@ -99,8 +117,8 @@ throws. Invalid `Side` values in inspection methods throw `std::invalid_argument
 - Price levels and queues are standard containers that allocate per order. This
   is fine for functional testing. A pooled layout is needed before the book is
   on a measured hot path.
-- There is no replace/amend, market order, time-in-force, or exchange-initiated
-  cancel.
+- There is no market order, time-in-force, or exchange-initiated cancel. Side
+  and symbol cannot be replaced; cancel and resubmit instead.
 
 ### Tests
 
@@ -112,7 +130,7 @@ ctest --preset debug -L matching --output-on-failure
 ```
 
 `matching_exceptions` is a separate test executable that injects failures into
-each allocation of submission and cancellation. It verifies unchanged state and
+each allocation of submission, cancellation and replace. It verifies unchanged state and
 outputs on failure, then compares a retry against a clean execution. Boundary
 tests use a private friend test accessor to set order/trade counters near
 exhaustion, without exposing counter mutation in the public API.
@@ -133,6 +151,16 @@ quantity equals each order's quantity, and that bought equals sold. It then
 replays the same commands into a fresh book and requires identical events and
 final state.
 
+A second seeded run of 2000 commands, sized for the same asan limit, adds
+replaces, including reused request IDs and targets that are unknown, request
+IDs or terminal. Each OrderReplaced
+is checked against the order's state just before it: total, open quantity,
+side, price and reported priority, and a retained order's level queue must be
+unchanged. A rejected replace must leave the book unchanged. The same
+conservation, trade and replay checks apply, with each order's quantity being
+its current total. Examples 8.4 and 8.5 of the matching rules are checked
+event for event.
+
 ## Gateway validation (issue #10)
 
 `hft::GatewaySession` in `include/hft/gateway.hpp` validates the command frames
@@ -145,8 +173,8 @@ hft::GatewaySession session(bound_client_id, symbol_catalog, engine);
 hft::GatewayResult result = session.on_frame(frame);
 ```
 
-`engine` is any `hft::CommandSink`, with `submit(NewOrder)` and
-`cancel(CancelOrder)`. `OrderBook` also takes an events vector, so a small
+`engine` is any `hft::CommandSink`, with `submit(NewOrder)`,
+`cancel(CancelOrder)` and `replace(ReplaceOrder)`. `OrderBook` also takes an events vector, so a small
 adapter that owns that vector connects the two (issue #16). `on_frame` returns
 one of three actions:
 
@@ -166,8 +194,8 @@ the first one that fails:
 | # | Check | Failure |
 | --- | --- | --- |
 | 1 | Session is bound to a clientId | close session (D-27) |
-| 2 | ≥ 8 bytes, schema 421, template NewOrder or CancelOrder, ≥ 20 bytes, clientOrderId in 1..2^64−2 | close session (D-26) |
-| 3 | Version ≥ the template's minimum (NewOrder 0, CancelOrder 1) | UnsupportedVersion |
+| 2 | ≥ 8 bytes, schema 421, template NewOrder, CancelOrder or ReplaceOrder, ≥ 20 bytes, clientOrderId in 1..2^64−2 | close session (D-26) |
+| 3 | Version ≥ the template's minimum (NewOrder 0, CancelOrder 1, ReplaceOrder 2) | UnsupportedVersion |
 | 4 | blockLength matches the version, and frame length = 8 + blockLength | MalformedMessage |
 | 5 | clientId equals the bound clientId | UnknownClient |
 | 6 | symbolId is in the catalog | UnknownSymbol |
@@ -176,13 +204,18 @@ the first one that fails:
 | 9 | NewOrder quantity in 1..2^64−2 | InvalidQuantity |
 | 10 | CancelOrder origClientOrderId in 1..2^64−2 | MalformedMessage |
 
+ReplaceOrder follows protocol.md D-40: checks 3 to 6, then origClientOrderId
+in 1..2^64−2 (MalformedMessage), price ≥ 1 tick (InvalidPrice) and quantity
+in 1..2^64−2 (InvalidQuantity). Its rejects carry RequestType ReplaceOrder.
+
 - Every reject carries the bound clientId, never the received one (D-5), and
   echoes the command's clientOrderId and request type.
 - The reject echoes `symbolId` as received, or null when it is 0 or the null
   value. It is also null for version and length failures (checks 3 and 4),
   because the body layout is not trusted then.
-- Check 10 uses MalformedMessage because no reason code names an invalid cancel
-  target, and UnknownOrder is raised only by the engine (protocol.md section 7).
+- Check 10, and the ReplaceOrder target check, use MalformedMessage because no
+  reason code names an invalid target, and UnknownOrder is raised only by the
+  engine (protocol.md section 7).
 - Version and length rules are the same as the protocol adapter's
   (protocol.md section 10). Fields are read through the generated SBE codecs.
 - After a close, the session forwards nothing and counts each further frame in
@@ -216,6 +249,8 @@ A recording `CommandSink` checks that valid commands arrive unchanged and that
 no rejected or uncorrelatable frame ever reaches it. The tests cover every
 reason in the table, the check order for frames with several defects, version 0
 and newer-version frames, and invalid configuration. A property test corrupts
-each byte of a valid NewOrder and CancelOrder frame and requires the gateway to
-forward exactly the frames the protocol adapter decodes for the bound client
-and catalog.
+each byte of a valid NewOrder, CancelOrder and ReplaceOrder frame and requires
+the gateway to forward exactly the frames the protocol adapter decodes for the
+bound client and catalog. ReplaceOrder also has its own reject table covering
+every D-40 reason and check-order pair, and version 0 and 1 frames are
+rejected with UnsupportedVersion.
