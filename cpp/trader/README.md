@@ -85,3 +85,32 @@ depend on the working directory. Tests use deterministic responses and supplied
 timestamps, without sleeps or transport. They cover strict parsing, legal
 cross-client interleavings, field mutations, duplicate/wrong responses,
 submission failures and exact deadline boundaries.
+
+# Market-data consumer (issue #21)
+
+`hft_market_data_consumer` rebuilds the aggregate book for one symbol from the
+market-data feed (schema 422). It links only `hft_market_data`; the Aeron
+reader is `md::Subscriptions` in `hft_market_data_transport`. Behaviour,
+recovery, the snapshot cross-check, and the default limits are documented in
+[market data](../../docs/market-data.md#consumer-issue-21).
+
+Typical loop:
+
+```cpp
+hft::md::Subscriptions feed(aeron_dir, 3001, 3002, std::chrono::seconds(5));
+hft::md::Consumer book(symbol_id, session_id, hft::Clock::now());
+std::array<char, 64> storage{};
+for (;;) {
+    for (auto stream : {hft::md::FeedStream::incremental, hft::md::FeedStream::snapshot}) {
+        auto frame = feed.poll(stream, storage);
+        if (frame.invalid) book.on_malformed(hft::Clock::now());
+        else if (frame.size) book.on_frame(std::span(storage).first(frame.size), hft::Clock::now());
+    }
+    book.tick(hft::Clock::now());
+    if (book.synchronized()) { /* read book.best_bid(), book.levels(), ... */ }
+}
+```
+
+Tests: `ctest --preset debug -R market_data_consumer --output-on-failure` runs
+the unit tests (including a randomized order book -> publisher -> lossy channel
+-> consumer comparison) and the native-driver IPC tests.

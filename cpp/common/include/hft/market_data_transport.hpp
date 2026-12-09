@@ -25,4 +25,34 @@ class Publications {
     std::shared_ptr<aeron::Aeron> client_;
     std::shared_ptr<aeron::Publication> incrementals_, snapshots_;
 };
+
+enum class FeedStream { incremental, snapshot };
+// One received frame. `invalid` marks a fragmented or oversized frame, which the
+// consumer must count as malformed rather than decode.
+struct FeedFrame {
+    std::size_t size = 0;
+    bool invalid = false;
+};
+
+// Subscription only. The incremental subscription is active before the
+// snapshot subscription, so a selected snapshot can cover the subscription point.
+class Subscriptions {
+  public:
+    Subscriptions(const std::string& directory, std::int32_t incremental_stream,
+                  std::int32_t snapshot_stream, std::chrono::milliseconds startup_timeout);
+    Subscriptions(const Subscriptions&) = delete;
+    Subscriptions& operator=(const Subscriptions&) = delete;
+    // Copies at most one frame into storage. size 0 means no frame was available.
+    FeedFrame poll(FeedStream stream, std::span<char> storage);
+
+  private:
+    void check();
+    struct ErrorState {
+        std::mutex mutex;
+        std::string message;
+    };
+    std::shared_ptr<ErrorState> errors_ = std::make_shared<ErrorState>();
+    std::shared_ptr<aeron::Aeron> client_;
+    std::shared_ptr<aeron::Subscription> incrementals_, snapshots_;
+};
 } // namespace hft::md
