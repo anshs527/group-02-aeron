@@ -1,26 +1,35 @@
+#include "hft/gateway.hpp"
+#include "hft/order_book.hpp"
 #include "hft/scripted_client.hpp"
 
 #include <gtest/gtest.h>
 
 #include <array>
 #include <fstream>
+#include <functional>
 #include <iterator>
 #include <limits>
+#include <span>
 #include <sstream>
 #include <stdexcept>
+#include <tuple>
+#include <type_traits>
 #include <utility>
+#include <vector>
 
 namespace {
 using namespace std::chrono_literals;
 using hft::ScriptedClient;
 using hft::ScriptStatus;
 const ScriptedClient::TimePoint now{};
-std::string fixture() {
-    std::ifstream input(HFT_ACCEPTANCE_FIXTURE);
+std::string read_file(const char* path) {
+    std::ifstream input(path);
     if (!input)
-        throw std::runtime_error("cannot open acceptance fixture");
+        throw std::runtime_error(std::string("cannot open acceptance fixture ") + path);
     return {std::istreambuf_iterator<char>(input), std::istreambuf_iterator<char>()};
 }
+std::string fixture() { return read_file(HFT_ACCEPTANCE_FIXTURE); }
+std::string replace_fixture() { return read_file(HFT_REPLACE_FIXTURE); }
 hft::Scenario parse(const std::string& text) {
     std::istringstream input(text);
     return hft::parse_scenario(input);
@@ -174,6 +183,169 @@ TEST(ScenarioParser, ReportsExactLineAndReadFailure) {
     std::istringstream broken(fixture());
     broken.setstate(std::ios::badbit);
     EXPECT_THROW(hft::parse_scenario(broken), std::invalid_argument);
+}
+TEST(ScenarioParser, ReadsReplaceFixture) {
+    const auto s = parse(replace_fixture());
+    EXPECT_EQ(s.name(), "replace_priority_and_fills");
+    EXPECT_EQ(s.version(), 2);
+    ASSERT_EQ(s.steps().size(), 12U);
+    EXPECT_EQ(std::get<hft::ReplaceOrder>(s.steps()[2].command.message),
+              (hft::ReplaceOrder{1, 102, 101, 1, 100, 6}));
+    EXPECT_EQ(std::get<hft::OrderReplaced>(s.steps()[2].responses[0].message),
+              (hft::OrderReplaced{1, 102, 101, 1, 1, hft::Side::sell, 100, 6, 6,
+                                  hft::QueuePriority::retained}));
+    EXPECT_EQ(std::get<hft::OrderReplaced>(s.steps()[10].responses[0].message),
+              (hft::OrderReplaced{1, 106, 101, 1, 1, hft::Side::sell, 97, 5, 0,
+                                  hft::QueuePriority::lost}));
+    EXPECT_EQ(std::get<hft::OrderRejected>(s.steps()[7].responses[0].message),
+              (hft::OrderRejected{1, 105, 1, hft::RequestType::replace_order,
+                                  hft::RejectReason::duplicate_client_order_id}));
+    EXPECT_EQ(std::get<hft::OrderRejected>(s.steps()[11].responses[0].message),
+              (hft::OrderRejected{1, 107, 1, hft::RequestType::cancel_order,
+                                  hft::RejectReason::order_already_done}));
+    EXPECT_TRUE(s.steps().back().book.resting.empty());
+}
+TEST(ScenarioParser, RejectsMalformedReplaceMessages) {
+    const std::pair<std::string, std::string> changes[] = {
+        // Replace messages and ReplaceOrder rejects exist only from version 2.
+        {"version=2", "version=1"},
+        {"priority=Retained", "priority=retained"},
+        {"priority=Lost", "priority=Kept"},
+        {"leavesQuantity=6 priority=Retained", "leavesQuantity=6"},
+        {"replaceClientOrderId=102", "clientOrderId=102"},
+        {"quantity=6 pending=R-1", "pending=R-1"},
+        {"origClientOrderId=101 symbolId=1 priceTicks=100 quantity=6",
+         "origClientOrderId=0 symbolId=1 priceTicks=100 quantity=6"},
+        {"requestType=ReplaceOrder", "requestType=Replace"},
+        {"rejectReason=DuplicateClientOrderId", "rejectReason=Duplicate"},
+        {"rejectReason=DuplicateClientOrderId", "reason=DuplicateClientOrderId"},
+        {"clientOrderId=105 symbolId=1 requestType", "clientOrderId=105 requestType"},
+        {"clientOrderId=105 symbolId=1 requestType", "clientOrderId=105 symbolId=2 requestType"},
+        {"to=1 msg=OrderRejected clientId=1", "to=1 msg=OrderRejected clientId=2"},
+    };
+    for (const auto& [from, to] : changes) {
+        SCOPED_TRACE(from + " -> " + to);
+        invalid_fixture(replace_once(replace_fixture(), from, to));
+    }
+    // Version 1 fixtures may still expect NewOrder and CancelOrder rejects.
+    auto v1 = replace_once(fixture(),
+                           "msg=OrderCancelled clientId=1 cancelClientOrderId=102 "
+                           "origClientOrderId=101 orderId=1 symbolId=1 "
+                           "cancelledQuantity=6",
+                           "msg=OrderRejected clientId=1 clientOrderId=102 symbolId=1 "
+                           "requestType=CancelOrder rejectReason=UnknownOrder");
+    EXPECT_EQ(std::get<hft::OrderRejected>(parse(v1).steps()[2].responses[0].message).reason,
+              hft::RejectReason::unknown_order);
+    invalid_fixture(replace_once(v1, "requestType=CancelOrder", "requestType=ReplaceOrder"));
+}
+
+// The replace fixture is the oracle for the transport-free path: each command is
+// encoded, validated by the client's gateway session and applied to the book.
+// The single emission stream also fixes the cross-client order (README, Q-8).
+struct BookSink final : hft::CommandSink {
+    hft::OrderBook book{1};
+    std::vector<hft::OrderEvent> events;
+    void submit(const hft::NewOrder& order) override { book.submit(order, events); }
+    void cancel(const hft::CancelOrder& request) override { book.cancel(request, events); }
+    void replace(const hft::ReplaceOrder& request) override { book.replace(request, events); }
+};
+TEST(ReplaceFixture, GatewayAndEngineReproduceEveryStep) {
+    const auto s = parse(replace_fixture());
+    BookSink sink;
+    const std::array<std::uint32_t, 1> symbols{1};
+    hft::GatewaySession first(1, symbols, sink), second(2, symbols, sink);
+    for (const auto& step : s.steps()) {
+        SCOPED_TRACE("step " + std::to_string(step.number));
+        sink.events.clear();
+        auto frame = std::visit(
+            [](const auto& command) {
+                using T = std::decay_t<decltype(command)>;
+                const auto bytes = [&] {
+                    if constexpr (std::is_same_v<T, hft::NewOrder>)
+                        return hft::encode_order(command);
+                    else if constexpr (std::is_same_v<T, hft::CancelOrder>)
+                        return hft::encode_cancel_order(command);
+                    else
+                        return hft::encode_replace_order(command);
+                }();
+                return std::vector<char>(bytes.begin(), bytes.end());
+            },
+            step.command.message);
+        auto& session = step.command.sender == 1 ? first : second;
+        const auto outcome = session.on_frame(std::span<char>(frame.data(), frame.size()));
+        ASSERT_NE(outcome.action, hft::GatewayAction::session_closed);
+        ASSERT_FALSE(outcome.reject);
+        ASSERT_EQ(sink.events.size(), step.responses.size());
+        for (std::size_t i = 0; i < step.responses.size(); ++i) {
+            EXPECT_EQ(sink.events[i], step.responses[i].message) << step.responses[i].ref;
+            EXPECT_EQ(std::visit([](const auto& e) { return e.client_id; }, sink.events[i]),
+                      step.responses[i].recipient);
+        }
+        std::vector<hft::ExpectedRestingOrder> actual;
+        for (const auto side : {hft::Side::buy, hft::Side::sell})
+            for (const auto& o : sink.book.resting(side))
+                actual.push_back({o.side, o.price_ticks, o.order_id, o.client_id, o.client_order_id,
+                                  o.leaves_quantity, 0});
+        ASSERT_EQ(actual.size(), step.book.resting.size());
+        for (std::size_t i = 0; i < actual.size(); ++i) {
+            const auto& want = step.book.resting[i];
+            EXPECT_EQ(std::tie(actual[i].side, actual[i].price_ticks, actual[i].order_id,
+                               actual[i].client_id, actual[i].client_order_id,
+                               actual[i].leaves_quantity),
+                      std::tie(want.side, want.price_ticks, want.order_id, want.client_id,
+                               want.client_order_id, want.leaves_quantity))
+                << "line " << want.line;
+        }
+    }
+    EXPECT_EQ(sink.book.live_order_count(), 0U);
+}
+TEST(ScriptedClient, RunsReplaceFixtureAndComparesEveryReplacedField) {
+    // Parse once: parsing dominates this test's time under ASan.
+    const auto parsed = parse(replace_fixture());
+    const auto run = [&](std::size_t step, auto mutate) {
+        ScriptedClient client(parsed);
+        reach_step(client, step);
+        client.mark_sent(now);
+        const auto& expected = client.scenario().steps()[step].responses[0];
+        auto changed = std::get<hft::OrderReplaced>(expected.message);
+        mutate(changed);
+        client.on_event(expected.recipient, changed, now);
+        return client;
+    };
+    {
+        ScriptedClient client(parsed);
+        reach_step(client, client.scenario().steps().size());
+        EXPECT_EQ(client.status(), ScriptStatus::complete) << client.diagnostic();
+    }
+    using R = hft::OrderReplaced;
+    const std::vector<std::function<void(R&)>> mutations{
+        [](R& r) { r.client_id = 9; },
+        [](R& r) { r.replace_client_order_id = 9; },
+        [](R& r) { r.orig_client_order_id = 9; },
+        [](R& r) { r.order_id = 9; },
+        [](R& r) { r.symbol_id = 9; },
+        [](R& r) { r.side = hft::Side::buy; },
+        [](R& r) { r.price_ticks = 99; },
+        [](R& r) { r.quantity = 9; },
+        [](R& r) { r.leaves_quantity = 5; },
+        [](R& r) { r.priority = hft::QueuePriority::lost; },
+    };
+    for (std::size_t i = 0; i < mutations.size(); ++i) {
+        SCOPED_TRACE(i);
+        const auto client = run(2, mutations[i]);
+        EXPECT_EQ(client.status(), ScriptStatus::failed);
+        EXPECT_NE(client.diagnostic().find("ref=3a"), std::string::npos);
+        EXPECT_NE(client.diagnostic().find("OrderReplaced"), std::string::npos);
+    }
+    // A reject in place of the expected OrderReplaced is a mismatch too.
+    ScriptedClient client(parsed);
+    reach_step(client, 2);
+    client.mark_sent(now);
+    client.on_event(1,
+                    hft::OrderRejected{1, 102, 1, hft::RequestType::replace_order,
+                                       hft::RejectReason::unknown_order},
+                    now);
+    EXPECT_EQ(client.status(), ScriptStatus::failed);
 }
 TEST(ScriptedClient, ExecutesAllLegalCrossClientInterleavings) {
     const std::array<std::array<std::size_t, 3>, 3> orders{{{0, 1, 2}, {0, 2, 1}, {1, 0, 2}}};

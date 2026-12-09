@@ -161,7 +161,7 @@ if(BUILD_TESTING)
   add_executable(local_trading_peer tests/local_trading_peer.cpp)
   target_link_libraries(local_trading_peer PRIVATE hft_transport)
   hft_target(local_trading_peer)
-  foreach(scenario IN ITEMS happy no-driver no-peer wrong-response missing-response session-closed identity-reject invalid-command peer-exit duplicate-response misrouted-response wrong-book exchange-crash disconnect-after-command duplicate-command restart slow-consumer stalled-consumer)
+  foreach(scenario IN ITEMS happy replace no-driver no-peer wrong-response missing-response session-closed identity-reject invalid-command peer-exit duplicate-response misrouted-response wrong-book exchange-crash disconnect-after-command duplicate-command restart slow-consumer stalled-consumer)
     add_test(NAME local_trading_${scenario}
       COMMAND bash "${CMAKE_CURRENT_SOURCE_DIR}/scripts/local_trading.sh" "${CMAKE_BINARY_DIR}" "${scenario}")
     set_tests_properties(local_trading_${scenario} PROPERTIES LABELS integration TIMEOUT 50)
@@ -180,12 +180,18 @@ if(BUILD_TESTING)
   set_tests_properties(unit PROPERTIES LABELS unit TIMEOUT 20)
 
   add_executable(hft_scripted_client_tests tests/scripted_client_test.cpp)
-  target_link_libraries(hft_scripted_client_tests PRIVATE hft_scripted_client GTest::gtest_main)
+  target_link_libraries(hft_scripted_client_tests PRIVATE hft_scripted_client hft_gateway hft_matching
+    GTest::gtest_main)
   target_compile_definitions(hft_scripted_client_tests PRIVATE
-    HFT_ACCEPTANCE_FIXTURE="${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/acceptance/partial_fill_then_cancel.txt")
+    HFT_ACCEPTANCE_FIXTURE="${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/acceptance/partial_fill_then_cancel.txt"
+    HFT_REPLACE_FIXTURE="${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/acceptance/replace_priority_and_fills.txt")
   hft_target(hft_scripted_client_tests)
-  add_test(NAME scripted_client COMMAND hft_scripted_client_tests)
+  # Fixture parsing is slow under ASan, so the replace-fixture cases (issue #38)
+  # run as their own test to keep each one inside the 20-second limit.
+  add_test(NAME scripted_client COMMAND hft_scripted_client_tests --gtest_filter=-*Replace*)
   set_tests_properties(scripted_client PROPERTIES LABELS "unit;client" TIMEOUT 20)
+  add_test(NAME scripted_client_replace COMMAND hft_scripted_client_tests --gtest_filter=*Replace*)
+  set_tests_properties(scripted_client_replace PROPERTIES LABELS "unit;client" TIMEOUT 20)
 
   add_executable(hft_matching_tests tests/order_book_test.cpp)
   target_link_libraries(hft_matching_tests PRIVATE hft_matching GTest::gtest_main)

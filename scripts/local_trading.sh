@@ -12,7 +12,7 @@ case "$transport:$scenario" in
   ipc:*|udp:happy|udp:no-peer|udp:disconnect-after-command|udp:slow-consumer|udp:stalled-consumer) ;;
   *) echo "Unsupported transport/scenario: $transport/$scenario" >&2; exit 2 ;;
 esac
-case "$scenario" in happy|no-driver|no-peer|wrong-response|missing-response|session-closed|identity-reject|invalid-command|peer-exit|duplicate-response|misrouted-response|wrong-book|exchange-crash|disconnect-after-command|duplicate-command|restart|slow-consumer|stalled-consumer) ;; *) echo "Unknown scenario: $scenario" >&2; exit 2;; esac
+case "$scenario" in happy|replace|no-driver|no-peer|wrong-response|missing-response|session-closed|identity-reject|invalid-command|peer-exit|duplicate-response|misrouted-response|wrong-book|exchange-crash|disconnect-after-command|duplicate-command|restart|slow-consumer|stalled-consumer) ;; *) echo "Unknown scenario: $scenario" >&2; exit 2;; esac
 mkdir -p "$build/logs"
 logs=$(mktemp -d "$build/logs/local-trading.XXXXXXXX")
 runtime=$(mktemp -d /tmp/hft-local-trading.XXXXXXXX)
@@ -104,6 +104,11 @@ if [[ $scenario == no-driver || $scenario == no-peer ]]; then
   exit 0
 fi
 fixture="$root/tests/fixtures/acceptance/partial_fill_then_cancel.txt"
+if [[ $scenario == replace ]]; then
+  # Issue #38: replace priority, a crossing replace with a partial fill, replace
+  # rejects and reducing to the filled quantity, checked by both processes.
+  fixture="$root/tests/fixtures/acceptance/replace_priority_and_fills.txt"
+fi
 exchange_fixture=$fixture
 if [[ $scenario == wrong-book ]]; then
   # The exchange checks a copy whose step-2 book leaves 5 instead of 6; the trader keeps
@@ -138,7 +143,7 @@ if [[ $scenario == missing-response || $scenario == duplicate-response || $scena
   args=(--aeron-dir "$runtime/aeron" --timeout-ms 1000 "${channels[@]}")
 else
   exchange_args=("${args[@]}")
-  if [[ $scenario == happy || $scenario == wrong-book || $scenario == exchange-crash ]]; then
+  if [[ $scenario == happy || $scenario == replace || $scenario == wrong-book || $scenario == exchange-crash ]]; then
     exchange_args+=(--fixture "$exchange_fixture")
   fi
   exchange_env=()
@@ -153,7 +158,7 @@ if [[ $scenario == wrong-response ]]; then
   sed 's/fillPriceTicks=100/fillPriceTicks=99/g' "$fixture" >"$runtime/wrong.txt"
   fixture="$runtime/wrong.txt"
 fi
-if [[ $scenario == happy || $scenario == wrong-response || $scenario == missing-response || $scenario == duplicate-response || $scenario == misrouted-response || $scenario == wrong-book || $scenario == disconnect-after-command ]]; then
+if [[ $scenario == happy || $scenario == replace || $scenario == wrong-response || $scenario == missing-response || $scenario == duplicate-response || $scenario == misrouted-response || $scenario == wrong-book || $scenario == disconnect-after-command ]]; then
   "$build/bin/scripted_trader" "${args[@]}" --fixture "$fixture" >"$logs/trader.log" 2>&1 &
 elif [[ $scenario == exchange-crash ]]; then
   "$build/bin/scripted_trader" "${args[@]}" --fixture "$fixture" --stop-after-step 1 >"$logs/trader.log" 2>&1 &
@@ -221,7 +226,7 @@ case "$scenario" in
     id=$(sed -n 's/^PEER event window exhausted clientOrderId=//p' "$logs/trader.log")
     [[ $id =~ ^[0-9]+$ ]]
     grep -q "^EXCHANGE FAILED:.*publication timeout.*for command clientId=1 clientOrderId=$id$" "$logs/exchange.log" ;;
-  happy|identity-reject|invalid-command|duplicate-command|restart|slow-consumer)
+  happy|replace|identity-reject|invalid-command|duplicate-command|restart|slow-consumer)
     [[ $status == 0 ]] || exit 1
     kill -0 "$driver" 2>/dev/null || { echo "Driver exited" >&2; exit 1; }
     kill -TERM "$exchange"
@@ -236,7 +241,7 @@ case "$scenario" in
     status=0; wait "$exchange" || status=$?
     [[ $status == 0 ]] || exit 1
     grep -q 'resting=0$' "$logs/exchange.log"
-    if [[ $scenario == happy ]]; then
+    if [[ $scenario == happy || $scenario == replace ]]; then
       # Expected totals come from the fixture: one cmd: and one book: per step.
       steps=$(grep -c '^step: ' "$fixture"); commands=$(grep -c '^cmd: ' "$fixture")
       events=$(grep -c '^expect: ' "$fixture")
