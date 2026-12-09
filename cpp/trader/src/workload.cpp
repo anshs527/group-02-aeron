@@ -560,6 +560,13 @@ void Runner::on_event(std::uint32_t recipient, const OrderEvent& event, TimePoin
                      std::to_string(e->client_order_id));
                 return;
             }
+            // Trade IDs increase, so a repeated or older trade ID is a duplicate fill.
+            if (e->trade_id <= records_[*p].last_trade_id) {
+                fail("duplicate OrderExecuted tradeId=" + std::to_string(e->trade_id) +
+                     " clientOrderId=" + std::to_string(e->client_order_id));
+                return;
+            }
+            records_[*p].last_trade_id = e->trade_id;
             ++counters_for(*p).fills;
             if (e->leaves_quantity == 0)
                 records_[*p].order_done = true;

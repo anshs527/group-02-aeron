@@ -20,14 +20,16 @@ std::string host_name() {
     return name.data();
 }
 
-// Polls both routes once and applies timeouts. Never publishes.
+// Drains up to drain_cap events from each route, then applies timeouts. Never
+// publishes. Draining before each send keeps answer timestamps close to arrival
+// even when one command produced several events or a stall left a backlog.
 bool receive(Runner& runner, std::array<hft::TradingEndpoint*, 2>& routes) {
     bool progress = false;
     for (std::size_t route = 0; route < routes.size(); ++route) {
-        if (const auto event = routes[route]->poll_event()) {
-            runner.on_event(static_cast<std::uint32_t>(route + 1), *event, hft::Clock::now());
-            progress = true;
-        }
+        progress |=
+            hft::workload::drain_route(
+                runner, static_cast<std::uint32_t>(route + 1), hft::workload::drain_cap,
+                [&] { return routes[route]->poll_event(); }, [] { return hft::Clock::now(); }) != 0;
     }
     runner.tick(hft::Clock::now());
     return progress;

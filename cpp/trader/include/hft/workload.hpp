@@ -138,8 +138,9 @@ class Runner {
         Nanos sent_at = 0;
         State state = State::planned;
         bool answered_late = false;
-        bool accept_seen = false; // NewOrder: OrderAccepted arrived (on time or late)
-        bool order_done = false;  // NewOrder: filled, cancelled or rejected
+        bool accept_seen = false;        // NewOrder: OrderAccepted arrived (on time or late)
+        bool order_done = false;         // NewOrder: filled, cancelled or rejected
+        std::uint64_t last_trade_id = 0; // NewOrder: trade IDs increase per order
     };
     struct Key {
         std::uint32_t client;
@@ -183,4 +184,27 @@ class Runner {
 std::string metadata(const Runner& runner, const std::vector<std::string>& extra);
 // One summary line per phase plus a total line, for logs and scripts.
 std::string summary(const Runner& runner);
+
+// Events read from one route per loop iteration before the next send. One
+// command can produce several events (OrderAccepted plus fills), so reading one
+// per iteration lets a backlog build after a stall and timestamps answers late.
+// The cap keeps a flood of events from stopping sends altogether.
+inline constexpr std::size_t drain_cap = 64;
+
+// Reads up to `cap` events from one route, each timestamped as it is read.
+// `poll` returns std::optional<OrderEvent>; `now` returns a Runner::TimePoint.
+// Returns the number of events read.
+template <typename Poll, typename Now>
+std::size_t drain_route(Runner& runner, std::uint32_t route, std::size_t cap, Poll&& poll,
+                        Now&& now) {
+    std::size_t received = 0;
+    while (received < cap && !runner.failed()) {
+        auto event = poll();
+        if (!event)
+            break;
+        runner.on_event(route, *event, now());
+        ++received;
+    }
+    return received;
+}
 } // namespace hft::workload

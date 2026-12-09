@@ -5,6 +5,7 @@
 #include <gtest/gtest.h>
 
 #include <array>
+#include <deque>
 #include <fstream>
 #include <map>
 #include <sstream>
@@ -446,10 +447,11 @@ TEST(WorkloadRunner, CleanupNeedsEvidenceThatItsOrderIsGone) {
         EXPECT_EQ(runner.failed(), !gone);
         EXPECT_EQ(runner.cleanup_settled(), gone);
     }
-    // OrderCancelled must be for the order the cleanup cancel targeted.
-    auto runner = cleanup_runner(1);
+    // OrderCancelled must be for the order the cleanup cancel targeted, even when
+    // it names another order of this run: cancel 3 targets order 1, not order 2.
+    auto runner = cleanup_runner(2);
     runner.mark_sent(at(151 * ms));
-    runner.on_event(1, hft::OrderCancelled{1, 2, 9, 9, 1, 5}, at(152 * ms));
+    runner.on_event(1, hft::OrderCancelled{1, 3, 2, 2, 1, 5}, at(152 * ms));
     EXPECT_TRUE(runner.failed());
     EXPECT_FALSE(runner.cleanup_settled());
 }
@@ -525,6 +527,36 @@ TEST(WorkloadRunner, DrainCapsPublicationAndResponseTimeouts) {
     }
 }
 
+// A backlog (OrderAccepted plus fills) is read in one go, up to the cap, with
+// each event timestamped as read, so the answer stays on time.
+TEST(WorkloadRunner, DrainReadsABacklogUpToTheCap) {
+    Runner runner(spec(), small_plan());
+    runner.start(t0);
+    runner.mark_sent(at(0));
+    std::deque<hft::OrderEvent> queue{accepted(1, 1)};
+    for (std::uint64_t trade = 1; trade <= 3; ++trade)
+        queue.push_back(hft::OrderExecuted{1, 1, 1, 1, hft::Side::buy, trade, 100, 1, 5 - trade,
+                                           hft::Liquidity::maker});
+    const auto poll = [&]() -> std::optional<hft::OrderEvent> {
+        if (queue.empty())
+            return std::nullopt;
+        auto event = queue.front();
+        queue.pop_front();
+        return event;
+    };
+    const auto now = [] { return at(5 * ms); };
+    EXPECT_EQ(hft::workload::drain_route(runner, 1, 3, poll, now), 3U);
+    EXPECT_EQ(queue.size(), 1U) << "the cap leaves the rest for the next iteration";
+    const auto& c = runner.counters(Phase::measurement);
+    EXPECT_EQ(c.accepted, 1U);
+    EXPECT_EQ(c.response_max_ns, 5 * ms);
+    EXPECT_EQ(c.fills, 2U);
+    EXPECT_EQ(hft::workload::drain_route(runner, 1, 3, poll, now), 1U);
+    EXPECT_EQ(hft::workload::drain_route(runner, 1, 3, poll, now), 0U);
+    EXPECT_EQ(c.fills, 3U);
+    EXPECT_FALSE(runner.failed()) << runner.diagnostic();
+}
+
 TEST(WorkloadRunner, ProtocolViolationsFailTheRun) {
     const auto run = [](auto act) {
         Runner runner(spec(), small_plan());
@@ -563,6 +595,24 @@ TEST(WorkloadRunner, ProtocolViolationsFailTheRun) {
     });
     EXPECT_FALSE(ok.failed()) << ok.diagnostic();
     EXPECT_EQ(ok.counters(Phase::measurement).fills, 1U);
+    const auto fill = [](std::uint64_t trade, std::uint64_t quantity, std::uint64_t leaves) {
+        return hft::OrderExecuted{1,     1,   1,        1,      hft::Side::buy,
+                                  trade, 100, quantity, leaves, hft::Liquidity::maker};
+    };
+    const auto partial_fills = [&](std::uint64_t second_trade) {
+        return run([&](Runner& r) {
+            r.on_event(1, accepted(1, 1), at(1));
+            r.on_event(1, fill(4, 2, 3), at(2));
+            r.on_event(1, fill(second_trade, 1, 2), at(3));
+        });
+    };
+    const auto duplicate = partial_fills(4);
+    EXPECT_TRUE(duplicate.failed()) << "a repeated trade ID is a duplicate fill";
+    EXPECT_EQ(duplicate.counters(Phase::measurement).fills, 1U) << "not counted twice";
+    EXPECT_TRUE(partial_fills(3).failed()) << "an older trade ID is a duplicate fill";
+    const auto distinct = partial_fills(7);
+    EXPECT_FALSE(distinct.failed()) << distinct.diagnostic();
+    EXPECT_EQ(distinct.counters(Phase::measurement).fills, 2U);
 }
 
 TEST(WorkloadRunner, MetadataRecordsSpecDigestsAndCounters) {
