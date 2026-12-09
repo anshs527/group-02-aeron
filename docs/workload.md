@@ -67,8 +67,11 @@ Examples are in `tests/fixtures/workload/`.
 
 ## 3. Sending and the run
 
-One thread runs a loop: poll one event from each route, apply timeouts, then
-send at most one due command. A command is due once its scheduled time has
+One thread runs a loop: read up to 64 events from each route, apply timeouts,
+then send at most one due command. One command can produce several events
+(OrderAccepted plus fills), so reading only one per route per iteration would
+let a backlog build after a stall and timestamp answers late; the cap keeps a
+flood of events from stopping sends. A command is due once its scheduled time has
 passed. A command whose time has passed is sent late, never skipped, and its
 lateness (actual minus scheduled send time) is recorded. The actual send time
 is taken when `send_command` returns, after Aeron accepted the frame.
@@ -131,7 +134,8 @@ Invariants, checked in every phase:
 The run fails if an invariant breaks, if anything is outstanding at the end, if
 cleanup is incomplete, or on any protocol violation: an event on the wrong
 route, an unknown client order ID, a duplicate answer, an answer to a command
-that was never sent, a fill or cancel before OrderAccepted, an OrderCancelled
+that was never sent, a fill or cancel before OrderAccepted, a repeated fill (an
+OrderExecuted whose trade ID is not above the order's previous one), an OrderCancelled
 for an order other than the one the cancel targeted, or OrderReplaced.
 
 `scripts/local_workload.sh` also reconciles the two processes: the exchange's
