@@ -6,6 +6,13 @@ Issue #16 adds the `scripted_trader` executable and local launcher; see
 [local trading](../../docs/local-trading.md). Issue #17 adds the live book check
 in `local_exchange --fixture` and the wrong-book and exchange-crash scenarios.
 
+Issue #22 extends the trader side with an open-loop workload generator: the
+library `hft_workload` (`include/hft/workload.hpp`) builds a seeded command plan
+and accounts for every command, and `workload_trader` sends that plan on its own
+schedule over the same two client routes. See [workload](../../docs/workload.md).
+The scripted client itself is unchanged and remains closed-loop: it sends a step
+only after the previous step's gate.
+
 ## Loading a scenario
 
 Include `hft/scripted_client.hpp` and call `hft::parse_scenario(std::istream&)`.
@@ -17,11 +24,14 @@ before creating any transport or submitting any command.
 The supported ASCII/LF grammar is documented in
 [the fixture README](../../tests/fixtures/acceptance/README.md). Schema 421
 versions 1 and 2 are accepted for NewOrder, CancelOrder, OrderAccepted,
-OrderExecuted and OrderCancelled. Replace and reject fixture directives are
-unsupported; an actual rejection always fails this positive scenario.
+OrderExecuted, OrderCancelled and OrderRejected. Version 2 fixtures may also
+use ReplaceOrder, OrderReplaced, and OrderRejected with
+`requestType=ReplaceOrder` (issue #38). A rejection that the fixture does not
+expect fails the scenario like any other mismatch.
 Identifiers, prices and quantities are range-checked integers. Signs, leading
 zeros, fractional values, missing/extra fields and unknown enums are errors.
-Zero is allowed for execution leaves and book resting counts only.
+Zero is allowed for execution and OrderReplaced leaves and book resting counts
+only.
 
 `requires:` metadata retains pending-review assumptions; `pending=` references
 must resolve. Parsing does not approve those decisions. Book snapshots and

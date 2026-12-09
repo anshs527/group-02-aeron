@@ -14,8 +14,8 @@ Decision IDs (D-n) and open questions (Q-n) refer to protocol.md.
 > **Replace (issue #37, 2026-12-01).** Section 7, rules M-28 to M-37 and the
 > examples in section 8.4 and 8.5 add replace semantics. They are also
 > **Proposed - pending joint review**. The wire messages are in protocol.md
-> section 14 (schema version 2). The order book does not implement replace yet;
-> that is issue #38.
+> section 14 (schema version 2). Issue #38 (2026-12-07) implements them in
+> `OrderBook::replace`; implementing them does not approve them.
 
 ## 1. Scope
 
@@ -78,8 +78,12 @@ Each order has an original `quantity` and an open (`leaves`) quantity.
 - **M-13. Partial-fill cancel (answers Q-17).** OrderCancelled reports only the
   open quantity at cancel time. Fills already reported stand.
 - **M-14. Aggregate overflow.** Sums over several orders use checked
-  arithmetic (D-28). A NewOrder whose resting remainder would overflow an
-  aggregate is rejected with InvalidQuantity and leaves the book unchanged.
+  arithmetic (D-28). A price level may hold at most UINT64_MAX−1, the largest
+  quantity a market-data level can carry (UINT64_MAX is the wire null). A side
+  total may reach UINT64_MAX when it is spread over several levels. A NewOrder
+  whose resting remainder would push its level above UINT64_MAX−1 or its side
+  above UINT64_MAX is rejected with InvalidQuantity and leaves the book
+  unchanged.
 
 ## 5. Events
 
@@ -197,10 +201,11 @@ quantity the order has filled when the book processes the replace.
   rejects it (M-23). Gateway-owned defects are defensive assertions under M-27.
 - **M-35. A rejected replace has no effect.** The target's price, quantity,
   open quantity and queue position are unchanged, and nothing trades.
-- **M-36. Aggregate overflow.** Before any state changes, the book checks with
-  checked arithmetic (D-28) that every price level and side total it would
-  change still fits in uint64. At the same price, the level and side grow by
-  `L' − L` when `L' > L`. After a price change, `L` leaves level `P` and the
+- **M-36. Aggregate overflow.** Before any state changes or fills, the book
+  checks with checked arithmetic (D-28) that every price level it would change
+  stays at or below UINT64_MAX−1 and the side total at or below UINT64_MAX, the
+  same limits as a NewOrder (M-14). At the same price, the level and side grow
+  by `L' − L` when `L' > L`. After a price change, `L` leaves level `P` and the
   remainder left after the planned M-31 trades joins level `P'` and the side.
   A replace that would overflow is rejected with InvalidQuantity under M-35,
   like a NewOrder under M-14.
@@ -219,7 +224,7 @@ quantity the order has filled when the book processes the replace.
 | Order filled, cancelled, or made terminal by a replace | OrderRejected OrderAlreadyDone (D-37) |
 | ID the sender never used for an order, a request ID, or another client's order | OrderRejected UnknownOrder (D-36) |
 | Replace reuses a used `clientOrderId` | OrderRejected DuplicateClientOrderId (D-35) |
-| New open quantity would overflow an aggregate | OrderRejected InvalidQuantity (M-36) |
+| New open quantity would push its level above UINT64_MAX−1 or its side above UINT64_MAX | OrderRejected InvalidQuantity (M-36) |
 
 ## 8. Worked examples
 
@@ -424,8 +429,8 @@ class OrderBook {
 - Schema version 2 adds `OrderReplaced` to `OrderEvent` and `ReplaceOrder` to
   `OrderCommand` in `hft/protocol.hpp`. Issue #38 adds
   `void replace(const ReplaceOrder& request, std::vector<OrderEvent>& events);`
-  to the book with the same append-only, throw-without-change contract. Until
-  then the book has no replace entry point.
+  to the book with the same append-only, throw-without-change contract.
+  `RestingOrder::quantity` is the order's current total (M-10, M-29).
 
 ## 10. Open decisions for the protocol owner
 
@@ -452,6 +457,6 @@ protocol.md section 12, then remove the "Proposed" status here.
 - Used IDs and finished orders are kept for the life of the book (M-22), so
   memory grows with the number of commands. A bounded window needs a revised
   Q-5.
-- The order book does not implement replace yet (issue #38); section 7 is its
-  contract. No market orders, time-in-force or exchange-initiated cancels.
+- No market orders, time-in-force or exchange-initiated cancels. A replace
+  cannot change side or symbol (D-30).
 - No durability, restart or replay semantics. Those are roadmap task 4.

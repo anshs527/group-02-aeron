@@ -153,8 +153,11 @@ progress; no artificial reverse stream is registered.
 `hft_market_data_publisher` has no Aeron dependency. Its noncopyable, single-owner
 `md::Publisher` consumes exactly one completed command's ordered exchange-event
 batch via `process`. It supports the current engine's acceptance, paired
-maker/taker execution, cancellation, and rejection events; replacement events are
-unsupported and fail the feed. Processing an empty batch is a no-op. Call
+maker/taker execution, cancellation, replacement, and rejection events. A batch
+starting with OrderReplaced (issue #38) moves the order to its new price and
+open quantity, then applies any maker/taker pairs in which it is the taker
+(matching-rules.md M-31); a terminal replace (leaves 0) must have no fills.
+An inconsistent batch fails the feed. Processing an empty batch is a no-op. Call
 `drain_updates` before processing the next command or capturing a snapshot.
 Callbacks must send the supplied frame completely or throw, and must not reenter
 the publisher. `capture_snapshot` starts one immutable snapshot;

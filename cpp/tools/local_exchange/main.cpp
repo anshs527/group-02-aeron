@@ -22,6 +22,7 @@ class MatchingSink final : public hft::CommandSink {
     MatchingSink() { events.reserve(16); }
     void submit(const hft::NewOrder& order) override { book.submit(order, events); }
     void cancel(const hft::CancelOrder& order) override { book.cancel(order, events); }
+    void replace(const hft::ReplaceOrder& order) override { book.replace(order, events); }
 };
 const char* side_name(hft::Side side) { return side == hft::Side::buy ? "Buy" : "Sell"; }
 template <typename Order> std::string describe(const Order& order, std::uint64_t leaves) {

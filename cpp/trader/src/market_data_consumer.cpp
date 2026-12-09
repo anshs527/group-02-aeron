@@ -201,7 +201,12 @@ void Consumer::on_update(const LevelUpdate& update, Time now) {
         restart_recovery(stage_reason_, now, true);
         buffer_.push_back(update);
         return;
-    case Staged::invalid: restart_recovery(stage_reason_, now, true); return;
+    case Staged::invalid:
+        if (valid_id(update.sequence)) {
+            required_sequence_ = std::max(required_sequence_, update.sequence);
+        }
+        restart_recovery(stage_reason_, now, true);
+        return;
     }
 }
 
@@ -253,6 +258,8 @@ bool Consumer::apply_batch(const std::vector<BookLevel>& from, std::vector<BookL
     auto update = batch_.begin();
     const auto emit = [&](const BookLevel& level) {
         if (to.size() >= limits_.levels) {
+            ++stats_.limit_breaches;
+            stage_reason_ = "book level limit";
             return false;
         }
         to.push_back(level);
@@ -261,7 +268,7 @@ bool Consumer::apply_batch(const std::vector<BookLevel>& from, std::vector<BookL
     while (i < from.size() || update != batch_.end()) {
         if (update == batch_.end() || (i < from.size() && before(from[i], *update))) {
             if (!emit(from[i++])) {
-                break;
+                return false;
             }
             continue;
         }
@@ -270,14 +277,9 @@ bool Consumer::apply_batch(const std::vector<BookLevel>& from, std::vector<BookL
         }
         if (update->quantity != 0 &&
             !emit(BookLevel{update->side, update->price_ticks, update->quantity})) {
-            break;
+            return false;
         }
         ++update;
-    }
-    if (i < from.size() || update != batch_.end()) {
-        ++stats_.limit_breaches;
-        stage_reason_ = "book level limit";
-        return false;
     }
     if (crossed(to)) {
         stage_reason_ = "crossed book";

@@ -1,0 +1,22 @@
+# Steady open-loop workload (issue #22, docs/workload.md). Two clients, 500
+# commands per second: 200 ms warm-up (100 commands), 1 s measurement (500).
+# Prices are integer ticks and quantities integer units, so orders cross and fill.
+name=steady
+seed=22
+symbolId=1
+clients=2
+profile=steady
+rate=500
+warmupMs=200
+measureMs=1000
+drainMs=2000
+sendTimeoutMs=50
+responseTimeoutMs=500
+lateThresholdUs=1000
+cancelPercent=20
+unknownCancelPercent=5
+priceMin=95
+priceMax=105
+quantityMin=1
+quantityMax=20
+maxCommands=10000

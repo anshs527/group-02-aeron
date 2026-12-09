@@ -1,0 +1,21 @@
+# Repeatability workload: one client, so the exchange sees one ordered command
+# stream and the responses are byte-identical across runs. 300 per second.
+name=repeat
+seed=4242
+symbolId=1
+clients=1
+profile=steady
+rate=300
+warmupMs=100
+measureMs=500
+drainMs=2000
+sendTimeoutMs=200
+responseTimeoutMs=1000
+lateThresholdUs=1000
+cancelPercent=25
+unknownCancelPercent=5
+priceMin=98
+priceMax=102
+quantityMin=1
+quantityMax=10
+maxCommands=10000

@@ -393,6 +393,46 @@ TEST(MarketDataConsumer, LimitsAreCheckedBeforeStorageIsUsed) {
     EXPECT_THROW(Consumer(symbol, 0, t0), std::invalid_argument);
 }
 
+TEST(MarketDataConsumer, LevelLimitRejectsBatchWhenLastRetainedLevelDoesNotFit) {
+    ConsumerLimits limits;
+    limits.levels = 1;
+    Consumer c(symbol, session, t0, limits);
+    sync(c, 5, {bid(100, 2)});
+
+    c.on_message(update(6, 0, 1, bid(101, 1)), t0);
+
+    EXPECT_TRUE(c.stale());
+    EXPECT_EQ(c.stats().limit_breaches, 1U);
+    EXPECT_STREQ(c.last_failure(), "book level limit");
+    EXPECT_EQ(book(c), (Book{bid(100, 2)}));
+    EXPECT_EQ(c.sequence(), 5U);
+    EXPECT_EQ(c.stats().batches_applied, 0U);
+}
+
+TEST(MarketDataConsumer, RecoverySnapshotMustCoverFirstUpdateOfOversizedBatch) {
+    ConsumerLimits limits;
+    limits.batch_updates = 1;
+    Consumer c(symbol, session, t0, limits);
+    sync(c, 5, {bid(100, 2)});
+
+    c.on_message(update(6, 0, 2, bid(101, 1)), t0);
+    ASSERT_TRUE(c.stale());
+    EXPECT_EQ(c.stats().limit_breaches, 1U);
+    EXPECT_STREQ(c.last_failure(), "batch update limit");
+
+    snapshot(c, 1, 5, {bid(100, 2)});
+    EXPECT_TRUE(c.stale());
+    EXPECT_EQ(c.stats().snapshots_not_covering, 1U);
+    EXPECT_EQ(book(c), (Book{bid(100, 2)}));
+    EXPECT_EQ(c.sequence(), 5U);
+
+    snapshot(c, 2, 6, {bid(101, 1), bid(100, 3)});
+    EXPECT_TRUE(c.synchronized());
+    EXPECT_EQ(book(c), (Book{bid(101, 1), bid(100, 3)}));
+    EXPECT_EQ(c.sequence(), 6U);
+    EXPECT_EQ(c.stats().batches_applied, 0U);
+}
+
 TEST(MarketDataConsumer, MalformedFramesAndWrongSymbolLoseSync) {
     Consumer c(symbol, session, t0);
     sync(c, 0, {});

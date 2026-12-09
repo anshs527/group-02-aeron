@@ -63,13 +63,17 @@ void seed(hft::OrderBook& book, hft::Side maker_side) {
     book.submit({1, 2, 7, maker_side, 100, 3}, events);
 }
 
-template <typename Operation>
-void check_allocation_failures(hft::Side maker_side, Operation operation) {
+void no_extra(hft::OrderBook&) {}
+
+template <typename Operation, typename Extra = decltype(&no_extra)>
+void check_allocation_failures(hft::Side maker_side, Operation operation, Extra extra = &no_extra) {
     std::size_t failures = 0;
     for (std::ptrdiff_t fail_at = 0; fail_at < 40; ++fail_at) {
         hft::OrderBook book(7), expected(7);
         seed(book, maker_side);
         seed(expected, maker_side);
+        extra(book);
+        extra(expected);
         const auto before = snapshot(book);
         Events actual_events, expected_events;
         operation(expected, expected_events);
@@ -121,6 +125,37 @@ TEST(OrderBookExceptions, SubmitIsAtomicAtEveryAllocation) {
         check_allocation_failures(maker, [&](auto& book, auto& events) {
             book.submit({1, 1, 7, maker, 100, 1}, events);
         });
+    }
+}
+TEST(OrderBookExceptions, ReplaceIsAtomicAtEveryAllocation) {
+    constexpr auto u64_max = std::numeric_limits<std::uint64_t>::max();
+    for (const auto maker : {hft::Side::buy, hft::Side::sell}) {
+        const bool buy = maker == hft::Side::buy;
+        const auto opposite = buy ? hft::Side::sell : hft::Side::buy;
+        const auto away = [&](std::int64_t ticks) { return buy ? 100 + ticks : 100 - ticks; };
+        const auto replace = [&](std::uint64_t id, std::uint64_t orig, std::int64_t price,
+                                 std::uint64_t quantity) {
+            return [=](auto& book, auto& events) {
+                book.replace({1, id, orig, 7, price, quantity}, events);
+            };
+        };
+        // Same price: reduce, unchanged, increase. New level away from the book, and
+        // moving the first order of a two-order level. Rejects: duplicate, unknown.
+        for (const auto& operation :
+             {replace(3, 1, 100, 1), replace(3, 1, 100, 2), replace(3, 1, 100, 4),
+              replace(3, 1, away(-1), 2), replace(3, 2, away(-1), 9), replace(1, 1, 100, 1),
+              replace(3, 50, 100, 1), replace(3, 1, 100, u64_max - 1)}) {
+            check_allocation_failures(maker, operation);
+        }
+        // Crossing price changes against a resting opposite order of 4 at away(2).
+        const auto opposite_order = [=](hft::OrderBook& book) {
+            Events events;
+            book.submit({2, 1, 7, opposite, buy ? 102 : 98, 4}, events);
+        };
+        for (const std::uint64_t quantity : {2U, 4U, 6U}) {
+            check_allocation_failures(maker, replace(3, 1, away(3), quantity), opposite_order);
+            check_allocation_failures(maker, replace(3, 2, away(2), quantity), opposite_order);
+        }
     }
 }
 TEST(OrderBookExceptions, CancelIsAtomicAtEveryAllocation) {

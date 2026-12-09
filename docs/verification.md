@@ -862,3 +862,196 @@ ASan unit tests with default leak detection, and the isolated fault runner
 passed outside the sandbox. Ubuntu 24.04, cross-host operation, and IPv6
 transport execution remain unverified. The UDP scenario collected no
 latency metrics.
+
+## Open-loop workloads (issue #22) — 2026-12-07
+
+Verified in a Docker `ubuntu:24.04` container (aarch64) with GCC 13.3.0,
+Ninja 1.11.1, CMake 3.31.6 and clang-format 18. Baseline on `main` (`252bd9c`)
+before any change: format passed, unit 9/9, integration 33/33.
+
+| Preset | Format | Build | CTest unit | CTest integration |
+| --- | --- | --- | --- | --- |
+| Debug | Passed | Passed | 10/10 | 37/37 (4 workload, 33 existing) |
+| Release | Passed | Passed | 10/10 | 37/37 (4 workload, 33 existing) |
+| ASan/UBSan | Passed | Passed | 10/10 | 37/37 (4 workload, 33 existing) |
+
+Ran `bash scripts/format.sh --check`, `cmake --preset <preset>`,
+`cmake --build --preset <preset>`, `ctest --preset <preset> -L unit` and
+`ctest --preset <preset> -L integration`. The ASan logs contain no
+AddressSanitizer, LeakSanitizer or UBSan reports. Under ASan the unit tests
+`workload` took 2.68 s and `scripted_client` 14.73 s (limit 20 s); the
+`local_workload_overload` scenario took 8.01 s. `bash -n
+scripts/local_workload.sh` and `git diff --check` passed. No dependency
+changed.
+
+`local_workload_repeat` ran the one-client spec twice on fresh exchanges. Both
+runs gave plan digest `5853139868633722674` and response digest
+`5285922161048651516`. The unit test pins the steady spec's golden plan digest
+`12833259382182413034`.
+
+`local_workload_overload` pauses the exchange with SIGSTOP for 1.5 s. In every
+run the exchange's `EXCHANGE STOP` counts equalled the trader's sent commands
+and received events, invariants held, and the book ended empty:
+
+| Preset | Scheduled | Sent | Send failed (timeouts) | Unsent | Timed out | Late answers | Cleanup cancels (timed out, answered late) |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| Release | 4855 | 4797 | 58 (58) | 0 | 678 | 678 | 455 (0, 0) |
+| ASan/UBSan | 5250 | 4565 | 156 (156) | 529 | 4076 | 4076 | 850 (850, 850) |
+
+The first ASan run failed with `cleanup incomplete` although the exchange
+ended with `resting=0`. A timed-out command no longer counts as outstanding, so
+cleanup was declared settled before 132 late cancel answers arrived. Cleanup
+now settles only when every cancel has been answered, on time or late; the
+unit test covers a timed-out, unanswered cleanup cancel.
+
+Mutation checks: each mutation was applied to the container copy, built in
+Debug, and run against `ctest -L unit` and `ctest -L workload`. All 13 were
+detected:
+
+| Mutation | Detected by |
+| --- | --- |
+| Response timeouts never applied | `workload`, `local_workload_overload` |
+| Late responses not counted | `workload`, `local_workload_overload` |
+| Commands sent before their scheduled time | `workload`, `local_workload_overload` |
+| Send failures not counted | `workload`, `local_workload_overload` |
+| Generator ignores the seed | `workload` |
+| Steady spacing truncates the interval | `workload` |
+| Cleanup skips timed-out orders | `workload`, `local_workload_overload` |
+| Misrouted events accepted | `workload` |
+| Drain ignores late answers | `workload` |
+| Unsent commands not counted | `workload` |
+| Warm-up boundary shifted by 1 ms | `workload` |
+| Cleanup ignores unanswered timeouts | `workload` |
+| Trader counts failed sends as sent | `local_workload_overload` |
+
+Not verified: no native x86-64 run (CI will show whether the golden plan
+digest holds there), no UDP workload variant, and no latency histograms or
+percentiles (HdrHistogram remains deferred in `docs/dependencies.md`). The
+exact response digest is claimed only for one client (`docs/workload.md`
+section 7). All runs used one host and the trader's steady clock.
+
+Review follow-up (PR #54), 2026-12-08: replies are classified as late by time
+since send even before the timeout tick runs (exactly at the deadline is on
+time); a cleanup cancel completes only on OrderCancelled for its target or a
+reject with UnknownOrder or OrderAlreadyDone; the trailing check is
+receive-only; cleanup sends are capped at the cleanup deadline, after which
+unsent cleanup commands count as `unsent`. The existing test that answered a
+command 13 ms after its send with a 10 ms timeout and expected an on-time
+answer was corrected. Same container and toolchain as above:
+
+| Preset | Format | Build | CTest unit | CTest integration |
+| --- | --- | --- | --- | --- |
+| Debug | Passed | Passed | 10/10 | 37/37 |
+| Release | Passed | Passed | 10/10 | 37/37 |
+| ASan/UBSan | Passed | Passed | 10/10 | 37/37, no sanitizer reports |
+
+All four `local_workload_*` scenarios passed in each preset (overload 7.93 s
+under ASan). Six further mutations were each detected by the new unit tests:
+a late reply before tick counted on time, an exact-deadline reply counted late,
+any cleanup reject accepted, the OrderCancelled target unchecked, a cleanup
+command due past the deadline, and pending cleanup not marked unsent. The
+receive-only trailing check and the send cap at the cleanup deadline are not
+exercised by the IPC scenarios, which never exhaust cleanup.
+## Replace processing end to end, issue #38 — 2026-12-07
+
+The replace contract of issue #37 (protocol.md section 14, matching-rules.md
+section 7) now runs end to end. `GatewaySession` accepts template 9 and applies
+D-40 in order, then forwards through the new `CommandSink::replace`.
+`OrderBook::replace` applies M-28 to M-37: duplicate, unknown and terminal
+targets, aggregate overflow, retained or lost priority, crossing price changes
+that trade as taker at resting prices, and reducing to the filled quantity.
+It moves list nodes without allocating and rolls back the request ID if
+allocation fails. The engine stays transport-free. `local_exchange` forwards
+replaces to the book. Its existing per-event deadline (`send_event`) bounds
+every OrderReplaced, fill and reject, so a backpressured event still fails
+explicitly with the command's identity, and no new queue was added. The
+market-data publisher accepts OrderReplaced batches. The scenario parser accepts
+ReplaceOrder, OrderReplaced and OrderRejected; replace messages are allowed only
+in version 2 fixtures. A new version 2 fixture,
+`replace_priority_and_fills.txt`, runs over native-driver IPC as
+`local_trading_replace`, checked by both the trader and the exchange book check.
+The interim test that expected a ReplaceOrder to close the session was replaced,
+and template 9 left the gateway's uncorrelatable-template list.
+
+Host: macOS (Darwin 25.6.0, arm64). As for issue #37, every check ran in Docker
+Desktop: image `ubuntu:24.04` (24.04.5 LTS, digest `sha256:2198e4c6...cecaf5`),
+native **aarch64**, GCC 13.3.0, Ninja 1.11.1, clang-format 18.1.3, and CMake
+3.31.6 from `scripts/local_cmake.sh`. Packages were installed inside the
+container only. The checkout was mounted read-only and copied in by content
+comparison. The container had `NET_ADMIN` for the UDP tests. Dependency pins
+are unchanged, so `docs/dependencies.md` did not change.
+
+| Command | Result |
+| --- | --- |
+| Baseline on unchanged `main` (`252bd9c`), debug: `format.sh --check`, configure, build, `ctest -L unit`, `ctest -L integration` | PASS: format exit 0, 9/9 unit, 33/33 integration (5 UDP) |
+| `bash scripts/format.sh --check` | PASS after `--fix` reformatted the handwritten additions |
+| `cmake --preset <preset>` and `cmake --build --preset <preset>` for debug, release, asan | PASS for all three, warnings fatal |
+| `ctest --preset <preset> -L unit` | PASS, 10/10 in each preset (`scripted_client_replace` is new) |
+| `timeout --kill-after=5s 600s ctest --preset <preset> -L integration` | PASS, 34/34 in each preset: 33 existing (5 UDP) plus `local_trading_replace`, which logged `TRADER OK commands=12 events=18`, `EXCHANGE STOP commands=12 events=18 resting=0` and `EXCHANGE BOOK OK steps=12`. `ipc_market_data` includes the new replace step |
+| ASan/UBSan logs searched for `runtime error`, `ERROR: AddressSanitizer` and `ERROR: LeakSanitizer` | none found |
+| `git diff --check` | PASS |
+
+New deterministic tests:
+- `matching`: examples 8.4 and 8.5 event for event, and each M-28 to M-37 case
+  (no-op, last-in-level increase, totals after partial fills, new levels,
+  sweeps, full fills, reduce-to-filled at a crossing price, self-trade, check
+  order and ID consumption, both overflow paths, invalid input, and trade-ID
+  exhaustion). A seeded 2000-command random run with replaces checks each
+  OrderReplaced against the prior order state, checks that rejected replaces
+  change nothing, and checks conservation, bought = sold and replay.
+- `matching_exceptions`: replace is atomic at every allocation.
+- `gateway`: forwarding, the D-40 reject table with check-order pairs,
+  versions 0 and 1 rejected with UnsupportedVersion, and single-byte corruption
+  agreement with the adapter.
+- `market_data_publisher`: engine reconciliation with replaces, a
+  1000-command random run, and inconsistent-batch failures.
+- `scripted_client` and `scripted_client_replace`: parser cases, and the
+  fixture reproduced through the real gateway and book in exact emission order
+  with every step's book.
+
+Mutation checks on the container copy, debug unit tests plus
+`local_trading_replace`. Each row names the tests that failed:
+
+| Mutation | Tests that failed |
+| --- | --- |
+| Same price and total reports Lost | matching |
+| Increase keeps queue position | matching, scripted_client_replace, local_trading_replace |
+| Quantity treated as open quantity | matching, market_data_publisher, scripted_client_replace, local_trading_replace |
+| Total not raised to filled | matching, scripted_client_replace, local_trading_replace |
+| Duplicate check skipped | matching, market_data_publisher, scripted_client_replace, local_trading_replace |
+| Rejected target keeps its request ID | matching |
+| Price-change overflow unchecked | matching |
+| Same-price overflow unchecked | matching |
+| Price change rests at the front of the level | matching |
+| Price change never trades | matching, matching_exceptions, market_data_publisher, scripted_client_replace, local_trading_replace |
+| Trade-ID exhaustion unchecked on replace | matching |
+| Allocation failure keeps the staged ID | matching_exceptions |
+| Gateway ignores template 9 | gateway, scripted_client_replace, local_trading_replace |
+| ReplaceOrder minimum version 1 | gateway |
+| Target check skipped | gateway |
+| Price checked before target | gateway |
+| Publisher keeps the old price | market_data_publisher |
+| Parser drops the version 2 gate | scripted_client_replace |
+| Parser maps Retained to Lost | scripted_client_replace, local_trading_replace |
+
+Problems found and fixed before the final matrix:
+
+- The first asan run failed: `scripted_client` hit its 20 s limit (about 20.4 s)
+  because fixture parsing is slow under ASan, and the replace random run took
+  14.8 s of `matching`'s 20 s. The replace fixture cases now run as their own
+  test (`scripted_client_replace`, 5.4 s). The remaining cases take 14.5 s, and
+  the replace test parses the fixture once. The random run uses 2000 commands,
+  like the existing one (`matching` 11.7 s).
+- A mutation that let a terminal replace carry fills in the publisher failed no
+  test. `find()` already rejects a fill of an order with nothing open, so the
+  explicit check was removed, and the test case that covers it still fails the
+  feed. An unreachable branch in `replace_live` was also removed.
+- The first mutation harness missed failures because CTest indents failed-test
+  lines with a tab. All rows above come from the corrected harness.
+
+Not run: native x86-64 Ubuntu 24.04 (this run is aarch64) and GitHub Actions CI.
+The UDP fault-injection runner and a `local_trading_udp_replace` variant were not
+added or run; the replace scenario runs over IPC only. The replace rules remain
+pending joint review (protocol.md section 12). No commits, pushes, remote edits
+or provisioned resources. This is functional verification, not a latency
+benchmark.

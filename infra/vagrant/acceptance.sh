@@ -1,0 +1,95 @@
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")"
+scenario=${1:-happy}
+case "$scenario" in happy|no-peer|disconnect-after-command|slow-consumer|stalled-consumer|loss|reorder) ;; *) exit 2 ;; esac
+host_logs=$(mktemp -d "${TMPDIR:-/tmp}/hft-vm.XXXXXXXX")
+run=${host_logs##*/}
+echo "VM acceptance logs: $host_logs"
+exec 9<Vagrantfile
+flock -n 9
+{
+  date -u
+  uname -a
+  vagrant --version
+  vagrant plugin list
+  vagrant box list
+  virsh -c qemu:///system version
+  vagrant status
+  cat .vagrant/source/source-revision.txt
+} >"$host_logs/host.log" 2>&1
+chmod 700 "$host_logs"
+for role in exchange trader; do
+  if [[ $role == trader && $scenario == no-peer ]]; then continue; fi
+  timeout 15s vagrant ssh-config "$role" >"$host_logs/$role.ssh"
+done
+remote() {
+  timeout --kill-after=3s 65s ssh -F "$host_logs/$1.ssh" -o BatchMode=yes -T "$1" "$2"
+}
+exchange_command="timeout --kill-after=5s 55s bash /opt/hft/infra/vagrant/guest.sh exchange $scenario $run"
+run_exchange() {
+  if [[ $scenario == slow-consumer || $scenario == stalled-consumer ]]; then
+    local -a statuses
+    set +e
+    remote exchange "$exchange_command" 2>&1 |
+      tee "$host_logs/exchange.log" |
+      remote trader "umask 077; mkdir -p /tmp/$run && cat > /tmp/$run/control.log" >"$host_logs/relay.log" 2>&1
+    statuses=("${PIPESTATUS[@]}")
+    if ((statuses[1] || statuses[2])); then return 125; fi
+    return "${statuses[0]}"
+  fi
+  remote exchange "$exchange_command" >"$host_logs/exchange.log" 2>&1
+}
+run_exchange &
+exchange=$!
+trader_status=0
+if [[ $scenario != no-peer ]]; then
+  remote trader "timeout --kill-after=5s 50s bash /opt/hft/infra/vagrant/guest.sh trader $scenario $run" \
+    >"$host_logs/trader.log" 2>&1 || trader_status=$?
+fi
+stop_status=0
+if [[ $scenario =~ ^(happy|loss|reorder|slow-consumer)$ ]]; then
+  remote exchange "touch /tmp/$run/stop" >>"$host_logs/host.log" 2>&1 || stop_status=$?
+fi
+exchange_status=0
+wait "$exchange" || exchange_status=$?
+printf 'scenario=%s exchange=%s trader=%s stop=%s\n' "$scenario" "$exchange_status" "$trader_status" "$stop_status" |
+  tee "$host_logs/status.log"
+collect_status=0
+for role in exchange trader; do
+  if [[ $role == trader && $scenario == no-peer ]]; then continue; fi
+  remote "$role" "cat /tmp/$run/driver.log" >"$host_logs/$role-driver.log" 2>&1 || collect_status=$?
+done
+[[ $collect_status == 0 ]]
+case "$scenario" in
+  happy|loss|reorder)
+    [[ $exchange_status == 0 && $trader_status == 0 && $stop_status == 0 ]]
+    grep -qx 'TRADER OK commands=3 events=5' "$host_logs/trader.log"
+    grep -qx 'EXCHANGE STOP commands=3 events=5 resting=0' "$host_logs/exchange.log"
+    grep -qx 'EXCHANGE BOOK OK steps=3' "$host_logs/exchange.log"
+    if [[ $scenario == reorder ]]; then grep -q '^Reorder probe passed:' "$host_logs/trader.log"; fi
+    ;;
+  slow-consumer|stalled-consumer)
+    [[ $trader_status == 0 ]]
+    id=$(sed -n 's/^PEER event window exhausted clientOrderId=//p' "$host_logs/trader.log")
+    [[ $id =~ ^[0-9]+$ ]]
+    grep -qx "PEER OK remote-$scenario commands=$id" "$host_logs/trader.log"
+    if [[ $scenario == slow-consumer ]]; then
+      [[ $exchange_status == 0 && $stop_status == 0 ]]
+      grep -qx "EXCHANGE REJECT BACKPRESSURED clientId=1 clientOrderId=$id" "$host_logs/exchange.log"
+      grep -qx "EXCHANGE STOP commands=$id events=$id resting=0" "$host_logs/exchange.log"
+    else
+      [[ $exchange_status == 1 ]]
+      grep -Eq "^EXCHANGE FAILED:.*publication timeout.*for command clientId=1 clientOrderId=$id$" "$host_logs/exchange.log"
+    fi
+    ;;
+  no-peer)
+    [[ $exchange_status == 1 ]]
+    grep -qx 'EXCHANGE FAILED: startup timeout waiting for both client routes' "$host_logs/exchange.log"
+    ;;
+  disconnect-after-command)
+    [[ $exchange_status == 0 && $trader_status == 1 ]]
+    grep -q '^PEER OK received clientId=1 clientOrderId=101' "$host_logs/exchange.log"
+    grep -q '^TRADER FAILED:.*timeout.*clientId=1 clientOrderId=101 outcome=unknown replies=0/1' "$host_logs/trader.log"
+    ;;
+esac

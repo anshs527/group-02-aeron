@@ -100,6 +100,33 @@ TEST(LocalTradingOptions, RejectsInvalidConfigurationBeforeConnecting) {
                        true),
                  std::invalid_argument);
 }
+// Issue #22: the workload trader takes --workload instead of --fixture.
+TEST(LocalTradingOptions, WorkloadTraderOptions) {
+    const auto workload = parse({"trader", "--aeron-dir", "/tmp/test", "--workload", "steady.txt",
+                                 "--metadata-out", "/tmp/meta.txt", "--commit", "abc123"},
+                                true);
+    EXPECT_EQ(workload.workload, "steady.txt");
+    EXPECT_EQ(workload.metadata_out, "/tmp/meta.txt");
+    EXPECT_EQ(workload.commit, "abc123");
+    EXPECT_TRUE(workload.fixture.empty());
+    // Exactly one of --fixture and --workload.
+    EXPECT_THROW(
+        parse({"trader", "--aeron-dir", "/tmp/test", "--workload", "w.txt", "--fixture", "f.txt"},
+              true),
+        std::invalid_argument);
+    EXPECT_THROW(parse({"trader", "--aeron-dir", "/tmp/test", "--workload", "w.txt",
+                        "--stop-after-step", "1"},
+                       true),
+                 std::invalid_argument);
+    EXPECT_THROW(parse({"trader", "--aeron-dir", "/tmp/test", "--fixture", "f.txt",
+                        "--metadata-out", "/tmp/meta.txt"},
+                       true),
+                 std::invalid_argument);
+    for (const auto* option : {"--workload", "--metadata-out", "--commit"})
+        EXPECT_THROW(parse({"exchange", "--aeron-dir", "/tmp/test", option, "x"}),
+                     std::invalid_argument)
+            << option;
+}
 TEST(LocalTradingOptions, MarketDataRequiresStateAndDistinctStreams) {
     const auto opts =
         parse({"exchange", "--aeron-dir", "/tmp/driver", "--md-session-state", "/tmp/state",

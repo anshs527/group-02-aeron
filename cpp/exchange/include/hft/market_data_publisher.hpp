@@ -58,7 +58,8 @@ class Publisher {
         std::uint32_t client;
         Side side;
         std::int64_t price;
-        std::uint64_t quantity;
+        std::uint64_t quantity; // Open quantity.
+        std::uint64_t total;    // Current total; total - quantity is the cumulative fill.
     };
     struct Level {
         Side side;

@@ -1,0 +1,23 @@
+Vagrant.require_version "= 2.4.9"
+Vagrant.configure("2") do |config|
+  config.vagrant.plugins = { "vagrant-libvirt" => { "version" => "0.12.2" } }
+  config.vm.box = "cloudsoe/ubuntu-24.04"
+  config.vm.box_url = "https://boxes.cloudsoe.com/cloudsoe/ubuntu-24.04.json"
+  config.vm.box_version = "202611.14.0"
+  config.vm.box_architecture = "amd64"
+  config.vm.box_check_update = false
+  config.vm.synced_folder ".", "/vagrant", disabled: true
+  config.vm.synced_folder ".vagrant/source", "/opt/hft", type: "rsync"
+  config.vm.provider :libvirt do |provider|
+    provider.driver = "kvm"
+    provider.cpus = 2
+    provider.memory = 4096
+  end
+  config.vm.provision "shell", path: "provision.sh", privileged: false
+  { "exchange" => "192.168.249.11", "trader" => "192.168.249.12" }.each do |role, ip|
+    config.vm.define role do |guest|
+      guest.vm.hostname = "hft-udp-#{role}"
+      guest.vm.network "private_network", ip: ip, libvirt__forward_mode: "none"
+    end
+  end
+end
