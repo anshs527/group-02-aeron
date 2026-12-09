@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 build=$(realpath "${1:-build/debug}")
+tests_bin=${2:-hft_market_data_ipc_tests}
 mkdir -p "$build/logs"
 logs=$(mktemp -d "$build/logs/market-data-ipc.XXXXXXXX")
 runtime=$(mktemp -d /tmp/hft-market-data-ipc.XXXXXXXX)
@@ -33,5 +34,5 @@ for ((attempt=0; attempt<100; ++attempt)); do
 done
 [[ -s "$runtime/aeron/cnc.dat" ]] || { echo 'Driver readiness timeout' >&2; exit 1; }
 HFT_TEST_AERON_DIR="$runtime/aeron" timeout --kill-after=2s 60s \
-  "$build/bin/hft_market_data_ipc_tests" >"$logs/tests.log" 2>&1 &
+  "$build/bin/$tests_bin" >"$logs/tests.log" 2>&1 &
 wait "$!"

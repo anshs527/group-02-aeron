@@ -2,8 +2,10 @@
 
 Schema **422**, version **1**, namespace `hft.market_data.sbe`, is separate from
 private trading schema 421. The wire contract and validated C++ codecs are
-implemented alongside an opt-in local-exchange publisher. There is no production consumer, snapshot-request server,
-or recovery service.
+implemented alongside an opt-in local-exchange publisher and a client-side
+consumer (`hft_market_data_consumer`, issue #21; see
+[Consumer](#consumer-issue-21)). There is no snapshot-request server or recovery
+service.
 The single-symbol feed exposes aggregate open quantity per side and integer
 price tick. It does not expose client IDs, order IDs, or FIFO queue position.
 Trading protocol and matching-rule review markers remain unchanged.
@@ -70,7 +72,7 @@ snapshot consists of begin/end with count zero. Duplicate levels, missing or
 repeated indexes, interleaved snapshots, mismatched boundaries and crossed books
 invalidate the snapshot. Incrementals may arrive during snapshot delivery.
 
-A future consumer must:
+A consumer must:
 
 1. Subscribe to incrementals before requesting a snapshot from the same source.
 2. Mark the existing complete book stale and stage snapshot data separately.
@@ -103,8 +105,8 @@ incremental subscription became active, or permit another bounded retry.
   exactly-once processing, or a gap-free live service.
 
 The test-only model uses configurable count limits (default 1024) and one-second
-injected-clock deadlines. It is deliberately not exported as a production
-consumer. Production limit choices and retry budgets belong to the future service.
+injected-clock deadlines; it remains a test oracle. The production consumer's
+limits are listed under [Consumer](#consumer-issue-21).
 
 ## Validation and compatibility
 
@@ -222,6 +224,63 @@ before selecting a complete periodic snapshot whose boundary covers subscription
 activation, then replay contiguous later batches. Periodic snapshots provide a
 capture opportunity, not a request/acknowledgment or a gap-free recovery service.
 Validation, bounded buffering, and resubscription remain consumer responsibilities.
+
+## Consumer (issue #21)
+
+`hft::md::Consumer` (`cpp/trader/include/hft/market_data_consumer.hpp`) rebuilds
+one symbol's aggregate book from the rules above. It does no I/O: feed it frames
+with `on_frame(bytes, now)` (or decoded messages with `on_message`) and call
+`tick(now)` regularly with a steady clock, even when nothing arrives.
+`md::Subscriptions` (`hft/market_data_transport.hpp`) is the matching Aeron
+reader: it subscribes to incrementals before snapshots and hands over one whole
+frame per `poll`. Fragmented or oversized frames are reported as invalid; pass
+them to `on_malformed`.
+
+- **State.** The consumer starts `recovering`. `synchronized()` means the book
+  is coherent at `sequence()`. `stale()` means an older book is kept for
+  display only. `levels()` is in canonical order; `bids()`, `asks()`,
+  `best_bid()` and `best_ask()` are views of it.
+- **Recovery.** While recovering, incrementals are buffered. A valid snapshot
+  at S is used only if the first buffered update after S is batch S+1, index 0
+  (or nothing is buffered). Otherwise it is counted in `snapshots_not_covering`
+  and the consumer waits for the next one. Buffered batches are replayed on a
+  scratch copy, and the book is swapped in only when that succeeds. A trailing
+  partial batch continues to stage after synchronizing.
+- **Minimum sequence.** A recovered book is published only if snapshot plus
+  replay reaches the session's minimum: the last committed sequence, or the
+  highest update recovery had to discard (after a gap, timeout, overflow or
+  failed replay). An older snapshot is counted in `snapshots_not_covering` and
+  the consumer waits for a newer one, so the book never moves backwards or skips
+  an update it knows happened. Timeouts and retries never lower the minimum;
+  `select_session` resets it. Replayed batches count in `batches_applied` only
+  once the recovered book is committed.
+- **Cross-check.** While synchronized, a snapshot whose S equals `sequence()`
+  (with no batch partly staged) is compared to the book. A match counts in
+  `cross_checks_passed`. A mismatch adopts the snapshot and is counted in
+  `cross_check_mismatches`. Any other snapshot is skipped.
+- **Sessions.** The session comes from trusted configuration (constructor or
+  `select_session`). Frames from retired sessions are ignored. Frames from any
+  other unknown session mark the book stale but are never adopted. After an
+  exchange restart, the operator or launcher must call `select_session(new_id)`.
+  Up to 16 retired sessions are remembered.
+- **Failures.** Every failure path increments a counter in `stats()` and sets
+  `last_failure()` (a static string). Recovery then restarts; nothing throws on
+  feed input.
+
+Default `ConsumerLimits`:
+
+| Limit | Default |
+| --- | --- |
+| Book or snapshot levels | 4096 |
+| Updates in one batch | 8192 |
+| Buffered updates during recovery | 65536 |
+| Recovery deadline (no usable snapshot) | 5 s |
+| Snapshot begin-to-end deadline | 2 s |
+| Batch first-to-last update deadline | 1 s |
+
+All storage is reserved in the constructor, and wire counts are checked against
+these limits before any storage is used. Steady-state processing does not
+allocate or log.
 
 Run `ctest --preset debug -R 'market_data|local_trading_options' --output-on-failure`
 for publisher, allocation, codec/model, option, and native-driver tests. The IPC
