@@ -189,14 +189,3 @@ the existing pinned Aeron 1.48.0 C++ wrapper/native driver, schema 422 uses the
 existing SBE 1.35.0 generator, and tests use pinned GoogleTest. Persistent session
 reservation uses Linux/POSIX flock, open/read/write, fsync, and rename on a local
 persistent filesystem; no package installation or cloud service is required.
-
-## Local UDP VM testbed
-
-The candidate x86-64 KVM host configuration uses Vagrant 2.4.9 and
-vagrant-libvirt 0.12.2. The libvirt/amd64 CloudSOE Ubuntu 24.04 box is pinned
-to version `202611.14.0`. Its [publisher metadata](https://boxes.cloudsoe.com/cloudsoe/ubuntu-24.04.json)
-advertises SHA-256
-`dfe50d105b6d4de06c4151aeadc7e5ee1d1cd902a120ede77c27bab0279fdd0d`.
-Guest OS packages follow the Ubuntu 24.04 repositories. The host runtime
-versions and guest resource settings belong in each acceptance result.
-See [the VM runbook](../infra/vagrant/README.md).
