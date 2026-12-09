@@ -103,6 +103,9 @@ class Runner {
     void begin_cleanup(TimePoint now);
     // Every cleanup command was sent and answered, on time or late.
     bool cleanup_settled() const;
+    // Cleanup ends at begin_cleanup + drainMs + responseTimeoutMs. No cleanup
+    // command is due, and no send may block, past this absolute deadline.
+    TimePoint cleanup_deadline() const;
     bool cleanup_expired(TimePoint now) const;
 
     bool failed() const { return !diagnostic_.empty(); }
@@ -151,6 +154,7 @@ class Runner {
     void index(std::size_t position);
     std::size_t* find(std::uint32_t client, std::uint64_t client_order_id);
     void answer(std::size_t position, State outcome, Nanos now);
+    Nanos cleanup_end() const;
 
     Spec spec_;
     Plan plan_;

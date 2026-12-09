@@ -4,6 +4,7 @@
 #include "../local_trading/options.hpp"
 #include "hft/workload.hpp"
 
+#include <algorithm>
 #include <array>
 #include <fstream>
 #include <iostream>
@@ -20,11 +21,8 @@ std::string host_name() {
     return name.data();
 }
 
-// One loop iteration: poll both routes, apply timeouts, send at most one due
-// command. A send that is not published within sendTimeoutMs is recorded as
-// failed; the command is never retried later and never silently dropped.
-bool step(Runner& runner, std::array<hft::TradingEndpoint*, 2>& routes,
-          std::chrono::milliseconds send_timeout) {
+// Polls both routes once and applies timeouts. Never publishes.
+bool receive(Runner& runner, std::array<hft::TradingEndpoint*, 2>& routes) {
     bool progress = false;
     for (std::size_t route = 0; route < routes.size(); ++route) {
         if (const auto event = routes[route]->poll_event()) {
@@ -33,10 +31,22 @@ bool step(Runner& runner, std::array<hft::TradingEndpoint*, 2>& routes,
         }
     }
     runner.tick(hft::Clock::now());
-    if (const auto* command = runner.due(hft::Clock::now())) {
+    return progress;
+}
+
+// One loop iteration: receive, then send at most one due command. A send that is
+// not published within sendTimeoutMs, or for cleanup by the absolute cleanup
+// deadline, is recorded as failed; it is never retried later or silently dropped.
+bool step(Runner& runner, std::array<hft::TradingEndpoint*, 2>& routes,
+          std::chrono::milliseconds send_timeout) {
+    bool progress = receive(runner, routes);
+    const auto now = hft::Clock::now();
+    if (const auto* command = runner.due(now)) {
+        hft::Clock::time_point deadline = now + send_timeout;
+        if (command->phase == hft::workload::Phase::cleanup)
+            deadline = std::min(deadline, runner.cleanup_deadline());
         try {
-            routes[command->sender - 1]->send_command(command->command,
-                                                      hft::Clock::now() + send_timeout);
+            routes[command->sender - 1]->send_command(command->command, deadline);
             runner.mark_sent(hft::Clock::now());
         } catch (const std::runtime_error& error) {
             const bool timeout =
@@ -88,10 +98,11 @@ int main(int argc, char** argv) {
                 if (!step(runner, routes, send_timeout))
                     std::this_thread::yield();
             }
-            // Bounded check for stray or duplicate events after the last answer.
+            // Bounded, receive-only check for stray or duplicate events after the
+            // last answer. Nothing is published here, even if cleanup expired.
             const auto until = hft::Clock::now() + std::chrono::milliseconds(100);
             while (!runner.failed() && hft::Clock::now() < until) {
-                if (!step(runner, routes, send_timeout))
+                if (!receive(runner, routes))
                     std::this_thread::yield();
             }
         }

@@ -326,9 +326,9 @@ TEST(WorkloadRunner, SchedulesIndependentlyOfResponsesAndRecordsLateness) {
     EXPECT_EQ(c.late_sends, 1U);
     EXPECT_EQ(c.lateness_max_ns, 2 * ms);
     EXPECT_EQ(c.lateness_sum_ns, 2 * ms);
-    runner.on_event(1, accepted(1, 1), at(13 * ms));
+    runner.on_event(1, accepted(2, 2), at(13 * ms)); // 1 ms after its send: on time.
     EXPECT_EQ(c.accepted, 1U);
-    EXPECT_EQ(c.response_max_ns, 13 * ms);
+    EXPECT_EQ(c.response_max_ns, 1 * ms);
     EXPECT_EQ(runner.check_invariants(), "");
 }
 
@@ -386,6 +386,88 @@ TEST(WorkloadRunner, DrainWaitsForLateAnswersOnlyUntilItsBound) {
     EXPECT_EQ(runner.counters(Phase::measurement).timed_out, 1U);
     EXPECT_FALSE(runner.settled(at(149 * ms))) << "waiting for a late answer";
     EXPECT_TRUE(runner.settled(at(150 * ms))) << "drain bound reached";
+}
+
+// The trader polls before tick(), so an answer can arrive after the deadline
+// while its command is still `sent`. It is late by elapsed time, counted once.
+TEST(WorkloadRunner, LateReplyBeforeTickIsClassifiedByElapsedTime) {
+    Runner runner(spec(), small_plan());
+    runner.start(t0);
+    runner.mark_sent(at(0));
+    runner.on_event(1, accepted(1, 1), at(10 * ms)); // Exactly at the 10 ms deadline.
+    ASSERT_NE(runner.due(at(10 * ms)), nullptr);
+    runner.mark_sent(at(10 * ms));
+    runner.on_event(1, accepted(2, 2), at(21 * ms)); // 11 ms after its send, no tick.
+    const auto& c = runner.counters(Phase::measurement);
+    EXPECT_EQ(c.accepted, 1U) << "only the reply at the deadline is on time";
+    EXPECT_EQ(c.responses, 1U);
+    EXPECT_EQ(c.response_max_ns, 10 * ms);
+    EXPECT_EQ(c.timed_out, 1U);
+    EXPECT_EQ(c.late_responses, 1U);
+    EXPECT_EQ(c.outstanding, 0U);
+    runner.tick(at(30 * ms)); // A later tick does not count the timeout again.
+    EXPECT_EQ(c.timed_out, 1U);
+    EXPECT_EQ(c.late_responses, 1U);
+    EXPECT_EQ(runner.check_invariants(), "");
+    EXPECT_FALSE(runner.failed());
+    runner.on_event(1, accepted(2, 2), at(31 * ms));
+    EXPECT_TRUE(runner.failed()) << "a second reply is a duplicate";
+}
+
+// Sends and accepts the first `orders` NewOrders of small_plan(), settles the
+// plan at 150 ms, and begins cleanup (deadline 150 + drain 50 + response 10 ms).
+Runner cleanup_runner(std::size_t orders) {
+    auto plan = small_plan();
+    plan.commands.resize(orders);
+    Runner runner(spec(), plan);
+    runner.start(t0);
+    for (std::uint64_t i = 0; i < orders; ++i) {
+        runner.mark_sent(at(i * 10 * ms));
+        runner.on_event(1, accepted(i + 1, i + 1), at(i * 10 * ms + 1 * ms));
+    }
+    runner.tick(at(150 * ms));
+    runner.begin_cleanup(at(150 * ms));
+    return runner;
+}
+
+TEST(WorkloadRunner, CleanupNeedsEvidenceThatItsOrderIsGone) {
+    using hft::RejectReason;
+    for (const auto reason : {RejectReason::unknown_order, RejectReason::order_already_done,
+                              RejectReason::throttled, RejectReason::internal_error}) {
+        SCOPED_TRACE(static_cast<int>(reason));
+        auto runner = cleanup_runner(1);
+        ASSERT_NE(runner.due(at(150 * ms)), nullptr);
+        runner.mark_sent(at(151 * ms));
+        runner.on_event(1, hft::OrderRejected{1, 2, 1, hft::RequestType::cancel_order, reason},
+                        at(152 * ms));
+        const bool gone =
+            reason == RejectReason::unknown_order || reason == RejectReason::order_already_done;
+        EXPECT_EQ(runner.failed(), !gone);
+        EXPECT_EQ(runner.cleanup_settled(), gone);
+    }
+    // OrderCancelled must be for the order the cleanup cancel targeted.
+    auto runner = cleanup_runner(1);
+    runner.mark_sent(at(151 * ms));
+    runner.on_event(1, hft::OrderCancelled{1, 2, 9, 9, 1, 5}, at(152 * ms));
+    EXPECT_TRUE(runner.failed());
+    EXPECT_FALSE(runner.cleanup_settled());
+}
+
+TEST(WorkloadRunner, CleanupCommandsPendingAtTheDeadlineAreUnsent) {
+    auto runner = cleanup_runner(2);
+    EXPECT_EQ(runner.cleanup_deadline(), at(210 * ms));
+    EXPECT_EQ(runner.counters(Phase::cleanup).scheduled, 2U);
+    runner.mark_sent(at(151 * ms));
+    ASSERT_NE(runner.due(at(209 * ms)), nullptr);
+    EXPECT_EQ(runner.due(at(210 * ms)), nullptr) << "nothing is sent past the deadline";
+    EXPECT_TRUE(runner.cleanup_expired(at(210 * ms)));
+    runner.tick(at(210 * ms));
+    const auto& c = runner.counters(Phase::cleanup);
+    EXPECT_EQ(c.sent, 1U);
+    EXPECT_EQ(c.unsent, 1U);
+    EXPECT_EQ(c.timed_out, 1U);
+    EXPECT_FALSE(runner.cleanup_settled());
+    EXPECT_EQ(runner.check_invariants(), "");
 }
 
 TEST(WorkloadRunner, ProtocolViolationsFailTheRun) {

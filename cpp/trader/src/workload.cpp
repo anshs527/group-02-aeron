@@ -363,6 +363,8 @@ const PlannedCommand* Runner::due(TimePoint now) const {
         const Nanos cutoff = (spec_.warmup_ms + spec_.measure_ms + spec_.drain_ms) * ns_per_ms;
         if (at < plan_.commands[next_].scheduled || at >= cutoff)
             return nullptr;
+    } else if (elapsed(now) >= cleanup_end()) {
+        return nullptr;
     }
     return &plan_.commands[next_];
 }
@@ -419,8 +421,9 @@ void Runner::tick(TimePoint now) {
         ++awaiting_late_;
     }
     const Nanos cutoff = (spec_.warmup_ms + spec_.measure_ms + spec_.drain_ms) * ns_per_ms;
-    if (!cleanup_ && at >= cutoff) {
-        for (; next_ < planned_; ++next_) {
+    const auto limit = cleanup_ ? plan_.commands.size() : planned_;
+    if (at >= (cleanup_ ? cleanup_end() : cutoff)) {
+        for (; next_ < limit; ++next_) {
             records_[next_].state = State::unsent;
             ++counters_for(next_).unsent;
         }
@@ -430,6 +433,17 @@ void Runner::tick(TimePoint now) {
 void Runner::answer(std::size_t position, State outcome, Nanos at) {
     auto& record = records_[position];
     auto& c = counters_for(position);
+    // An answer past the response timeout is late even if tick() has not yet
+    // run since the deadline. Exactly at the deadline is still on time, as in tick().
+    if (record.state == State::sent &&
+        at - record.sent_at > spec_.response_timeout_ms * ns_per_ms) {
+        record.state = State::timed_out;
+        record.answered_late = true;
+        --c.outstanding;
+        ++c.timed_out;
+        ++c.late_responses;
+        return;
+    }
     if (record.state == State::sent) {
         record.state = outcome;
         --c.outstanding;
@@ -500,9 +514,25 @@ void Runner::on_event(std::uint32_t recipient, const OrderEvent& event, TimePoin
         }
         if (std::holds_alternative<NewOrder>(plan_.commands[*p].command))
             records_[*p].order_done = true;
+        // A cleanup cancel must show its order is gone: UnknownOrder (it never
+        // rested) or OrderAlreadyDone. Any other reject may leave it live.
+        if (phase_of(*p) == Phase::cleanup && e->reason != RejectReason::unknown_order &&
+            e->reason != RejectReason::order_already_done) {
+            fail("cleanup cancel clientOrderId=" + std::to_string(e->client_order_id) +
+                 " rejected with reason " + std::to_string(static_cast<unsigned>(e->reason)) +
+                 "; its order may still rest");
+            return;
+        }
         answer(*p, State::rejected, at);
     } else if (const auto* e = std::get_if<OrderCancelled>(&event)) {
         if (auto* p = lookup(e->cancel_client_order_id, false)) {
+            const auto& request = std::get<CancelOrder>(plan_.commands[*p].command);
+            if (e->orig_client_order_id != request.orig_client_order_id) {
+                fail("OrderCancelled for clientOrderId=" + std::to_string(e->orig_client_order_id) +
+                     " but cancel " + std::to_string(e->cancel_client_order_id) + " targeted " +
+                     std::to_string(request.orig_client_order_id));
+                return;
+            }
             answer(*p, State::cancelled, at);
             if (auto* order = lookup(e->orig_client_order_id, true)) {
                 if (!records_[*order].accept_seen)
@@ -569,9 +599,18 @@ bool Runner::cleanup_settled() const {
            c.late_responses == c.timed_out;
 }
 
+Nanos Runner::cleanup_end() const {
+    return cleanup_start_ + (spec_.drain_ms + spec_.response_timeout_ms) * ns_per_ms;
+}
+
+Runner::TimePoint Runner::cleanup_deadline() const {
+    if (!cleanup_)
+        throw std::logic_error("workload: no cleanup deadline before cleanup");
+    return start_ + std::chrono::nanoseconds(cleanup_end());
+}
+
 bool Runner::cleanup_expired(TimePoint now) const {
-    return cleanup_ && elapsed(now) >= cleanup_start_ +
-                                           (spec_.drain_ms + spec_.response_timeout_ms) * ns_per_ms;
+    return cleanup_ && elapsed(now) >= cleanup_end();
 }
 
 Counters Runner::total() const {

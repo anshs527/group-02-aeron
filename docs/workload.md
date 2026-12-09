@@ -88,11 +88,16 @@ Phases of one run:
 3. **Cleanup:** one CancelOrder per sent NewOrder not known to be done (filled,
    cancelled or rejected), with fresh client order IDs, so `local_exchange` ends
    with an empty book. Cleanup commands are counted in their own phase and must
-   all be answered within `drainMs + responseTimeoutMs`. An answer after
-   `responseTimeoutMs` still completes cleanup; it counts as `timedOut` and
-   `lateResponses`, as in the other phases.
-4. **Trailing check:** 100 ms of polling; any stray or duplicate event fails the
-   run.
+   all be answered by the cleanup deadline, `drainMs + responseTimeoutMs` after
+   cleanup starts. An answer after `responseTimeoutMs` still completes cleanup;
+   it counts as `timedOut` and `lateResponses`, as in the other phases. A
+   cleanup cancel is complete only with evidence that its order is gone:
+   OrderCancelled for the targeted order, or OrderRejected with UnknownOrder or
+   OrderAlreadyDone. Any other reject fails the run, because the order may still
+   rest. No cleanup send starts or blocks past the deadline; cleanup commands
+   not yet sent then become `unsent`, and the run fails.
+4. **Trailing check:** 100 ms of receive-only polling; nothing is published.
+   Any stray or duplicate event fails the run.
 
 ## 4. Accounting
 
@@ -107,9 +112,9 @@ as `fills` of their order. Counters are kept per phase (`warmup`,
 | `sent` | published by Aeron |
 | `sendFailed` | not published within `sendTimeoutMs`, or publication closed |
 | `sendTimeouts` | the part of `sendFailed` caused by the deadline |
-| `unsent` | never attempted before the send cutoff |
-| `accepted`, `cancelled`, `rejected` | answered within `responseTimeoutMs` |
-| `timedOut` | not answered within `responseTimeoutMs` |
+| `unsent` | never attempted before the send cutoff (cleanup: the cleanup deadline) |
+| `accepted`, `cancelled`, `rejected` | answered within `responseTimeoutMs` of the send (exactly at it counts as on time) |
+| `timedOut` | not answered within `responseTimeoutMs`, whether the timeout is applied by a timer tick or by a later answer |
 | `outstanding` | sent and still within the response timeout |
 | `lateResponses` | timed-out commands answered later; not counted again above |
 | `fills` | OrderExecuted reports received for the phase's orders |
@@ -126,7 +131,8 @@ Invariants, checked in every phase:
 The run fails if an invariant breaks, if anything is outstanding at the end, if
 cleanup is incomplete, or on any protocol violation: an event on the wrong
 route, an unknown client order ID, a duplicate answer, an answer to a command
-that was never sent, a fill or cancel before OrderAccepted, or OrderReplaced.
+that was never sent, a fill or cancel before OrderAccepted, an OrderCancelled
+for an order other than the one the cancel targeted, or OrderReplaced.
 
 `scripts/local_workload.sh` also reconciles the two processes: the exchange's
 `EXCHANGE STOP commands=` must equal the trader's total `sent`, and its

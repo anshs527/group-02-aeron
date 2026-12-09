@@ -929,3 +929,26 @@ digest holds there), no UDP workload variant, and no latency histograms or
 percentiles (HdrHistogram remains deferred in `docs/dependencies.md`). The
 exact response digest is claimed only for one client (`docs/workload.md`
 section 7). All runs used one host and the trader's steady clock.
+
+Review follow-up (PR #54), 2026-12-08: replies are classified as late by time
+since send even before the timeout tick runs (exactly at the deadline is on
+time); a cleanup cancel completes only on OrderCancelled for its target or a
+reject with UnknownOrder or OrderAlreadyDone; the trailing check is
+receive-only; cleanup sends are capped at the cleanup deadline, after which
+unsent cleanup commands count as `unsent`. The existing test that answered a
+command 13 ms after its send with a 10 ms timeout and expected an on-time
+answer was corrected. Same container and toolchain as above:
+
+| Preset | Format | Build | CTest unit | CTest integration |
+| --- | --- | --- | --- | --- |
+| Debug | Passed | Passed | 10/10 | 37/37 |
+| Release | Passed | Passed | 10/10 | 37/37 |
+| ASan/UBSan | Passed | Passed | 10/10 | 37/37, no sanitizer reports |
+
+All four `local_workload_*` scenarios passed in each preset (overload 7.93 s
+under ASan). Six further mutations were each detected by the new unit tests:
+a late reply before tick counted on time, an exact-deadline reply counted late,
+any cleanup reject accepted, the OrderCancelled target unchecked, a cleanup
+command due past the deadline, and pending cleanup not marked unsent. The
+receive-only trailing check and the send cap at the cleanup deadline are not
+exercised by the IPC scenarios, which never exhaust cleanup.
