@@ -25,8 +25,13 @@ git ls-files --cached --others --exclude-standard -z |
   done |
   tar --null --no-recursion --files-from=- -cf - |
   tar -xf - -C "$stage_dir"
-git rev-parse HEAD >"$stage_dir/source-revision.txt"
-git status --porcelain >>"$stage_dir/source-revision.txt"
+revision_file="$stage_dir/source-revision.txt"
+if [[ -e $revision_file || -L $revision_file ]]; then
+  echo "Cannot prepare snapshot: source-revision.txt is reserved for snapshot metadata." >&2
+  exit 1
+fi
+git rev-parse HEAD >"$revision_file"
+git status --porcelain >>"$revision_file"
 mv -nT -- "$stage_dir" "$source_dir"
 [[ ! -d $stage_dir ]] || { echo "Source snapshot already exists. See README.md." >&2; exit 1; }
 trap - EXIT
