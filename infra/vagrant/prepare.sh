@@ -2,7 +2,7 @@
 set -euo pipefail
 cd "$(dirname "$0")"
 source_dir="$PWD/.vagrant/source"
-[[ ! -e $source_dir ]] || { echo "Source snapshot already exists. See README.md." >&2; exit 1; }
+[[ ! -e $source_dir && ! -L $source_dir ]] || { echo "Source snapshot already exists. See README.md." >&2; exit 1; }
 [[ $(uname -sm) == 'Linux x86_64' && -r /dev/kvm && -w /dev/kvm ]]
 vagrant --version | grep -Fx 'Vagrant 2.4.9'
 vagrant plugin list | grep -E '^vagrant-libvirt \(0\.12\.2([,)]|$)'
@@ -13,10 +13,20 @@ if grep -qvE '^(default |$)' <<<"$routes" || [[ -n $subroutes ]]; then
   echo "Private subnet conflicts with an existing host route" >&2
   exit 1
 fi
-mkdir -p "$source_dir"
+mkdir -p "${source_dir%/*}"
+stage_dir=$(mktemp -d "${source_dir}.XXXXXXXX")
+trap 'rm -rf -- "$stage_dir"' EXIT
 cd ../..
 git ls-files --cached --others --exclude-standard -z |
+  while IFS= read -r -d '' path; do
+    if [[ -e $path || -L $path ]]; then
+      printf '%s\0' "$path"
+    fi
+  done |
   tar --null --no-recursion --files-from=- -cf - |
-  tar -xf - -C "$source_dir"
-git rev-parse HEAD >"$source_dir/source-revision.txt"
-git status --porcelain >>"$source_dir/source-revision.txt"
+  tar -xf - -C "$stage_dir"
+git rev-parse HEAD >"$stage_dir/source-revision.txt"
+git status --porcelain >>"$stage_dir/source-revision.txt"
+mv -nT -- "$stage_dir" "$source_dir"
+[[ ! -d $stage_dir ]] || { echo "Source snapshot already exists. See README.md." >&2; exit 1; }
+trap - EXIT
