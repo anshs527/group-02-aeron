@@ -2,6 +2,7 @@
 #include <array>
 #include <fstream>
 #include <iostream>
+#include <sstream>
 #include <thread>
 
 int main(int argc, char** argv) {
@@ -9,8 +10,12 @@ int main(int argc, char** argv) {
         if (argc < 2)
             throw std::invalid_argument("driver directory and scenario required");
         const std::string mode = argv[1];
-        const bool paused_consumer = mode == "slow-consumer" || mode == "stalled-consumer";
-        const int config_start = paused_consumer ? 4 : 2;
+        const bool remote_slow = mode == "remote-slow-consumer";
+        const bool remote_stalled = mode == "remote-stalled-consumer";
+        const bool remote_consumer = remote_slow || remote_stalled;
+        const bool stalled_consumer = mode == "stalled-consumer" || remote_stalled;
+        const bool paused_consumer = mode == "slow-consumer" || stalled_consumer || remote_slow;
+        const int config_start = remote_consumer ? 3 : paused_consumer ? 4 : 2;
         if (argc < config_start + 2)
             throw std::invalid_argument("missing peer configuration");
         const auto options =
@@ -49,40 +54,84 @@ int main(int argc, char** argv) {
             std::cout << "PEER OK injected " << mode << '\n';
             return 0;
         }
+        const auto monitor_publication = [&](const char* directory, auto startup) {
+            aeron::Context context;
+            context.aeronDir(directory);
+            auto client = aeron::Aeron::connect(context);
+            // A nonexclusive publication on the exchange driver shares its event log.
+            const auto registration = client->addPublication(ao.event_channel, ao.event_stream);
+            std::shared_ptr<aeron::Publication> publication;
+            while (!(publication = client->findPublication(registration))) {
+                if (hft::Clock::now() >= startup)
+                    throw std::runtime_error("event publication registration timeout");
+                std::this_thread::yield();
+            }
+            return std::pair{client, publication};
+        };
+        using namespace std::chrono_literals;
+        if (mode == "monitor-event-window") {
+            const auto startup = hft::Clock::now() + 10s;
+            const auto [client, publication] = monitor_publication(ao.aeron_dir.c_str(), startup);
+            std::pair<std::int64_t, std::int64_t> previous{-1, -1};
+            const auto deadline = hft::Clock::now() + 30s;
+            while (hft::Clock::now() < deadline) {
+                const std::pair<std::int64_t, std::int64_t> sample{publication->position(),
+                                                                   publication->availableWindow()};
+                if (publication->isConnected() && sample != previous) {
+                    std::cout << "WINDOW " << sample.first << ' ' << sample.second << std::endl;
+                    previous = sample;
+                }
+                std::this_thread::sleep_for(1ms);
+            }
+            throw std::runtime_error("event window monitor deadline expired");
+        }
         if (paused_consumer) {
-            using namespace std::chrono_literals;
             hft::TradingEndpoint a(ao, hft::TradingRole::client, hft::ConnectionMode::deferred);
             hft::TradingEndpoint b(bo, hft::TradingRole::client, hft::ConnectionMode::deferred);
             const auto startup = hft::Clock::now() + 10s;
             a.wait_ready(startup);
             b.wait_ready(startup);
-            aeron::Context context;
-            context.aeronDir(argv[3]);
-            auto monitor = aeron::Aeron::connect(context);
-            // A nonexclusive publication on the exchange driver shares its event log.
-            const auto registration = monitor->addPublication(ao.event_channel, ao.event_stream);
-            std::shared_ptr<aeron::Publication> publication;
-            while (!(publication = monitor->findPublication(registration))) {
-                if (hft::Clock::now() >= startup)
-                    throw std::runtime_error("event publication registration timeout");
-                std::this_thread::yield();
+            const auto local = remote_consumer ? decltype(monitor_publication(nullptr, startup)){}
+                                               : monitor_publication(argv[3], startup);
+            std::pair<std::int64_t, std::int64_t> sample{-1, -1};
+            const auto read_window = [&] {
+                if (!remote_consumer)
+                    return std::pair<std::int64_t, std::int64_t>{local.second->position(),
+                                                                 local.second->availableWindow()};
+                std::ifstream log(argv[2]);
+                for (std::string line; std::getline(log, line) && !log.eof();) {
+                    if (!line.starts_with("WINDOW "))
+                        continue;
+                    std::istringstream fields(line.substr(7));
+                    std::pair<std::int64_t, std::int64_t> next;
+                    if (fields >> next.first >> next.second)
+                        sample = next;
+                }
+                return sample;
+            };
+            const auto deadline = hft::Clock::now() + (remote_consumer ? 12s : 4s);
+            while (read_window().first < 0) {
+                if (hft::Clock::now() >= deadline)
+                    throw std::runtime_error("event window sample timeout");
+                std::this_thread::sleep_for(1ms);
             }
-            const auto deadline = hft::Clock::now() + 4s;
             std::uint64_t sent = 0;
-            while (publication->availableWindow() > 0 || sent == 0) {
-                const auto before = publication->position();
+            auto window = read_window();
+            while (window.second > 0 || sent == 0) {
+                const auto before = window.first;
                 a.send_command(hft::CancelOrder{1, ++sent, 999999, 1}, deadline);
-                // Allow the exchange to publish each reject before sending the next.
-                // Publication position advances without consuming from A's subscription.
-                while (publication->position() == before && publication->availableWindow() > 0 &&
-                       hft::Clock::now() < deadline)
-                    std::this_thread::yield();
+                do {
+                    if (remote_consumer)
+                        std::this_thread::sleep_for(1ms);
+                    window = read_window();
+                } while (window.first == before && window.second > 0 &&
+                         hft::Clock::now() < deadline);
                 if (hft::Clock::now() >= deadline)
                     throw std::runtime_error("event window did not fill before deadline");
             }
             a.send_command(hft::CancelOrder{1, ++sent, 999999, 1}, deadline);
             std::cout << "PEER event window exhausted clientOrderId=" << sent << std::endl;
-            if (mode == "stalled-consumer") {
+            if (stalled_consumer) {
                 const auto shutdown = hft::Clock::now() + 8s;
                 const auto marker = "publication timeout";
                 bool observed = false;
@@ -100,10 +149,11 @@ int main(int argc, char** argv) {
                 // BACK_PRESSURED offer for this reply before advancing the subscription.
                 const auto marker = "EXCHANGE REJECT BACKPRESSURED clientId=1 clientOrderId=" +
                                     std::to_string(sent);
+                const auto resume_deadline = remote_consumer ? hft::Clock::now() + 4s : deadline;
                 bool observed = false;
-                while (!observed && hft::Clock::now() < deadline) {
+                while (!observed && hft::Clock::now() < resume_deadline) {
                     std::ifstream exchange_log(argv[2]);
-                    if (!exchange_log)
+                    if (!exchange_log && !remote_consumer)
                         throw std::runtime_error("cannot open exchange log");
                     for (std::string line; std::getline(exchange_log, line);) {
                         if (line == marker) {
@@ -119,7 +169,8 @@ int main(int argc, char** argv) {
                 for (std::uint64_t id = 1; id <= sent; ++id) {
                     const hft::OrderRejected expected{1, id, 1, hft::RequestType::cancel_order,
                                                       hft::RejectReason::unknown_order};
-                    if (a.receive_event(deadline) != hft::OrderEvent{expected} || b.poll_event())
+                    if (a.receive_event(resume_deadline) != hft::OrderEvent{expected} ||
+                        b.poll_event())
                         throw std::runtime_error("slow consumer reply mismatch");
                 }
                 if (a.poll_event())

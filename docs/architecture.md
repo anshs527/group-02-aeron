@@ -71,9 +71,9 @@ command after transport reconnect and assume it cannot execute twice.
 
 ## Deployment boundaries
 
-Initial execution is one Linux host. Local distributed experiments later use
-Vagrant/VirtualBox only after checking host architecture and virtualization
-support; WSL2 and nested virtualization require separate evaluation. Terraform
+The single-host setup also runs across two local Linux guests using the
+[Vagrant UDP testbed](../infra/vagrant/README.md) with KVM and libvirt.
+WSL2 and nested virtualization require separate evaluation. Terraform
 and GCP Compute Engine are later deployment work, with cost limits, teardown and
 secret handling designed before provisioning. No VM/cloud resources are created
 by this foundation.
