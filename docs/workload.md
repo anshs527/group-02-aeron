@@ -67,11 +67,13 @@ Examples are in `tests/fixtures/workload/`.
 
 ## 3. Sending and the run
 
-One thread runs a loop: read up to 64 events from each route, apply timeouts,
-then send at most one due command. One command can produce several events
-(OrderAccepted plus fills), so reading only one per route per iteration would
-let a backlog build after a stall and timestamp answers late; the cap keeps a
-flood of events from stopping sends. A command is due once its scheduled time has
+One thread runs a loop: read up to `drain_cap` events from each route
+(`cpp/trader/include/hft/workload.hpp`), apply timeouts, then send at most one
+due command. One command can produce several events (OrderAccepted plus fills),
+so reading only one per route per iteration would let a backlog build after a
+stall and timestamp answers late; the cap keeps a flood of events from stopping
+sends. The route read first alternates on each iteration, as in the exchange,
+so neither client's answers are always read after the other's backlog. A command is due once its scheduled time has
 passed. A command whose time has passed is sent late, never skipped, and its
 lateness (actual minus scheduled send time) is recorded. The actual send time
 is taken when `send_command` returns, after Aeron accepted the frame.
@@ -135,7 +137,9 @@ The run fails if an invariant breaks, if anything is outstanding at the end, if
 cleanup is incomplete, or on any protocol violation: an event on the wrong
 route, an unknown client order ID, a duplicate answer, an answer to a command
 that was never sent, a fill or cancel before OrderAccepted, a repeated fill (an
-OrderExecuted whose trade ID is not above the order's previous one), an OrderCancelled
+OrderExecuted whose trade ID is not above the order's previous one), a fill after
+the order was done (fully filled, cancelled or rejected), a fill of more than
+the order's unfilled quantity, an OrderCancelled
 for an order other than the one the cancel targeted, or OrderReplaced.
 
 `scripts/local_workload.sh` also reconciles the two processes: the exchange's

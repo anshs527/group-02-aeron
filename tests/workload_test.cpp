@@ -613,6 +613,51 @@ TEST(WorkloadRunner, ProtocolViolationsFailTheRun) {
     const auto distinct = partial_fills(7);
     EXPECT_FALSE(distinct.failed()) << distinct.diagnostic();
     EXPECT_EQ(distinct.counters(Phase::measurement).fills, 2U);
+    // Nothing fills once the order is done, and fills never exceed its quantity (5).
+    const auto after_full_fill = run([&](Runner& r) {
+        r.on_event(1, accepted(1, 1), at(1));
+        r.on_event(1, fill(4, 5, 0), at(2));
+        r.on_event(1, fill(9, 1, 0), at(3));
+    });
+    EXPECT_TRUE(after_full_fill.failed()) << "a fill after the order was fully filled";
+    EXPECT_EQ(after_full_fill.counters(Phase::measurement).fills, 1U) << "not counted";
+    EXPECT_TRUE(run([&](Runner& r) {
+                    r.on_event(1, accepted(1, 1), at(1));
+                    r.mark_sent(at(10 * ms));
+                    r.mark_sent(at(20 * ms));
+                    r.on_event(1, hft::OrderCancelled{1, 3, 1, 1, 1, 5}, at(21 * ms));
+                    r.on_event(1, fill(9, 1, 4), at(22 * ms));
+                }).failed())
+        << "a fill after the order was cancelled";
+    const auto fills = [&](std::uint64_t first, std::uint64_t second) {
+        return run([&](Runner& r) {
+            r.on_event(1, accepted(1, 1), at(1));
+            r.on_event(1, fill(4, first, 5 - first), at(2));
+            r.on_event(1, fill(5, second, 0), at(3));
+        });
+    };
+    EXPECT_TRUE(fills(3, 3).failed()) << "fills total 6 of an order for 5";
+    const auto exact = fills(3, 2);
+    EXPECT_FALSE(exact.failed()) << exact.diagnostic();
+    EXPECT_EQ(exact.counters(Phase::measurement).fills, 2U);
+}
+
+// The route read first alternates, so neither route always waits for the other's
+// backlog of up to `cap` events.
+TEST(WorkloadRunner, DrainRoutesAlternatesTheFirstRoute) {
+    Runner runner(spec(), small_plan());
+    runner.start(t0);
+    std::vector<std::uint32_t> order;
+    const auto poll = [&](std::uint32_t route) -> std::optional<hft::OrderEvent> {
+        order.push_back(route);
+        return std::nullopt;
+    };
+    const auto now = [] { return at(0); };
+    std::uint32_t first = 0;
+    for (int pass = 0; pass < 3; ++pass)
+        EXPECT_EQ(hft::workload::drain_routes(runner, 2, first, 64, poll, now), 0U);
+    EXPECT_EQ(order, (std::vector<std::uint32_t>{1, 2, 2, 1, 1, 2}));
+    EXPECT_EQ(first, 1U);
 }
 
 TEST(WorkloadRunner, MetadataRecordsSpecDigestsAndCounters) {

@@ -141,6 +141,7 @@ class Runner {
         bool accept_seen = false;        // NewOrder: OrderAccepted arrived (on time or late)
         bool order_done = false;         // NewOrder: filled, cancelled or rejected
         std::uint64_t last_trade_id = 0; // NewOrder: trade IDs increase per order
+        std::uint64_t filled = 0;        // NewOrder: quantity filled so far
     };
     struct Key {
         std::uint32_t client;
@@ -193,7 +194,9 @@ inline constexpr std::size_t drain_cap = 64;
 
 // Reads up to `cap` events from one route, each timestamped as it is read.
 // `poll` returns std::optional<OrderEvent>; `now` returns a Runner::TimePoint.
-// Returns the number of events read.
+// Returns the number of events read. Reading stops once the runner has failed:
+// the run is already lost, and local_workload.sh stops on the trader's failure
+// status before it reconciles event counts or digests.
 template <typename Poll, typename Now>
 std::size_t drain_route(Runner& runner, std::uint32_t route, std::size_t cap, Poll&& poll,
                         Now&& now) {
@@ -205,6 +208,23 @@ std::size_t drain_route(Runner& runner, std::uint32_t route, std::size_t cap, Po
         runner.on_event(route, *event, now());
         ++received;
     }
+    return received;
+}
+
+// Drains every route once, up to `cap` events each. The route read first
+// alternates on each call (`first` is the caller's state), as the exchange's
+// polling does, so after a backlog one route's answers are not always
+// timestamped up to `cap` events later than the other's. `poll(route)` reads
+// route `route` (1-based). Returns the number of events read.
+template <typename Poll, typename Now>
+std::size_t drain_routes(Runner& runner, std::uint32_t routes, std::uint32_t& first,
+                         std::size_t cap, Poll&& poll, Now&& now) {
+    std::size_t received = 0;
+    for (std::uint32_t i = 0; i < routes; ++i) {
+        const std::uint32_t route = (first + i) % routes + 1;
+        received += drain_route(runner, route, cap, [&] { return poll(route); }, now);
+    }
+    first = (first + 1) % routes;
     return received;
 }
 } // namespace hft::workload
