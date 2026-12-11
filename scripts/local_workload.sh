@@ -7,6 +7,9 @@
 #                   response digests must match.
 #   overload        the exchange is paused for 1.5 s mid-measurement; failed
 #                   sends, timeouts and late responses must all be counted.
+# Every run also writes latency histograms (issue #23) under the build tree's
+# logs directory; their sample counts must reconcile with the accounting.
+# These runs are functional validation, not benchmarks.
 set -euo pipefail
 if [[ ${1:-} != --bounded ]]; then
   exec timeout --kill-after=3s 55s bash "$0" --bounded "$@"
@@ -60,7 +63,13 @@ for ((i=0;i<100;++i)); do
 done
 [[ -s $runtime/aeron/cnc.dat ]] || { echo 'Driver readiness timeout' >&2; exit 1; }
 args=(--aeron-dir "$runtime/aeron" --startup-timeout-ms 10000 --timeout-ms 5000)
-commit=$(git -C "$root" rev-parse --short HEAD 2>/dev/null || echo unknown)
+commit=$(git -C "$root" describe --always --dirty --abbrev=40 2>/dev/null || echo unknown)
+# Identity of uncommitted tracked changes; untracked files are not included.
+if git -C "$root" diff --quiet HEAD 2>/dev/null; then
+  commit_diff=clean
+else
+  commit_diff=$(git -C "$root" diff HEAD 2>/dev/null | sha256sum | cut -d' ' -f1)
+fi
 
 value() { sed -n "s/^$2=//p" "$1"; }
 
@@ -70,7 +79,8 @@ run() {
   "$build/bin/local_exchange" "${args[@]}" >"$logs/$tag-exchange.log" 2>&1 &
   local exchange=$!; pids+=("$exchange")
   "$build/bin/workload_trader" "${args[@]}" --workload "$spec" \
-    --metadata-out "$logs/$tag-metadata.txt" --commit "$commit" >"$logs/$tag-trader.log" 2>&1 &
+    --metadata-out "$logs/$tag-metadata.txt" --results-dir "$logs/$tag-results" \
+    --commit "$commit" --commit-diff "$commit_diff" >"$logs/$tag-trader.log" 2>&1 &
   local trader=$!; pids+=("$trader")
   if [[ $scenario == overload ]]; then
     for ((i=0;i<100;++i)); do
@@ -102,6 +112,43 @@ run() {
   [[ $(value "$meta" invariants) == ok && $(value "$meta" result) == ok ]] ||
     { echo "$tag: metadata reports failure" >&2; exit 1; }
   [[ $(value "$meta" total.outstanding) == 0 ]] || { echo "$tag: outstanding commands" >&2; exit 1; }
+  check_histograms "$tag"
+}
+
+# Latency histogram files and their reconciliation with the accounting (issue #23).
+check_histograms() {
+  local tag=$1 results="$logs/$1-results" meta="$logs/$1-metadata.txt" name key
+  cmp -s "$meta" "$results/metadata.txt" || { echo "$tag: results metadata differs" >&2; exit 1; }
+  [[ $(value "$meta" format) == 2 && $(value "$meta" latency.unit) == ns &&
+     $(value "$meta" runClass) =~ ^(functional-validation|uncontrolled-release)$ ]] ||
+    { echo "$tag: metadata format, unit or runClass missing" >&2; exit 1; }
+  [[ $(grep -c '^histogram=' "$results/histograms.txt") == 10 ]] ||
+    { echo "$tag: histograms.txt does not hold 10 histograms" >&2; exit 1; }
+  for name in response.all service.all response.accepted response.cancelled response.rejected \
+              service.accepted service.cancelled service.rejected sendLag offer; do
+    [[ -s $results/$name.hgrm ]] || { echo "$tag: missing $name.hgrm" >&2; exit 1; }
+    [[ $(value "$meta" "latency.$name.overflow") == 0 ]] || { echo "$tag: $name overflow" >&2; exit 1; }
+    grep -q "^histogram=$name unit=ns lowest=1 highest=3600000000000 significantDigits=3 totalCount=$(value "$meta" "latency.$name.count") overflow=0 " \
+      "$results/histograms.txt" || { echo "$tag: raw $name header disagrees with metadata" >&2; exit 1; }
+  done
+  local responses sent
+  responses=$(value "$meta" measurement.responses); sent=$(value "$meta" measurement.sent)
+  for key in latency.response.all.count latency.service.all.count; do
+    [[ $(value "$meta" $key) == "$responses" ]] || { echo "$tag: $key != measurement.responses" >&2; exit 1; }
+  done
+  for key in latency.sendLag.count latency.offer.count; do
+    [[ $(value "$meta" $key) == "$sent" ]] || { echo "$tag: $key != measurement.sent" >&2; exit 1; }
+  done
+  [[ $(( $(value "$meta" latency.response.accepted.count) + $(value "$meta" latency.response.cancelled.count) +
+         $(value "$meta" latency.response.rejected.count) )) == "$responses" ]] ||
+    { echo "$tag: outcome histograms do not sum to responses" >&2; exit 1; }
+  for name in response.all service.all sendLag; do
+    local p50 p95 p99 max
+    p50=$(value "$meta" "latency.$name.p50"); p95=$(value "$meta" "latency.$name.p95")
+    p99=$(value "$meta" "latency.$name.p99"); max=$(value "$meta" "latency.$name.max")
+    [[ $p50 =~ ^[0-9]+$ && $p50 -le $p95 && $p95 -le $p99 && $p99 -le $max ]] ||
+      { echo "$tag: $name percentiles not ordered: $p50 $p95 $p99 $max" >&2; exit 1; }
+  done
 }
 
 run first
@@ -113,11 +160,21 @@ case "$scenario" in
       [[ $(value "$meta" "$key") == 0 ]] || { echo "$key is not 0" >&2; exit 1; }
     done
     [[ $(value "$meta" measurement.scheduled) == $(value "$meta" measurement.sent) ]]
+    # Nothing timed out, so every scheduled measurement command is a response sample.
+    [[ $(value "$meta" latency.response.all.count) == $(value "$meta" measurement.scheduled) ]]
+    [[ $(value "$meta" latency.response.all.p99.all) == $(value "$meta" latency.response.all.p99) ]]
     [[ $(value "$meta" total.rejected) -gt 0 && $(value "$meta" total.fills) -gt 0 ]] ;;
   repeat)
     run second
     for key in planDigest responseDigest events total.sent total.accepted total.cancelled \
                total.rejected total.fills; do
+      a=$(value "$logs/first-metadata.txt" "$key"); b=$(value "$logs/second-metadata.txt" "$key")
+      [[ -n $a && $a == "$b" ]] || { echo "repeat: $key differs: $a vs $b" >&2; exit 1; }
+    done
+    # Same sample counts per outcome; the latency values themselves are not compared.
+    for key in latency.response.accepted.count latency.response.cancelled.count \
+               latency.response.rejected.count latency.sendLag.count histogram.lowestNs \
+               histogram.highestNs histogram.significantDigits; do
       a=$(value "$logs/first-metadata.txt" "$key"); b=$(value "$logs/second-metadata.txt" "$key")
       [[ -n $a && $a == "$b" ]] || { echo "repeat: $key differs: $a vs $b" >&2; exit 1; }
     done
@@ -130,7 +187,18 @@ case "$scenario" in
     late_sends=$(value "$meta" measurement.lateSends)
     echo "overload: sendFailed=$failed sendTimeouts=$timeouts timedOut=$timed_out lateResponses=$late lateSends=$late_sends"
     [[ $failed -gt 0 && $timeouts == "$failed" && $timed_out -gt 0 && $late -gt 0 && $late_sends -gt 0 ]] ||
-      { echo 'overload was not observed in the accounting' >&2; exit 1; } ;;
+      { echo 'overload was not observed in the accounting' >&2; exit 1; }
+    # Timeouts are never samples: fewer service samples than measurement sends.
+    samples=$(value "$meta" latency.service.all.count)
+    [[ $samples == $(value "$meta" measurement.responses) && $samples -lt $(value "$meta" measurement.sent) ]] ||
+      { echo "overload: service samples $samples include timed-out commands" >&2; exit 1; }
+    [[ $(value "$meta" latency.sendLag.max) -ge 1000000 ]] || { echo 'overload: no send lag recorded' >&2; exit 1; }
+    for key in latency.response.all.p99.all latency.service.all.p99.all; do
+      v=$(value "$meta" $key)
+      [[ $v == unobserved || ( $v =~ ^[0-9]+$ && $v -le 100000000 ) ]] ||
+        { echo "overload: $key=$v is neither unobserved nor within the response timeout" >&2; exit 1; }
+    done
+    echo "overload: serviceSamples=$samples response.p99.all=$(value "$meta" latency.response.all.p99.all) sendLag.max=$(value "$meta" latency.sendLag.max)" ;;
 esac
 cat "$logs"/first-trader.log
 echo "WORKLOAD SCENARIO OK $scenario"

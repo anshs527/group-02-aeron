@@ -1,5 +1,6 @@
 #pragma once
 
+#include "hft/latency_histogram.hpp"
 #include "hft/protocol.hpp"
 
 #include <array>
@@ -76,7 +77,27 @@ struct Counters {
     std::uint64_t late_sends = 0, lateness_sum_ns = 0, lateness_max_ns = 0;
     std::uint64_t responses = 0, response_sum_ns = 0, response_max_ns = 0;
     std::uint64_t first_send_ns = 0, last_send_ns = 0;
+    std::uint64_t last_answer_ns = 0; // latest on-time answer; not in metadata counters
 };
+
+// Measurement-phase latency distributions (issue #23, docs/workload.md section 8).
+// Nanoseconds on the trader's steady clock. A sample is recorded only for a
+// command answered on time (OrderAccepted, OrderCancelled or OrderRejected within
+// responseTimeoutMs); timeouts, late answers, failed and unsent sends never are.
+enum class Outcome : std::uint8_t { accepted = 0, cancelled = 1, rejected = 2 };
+inline constexpr std::size_t outcome_count = 3;
+const char* outcome_name(Outcome outcome);
+struct Latencies {
+    std::array<LatencyHistogram, outcome_count> response; // scheduled send -> answer
+    std::array<LatencyHistogram, outcome_count> service;  // published send -> answer
+    LatencyHistogram send_lag;                            // scheduled -> send attempt
+    LatencyHistogram offer;                               // send attempt -> published
+    // The three outcomes merged; built on demand, after the run.
+    LatencyHistogram all_response() const;
+    LatencyHistogram all_service() const;
+};
+// Reject reasons are 1..12 (protocol.md section 7); index 0 counts unknown values.
+inline constexpr std::size_t reject_reason_slots = 13;
 
 class Runner {
   public:
@@ -89,7 +110,10 @@ class Runner {
     // sent late, never skipped; only the send cutoff turns them into `unsent`.
     const PlannedCommand* due(TimePoint now) const;
     TimePoint send_deadline(TimePoint now) const;
-    void mark_sent(TimePoint now);
+    // `attempt` is when the send call started, `published` when Aeron accepted the
+    // frame. The response timeout runs from `published`.
+    void mark_sent(TimePoint attempt, TimePoint published);
+    void mark_sent(TimePoint now) { mark_sent(now, now); }
     // The transport did not publish the command (deadline or closed publication).
     void mark_send_failed(TimePoint now, bool timeout);
     // recipient is the route the event arrived on, independent of its clientId.
@@ -115,6 +139,11 @@ class Runner {
         return counters_[static_cast<std::size_t>(phase)];
     }
     Counters total() const;
+    const Latencies& latencies() const { return latencies_; }
+    // On-time rejects of the phase by RejectReason value; they sum to `rejected`.
+    const std::array<std::uint64_t, reject_reason_slots>& reject_reasons(Phase phase) const {
+        return reject_reasons_[static_cast<std::size_t>(phase)];
+    }
     // Empty when every invariant of docs/workload.md section 4 holds.
     std::string check_invariants() const;
     std::uint64_t events() const { return events_; }
@@ -155,7 +184,7 @@ class Runner {
     void fail(const std::string& reason);
     void index(std::size_t position);
     std::size_t* find(std::uint32_t client, std::uint64_t client_order_id);
-    void answer(std::size_t position, State outcome, Nanos now);
+    void answer(std::size_t position, State outcome, Nanos now, RejectReason reason = {});
     Nanos drain_end() const;
     Nanos cleanup_end() const;
 
@@ -164,6 +193,8 @@ class Runner {
     std::vector<Record> records_;
     std::unordered_map<Key, std::size_t, KeyHash> index_;
     std::array<Counters, phase_count> counters_{};
+    Latencies latencies_;
+    std::array<std::array<std::uint64_t, reject_reason_slots>, phase_count> reject_reasons_{};
     std::array<std::uint64_t, 3> next_client_order_id_{};
     TimePoint start_{};
     std::size_t next_ = 0;
@@ -179,9 +210,12 @@ class Runner {
     std::string diagnostic_;
 };
 
-// Key=value metadata for one run (docs/workload.md section 5). `extra` lines
-// such as the commit, host and start time are appended unchanged.
+// Key=value metadata for one run (docs/workload.md sections 5 and 8.4). `extra`
+// lines such as the commit, host and start time are appended unchanged.
 std::string metadata(const Runner& runner, const std::vector<std::string>& extra);
+// Writes histograms.txt (lossless raw dump) and one <name>.hgrm percentile
+// distribution per histogram into an existing directory. After the run only.
+void write_histograms(const Runner& runner, const std::string& directory);
 // One summary line per phase plus a total line, for logs and scripts.
 std::string summary(const Runner& runner);
 
