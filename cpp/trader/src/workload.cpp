@@ -320,6 +320,7 @@ std::size_t Runner::KeyHash::operator()(const Key& key) const noexcept {
 
 Runner::Runner(Spec spec, Plan plan)
     : spec_(std::move(spec)), plan_(std::move(plan)), response_digest_(fnv_offset) {
+    censoring_.response = censoring_.service = spec_.response_timeout_ms * ns_per_ms;
     if (plan_.commands.empty())
         throw std::invalid_argument("workload: empty plan");
     planned_ = plan_.commands.size();
@@ -453,6 +454,7 @@ void Runner::tick(TimePoint now) {
             at - record.sent_at <= timeout)
             break;
         record.state = State::timed_out;
+        censor(timeout_cursor_);
         auto& c = counters_for(timeout_cursor_);
         --c.outstanding;
         ++c.timed_out;
@@ -481,6 +483,7 @@ void Runner::answer(std::size_t position, State outcome, Nanos at, RejectReason 
         (at - record.sent_at > spec_.response_timeout_ms * ns_per_ms ||
          (cleanup ? at > cleanup_end() : at >= drain_end()))) {
         record.state = State::timed_out;
+        censor(position);
         record.answered_late = true;
         --c.outstanding;
         ++c.timed_out;
@@ -528,6 +531,20 @@ void Runner::answer(std::size_t position, State outcome, Nanos at, RejectReason 
                   ? " that was never sent"
                   : " that was already answered"));
     }
+}
+
+// A sent measurement command just timed out: it was watched until the earlier of
+// its response deadline and drain end, the same thresholds tick() and answer()
+// apply. Integer arithmetic only, so the measured loop stays allocation-free.
+void Runner::censor(std::size_t position) {
+    if (phase_of(position) != Phase::measurement)
+        return;
+    const auto sent_at = records_[position].sent_at;
+    const auto deadline = std::min(sent_at + spec_.response_timeout_ms * ns_per_ms, drain_end());
+    const auto scheduled = plan_.commands[position].scheduled;
+    censoring_.service = std::min(censoring_.service, deadline > sent_at ? deadline - sent_at : 0);
+    censoring_.response =
+        std::min(censoring_.response, deadline > scheduled ? deadline - scheduled : 0);
 }
 
 void Runner::on_event(std::uint32_t recipient, const OrderEvent& event, TimePoint now) {
@@ -814,7 +831,8 @@ void put_histogram(std::ostream& out, const std::string& name, const LatencyHist
 void put_censored(std::ostream& out, const std::string& name, const LatencyHistogram& h,
                   std::uint64_t denominator, std::uint64_t bound) {
     const auto prefix = "latency." + name + ".";
-    out << prefix << "denominator=" << denominator << '\n';
+    out << prefix << "denominator=" << denominator << '\n'
+        << prefix << "censorBoundNs=" << bound << '\n';
     for (const auto& [label, q] :
          {std::pair{"p50", p50}, std::pair{"p95", p95}, std::pair{"p99", p99}}) {
         const auto value = h.censored_percentile(q, denominator, bound);
@@ -869,13 +887,15 @@ std::string metadata(const Runner& runner, const std::vector<std::string>& extra
         << "histogram.lowestNs=" << LatencyHistogram::default_lowest_ns << '\n'
         << "histogram.highestNs=" << LatencyHistogram::default_highest_ns << '\n'
         << "histogram.significantDigits=" << LatencyHistogram::default_significant_digits << '\n';
-    const auto bound = s.response_timeout_ms * ns_per_ms;
+    // A numeric .all percentile must be no worse than every missing answer: use
+    // the shortest time any missing command was actually watched on each clock.
+    const auto& bounds = runner.censoring_bounds();
     const auto response_all = l.all_response();
     const auto service_all = l.all_service();
     put_histogram(out, "response.all", response_all);
-    put_censored(out, "response.all", response_all, measured.scheduled, bound);
+    put_censored(out, "response.all", response_all, measured.scheduled, bounds.response);
     put_histogram(out, "service.all", service_all);
-    put_censored(out, "service.all", service_all, measured.sent, bound);
+    put_censored(out, "service.all", service_all, measured.sent, bounds.service);
     for (std::size_t o = 0; o < outcome_count; ++o) {
         const std::string name = outcome_name(static_cast<Outcome>(o));
         put_histogram(out, "response." + name, l.response[o]);

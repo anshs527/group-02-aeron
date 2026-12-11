@@ -1142,3 +1142,64 @@ Not run, or not established:
 - `.hlog` output, which needs zlib (docs/dependencies.md).
 
 No commits, pushes, package installs or provisioned resources.
+
+## PR #59 review changes, issue #23 — 2026-12-11
+
+Two review comments, both fixed in the working tree (not committed).
+
+**Censoring bound (`cpp/trader/src/workload.cpp`).** `metadata()` used
+`responseTimeoutMs` as the bound for every missing answer. A command sent close
+to drain end is timed out at drain end, after less time than that. The `Runner`
+now keeps the minimum observation bound per clock (`Runner::censoring_bounds()`).
+A timed-out measurement command contributes the earlier of its response deadline
+and drain end, minus its published time (`service`) or its scheduled time
+(`response`). Each bound starts at `responseTimeoutMs`, so send failures and
+unsent commands are treated as before. Metadata prints the bound used as
+`latency.{response,service}.all.censorBoundNs`. The successful-sample histograms
+are unchanged. The update is two integer `min`s inside the existing timeout
+branches of `tick()` and `answer()`.
+
+- New test `WorkloadLatency.DrainLimitedTimeoutBoundsTheCensoredPercentiles`:
+  `responseTimeoutMs=10`, drain end at 150 ms. One command is answered after
+  5 ms. A second command is sent at 149 ms and times out at 150 ms.
+  - **Before the fix it failed**: metadata printed
+    `latency.response.all.p50.all=5001215` and
+    `latency.service.all.p50.all=5001215`. That is the 5 ms bucket, admitted by
+    the 10 ms bound.
+  - After the fix it passes: both bounds are 1 000 000 ns, and both `p50.all`
+    values are `unobserved`.
+- `workload_allocations` still passes. Its timeout path runs `censor()`.
+
+**Commit diff (`scripts/local_workload.sh`).** With no `.git`, `git diff --quiet
+HEAD` failed, so the hashing branch ran. Its `git diff HEAD` exited 129 and
+`set -euo pipefail` stopped the launcher. Now:
+- the script reads Git only when `$root` is the top of a Git work tree;
+- `git diff --quiet` exit 0 gives `clean` and exit 1 gives the SHA-256 of
+  `git diff HEAD`, hashed from a file so the bytes are exact;
+- any other exit code, or no Git work tree, leaves `commit` and
+  `commitDiffSha256` as `unknown`, and the run continues.
+
+All three cases were run with `steady` against the existing `build/debug`:
+
+| Case | Setup | Result |
+| --- | --- | --- |
+| non-Git, script at HEAD | `git archive HEAD \| tar -x -C <scratch>` | exit 129; only `driver.log` written, so the trader never started (reproduces the review) |
+| non-Git, fixed script | same extract with the working-tree script copied in | `WORKLOAD SCENARIO OK steady`; `commit=unknown`, `commitDiffSha256=unknown`, `result=ok` |
+| clean | scratch clone at c5f1a1f; fixed script copied in and marked `skip-worktree`; `git diff --quiet HEAD` exit 0 | `WORKLOAD SCENARIO OK steady`; `commit=c5f1a1f5…4723`, `commitDiffSha256=clean` |
+| dirty | this repo plus a temporary line appended to `docs/roadmap.md`, reverted afterwards | `WORKLOAD SCENARIO OK steady`; `commit=c5f1a1f5…4723-dirty`; `commitDiffSha256` matched `git diff HEAD \| sha256sum` (`9ff3b479…a8a1`) |
+
+Check matrix (WSL2, Ubuntu 24.04):
+
+| Command | Result |
+| --- | --- |
+| `bash scripts/format.sh --check` | exit 0 |
+| `cmake --build --preset debug` | exit 0 |
+| `ctest --preset debug -L unit --no-tests=error` | 14/14 passed |
+| `timeout --kill-after=5s 180s ctest --preset debug -L integration --no-tests=error` | 39/39 passed, 64.04 s |
+| `for i in 1 2 3; do ctest --preset debug -L workload --no-tests=error \|\| break; done` | 7/7 passed in each of 3 runs |
+| release: build, `-L unit`, `-L integration` (with the timeout) | exit 0; 14/14; 39/39 |
+| asan: build, `-L unit`, `-L integration` (with the timeout) | exit 0; 14/14; 39/39 |
+
+Not covered: commands still outstanding when a run is stopped or fails keep the
+`responseTimeoutMs` bound, as before. Such runs are already reported as failed.
+No commits, pushes, package installs or provisioned resources.

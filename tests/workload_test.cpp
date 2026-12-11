@@ -731,6 +731,42 @@ TEST(WorkloadLatency, SendFailuresUnsentWarmupAndCleanupAreNotSamples) {
     EXPECT_NE(text.find("latency.response.all.p50.all=unobserved\n"), std::string::npos);
 }
 
+// PR #59 review: a command sent 1 ms before drain end is timed out after 1 ms,
+// not after the 10 ms response timeout. Its missing answer could have taken 2 ms,
+// so it may rank ahead of a recorded 5 ms answer: the 5 ms bucket must not be
+// reported as a known all-command percentile on either clock.
+TEST(WorkloadLatency, DrainLimitedTimeoutBoundsTheCensoredPercentiles) {
+    auto plan = small_plan();
+    plan.commands.resize(2);
+    plan.commands[1].scheduled = 149 * ms; // drain ends at 150 ms
+    Runner runner(spec(), plan);
+    runner.start(t0);
+    runner.mark_sent(at(0));
+    runner.on_event(1, accepted(1, 1), at(5 * ms)); // a 5 ms answer on both clocks
+    ASSERT_NE(runner.due(at(149 * ms)), nullptr);
+    runner.mark_sent(at(149 * ms));
+    runner.tick(at(150 * ms));
+    ASSERT_FALSE(runner.failed()) << runner.diagnostic();
+    const auto& c = runner.counters(Phase::measurement);
+    EXPECT_EQ(c.timed_out, 1U);
+    EXPECT_EQ(runner.check_invariants(), "");
+    const auto& l = runner.latencies();
+    ASSERT_EQ(l.all_service().count(), 1U);
+    EXPECT_TRUE(l.all_service().equivalent(l.all_service().min(), 5 * ms));
+    // Over 2 commands p50 is the 5 ms sample, which a 10 ms bound would admit.
+    ASSERT_TRUE(l.all_service().censored_percentile(hft::p50, 2, 10 * ms).has_value());
+    const auto text = hft::workload::metadata(runner, {});
+    EXPECT_NE(text.find("latency.service.all.denominator=2\n"), std::string::npos);
+    EXPECT_EQ(runner.censoring_bounds().service, 1 * ms);
+    EXPECT_EQ(runner.censoring_bounds().response, 1 * ms);
+    EXPECT_NE(text.find("latency.service.all.censorBoundNs=1000000\n"), std::string::npos);
+    EXPECT_NE(text.find("latency.service.all.p50.all=unobserved\n"), std::string::npos) << text;
+    EXPECT_NE(text.find("latency.response.all.p50.all=unobserved\n"), std::string::npos);
+    // The successful-sample distribution itself is unchanged.
+    EXPECT_NE(text.find("latency.service.all.count=1\n"), std::string::npos);
+    EXPECT_EQ(text.find("latency.service.all.p50=none\n"), std::string::npos);
+}
+
 TEST(WorkloadLatency, OverflowIsCountedAndFailsTheInvariants) {
     auto plan = small_plan();
     plan.commands.resize(1);

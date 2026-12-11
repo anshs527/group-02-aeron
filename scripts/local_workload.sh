@@ -63,12 +63,21 @@ for ((i=0;i<100;++i)); do
 done
 [[ -s $runtime/aeron/cnc.dat ]] || { echo 'Driver readiness timeout' >&2; exit 1; }
 args=(--aeron-dir "$runtime/aeron" --startup-timeout-ms 10000 --timeout-ms 5000)
-commit=$(git -C "$root" describe --always --dirty --abbrev=40 2>/dev/null || echo unknown)
 # Identity of uncommitted tracked changes; untracked files are not included.
-if git -C "$root" diff --quiet HEAD 2>/dev/null; then
-  commit_diff=clean
-else
-  commit_diff=$(git -C "$root" diff HEAD 2>/dev/null | sha256sum | cut -d' ' -f1)
+# clean: no diff; a SHA-256: a diff; unknown: no usable Git metadata (for example
+# a source archive without .git, or one unpacked inside another repository).
+commit=unknown commit_diff=unknown
+if [[ $(git -C "$root" rev-parse --show-toplevel 2>/dev/null) == "$(cd "$root" && pwd -P)" ]]; then
+  commit=$(git -C "$root" describe --always --dirty --abbrev=40 2>/dev/null || echo unknown)
+  # git diff --quiet exits 0 when clean, 1 when there are differences, and
+  # anything else on error; only a diff that was read completely is hashed.
+  diff_status=0
+  git -C "$root" diff --quiet HEAD 2>/dev/null || diff_status=$?
+  if ((diff_status == 0)); then
+    commit_diff=clean
+  elif ((diff_status == 1)) && git -C "$root" diff HEAD >"$runtime/commit.diff" 2>/dev/null; then
+    commit_diff=$(sha256sum <"$runtime/commit.diff" | cut -d' ' -f1)
+  fi
 fi
 
 value() { sed -n "s/^$2=//p" "$1"; }

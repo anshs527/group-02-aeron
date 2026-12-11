@@ -96,6 +96,16 @@ struct Latencies {
     LatencyHistogram all_response() const;
     LatencyHistogram all_service() const;
 };
+// Lower bounds on how long the missing measurement answers were watched for, per
+// latency clock (docs/workload.md section 8.2). A timed-out command was watched
+// until the earlier of its response deadline (published + responseTimeoutMs) and
+// drain end, so its answer, if any, took at least that long minus its send time
+// (service) or its scheduled time (response). Each starts at responseTimeoutMs,
+// the bound used for failed and unsent commands, and only ever decreases.
+struct CensoringBounds {
+    Nanos response;
+    Nanos service;
+};
 // Reject reasons are 1..12 (protocol.md section 7); index 0 counts unknown values.
 inline constexpr std::size_t reject_reason_slots = 13;
 
@@ -140,6 +150,7 @@ class Runner {
     }
     Counters total() const;
     const Latencies& latencies() const { return latencies_; }
+    const CensoringBounds& censoring_bounds() const { return censoring_; }
     // On-time rejects of the phase by RejectReason value; they sum to `rejected`.
     const std::array<std::uint64_t, reject_reason_slots>& reject_reasons(Phase phase) const {
         return reject_reasons_[static_cast<std::size_t>(phase)];
@@ -185,6 +196,7 @@ class Runner {
     void index(std::size_t position);
     std::size_t* find(std::uint32_t client, std::uint64_t client_order_id);
     void answer(std::size_t position, State outcome, Nanos now, RejectReason reason = {});
+    void censor(std::size_t position);
     Nanos drain_end() const;
     Nanos cleanup_end() const;
 
@@ -194,6 +206,7 @@ class Runner {
     std::unordered_map<Key, std::size_t, KeyHash> index_;
     std::array<Counters, phase_count> counters_{};
     Latencies latencies_;
+    CensoringBounds censoring_{};
     std::array<std::array<std::uint64_t, reject_reason_slots>, phase_count> reject_reasons_{};
     std::array<std::uint64_t, 3> next_client_order_id_{};
     TimePoint start_{};

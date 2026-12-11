@@ -186,7 +186,7 @@ Every scenario also checks the section 8 outputs:
 Scenario-specific checks:
 - `steady` and `burst`: every scheduled measurement command is a sample.
 - `repeat`: both runs have the same per-outcome sample counts and histogram settings.
-- `overload`: there are fewer `service` samples than sends, because timeouts are excluded; `sendLag.max` is at least 1 ms; and each `p99.all` is `unobserved` or within the timeout.
+- `overload`: there are fewer `service` samples than sends, because timeouts are excluded; `sendLag.max` is at least 1 ms; and each `p99.all` is `unobserved` or within the timeout (and so within the censoring bound, which never exceeds it).
 
 ## 7. Limits
 
@@ -270,10 +270,25 @@ also counted by reason as `<phase>.rejected.<reason>`. `response.all` and
   answered: `measurement.scheduled` for `response.all` and `measurement.sent`
   for `service.all`. It counts the unanswered commands as slower than every
   sample. It is printed only when it is provably right: the rank must fall among
-  the recorded samples, and while some commands are unanswered the value must
-  be at most `responseTimeoutMs`. Otherwise it prints `unobserved`. No
+  the recorded samples, and while some commands are unanswered the HdrHistogram
+  bucket's upper bound at that rank must be at most the **censoring bound**
+  `latency.<name>.censorBoundNs`. Otherwise it prints `unobserved`. No
   percentile is reported for a value that was not observed. An empty histogram
   reports `none`.
+- **Censoring bound.** It is the shortest time any missing answer is known to
+  have taken on that clock, so a reported bucket ranks ahead of every missing
+  command. A sent command times out at the earlier of its response deadline
+  (`published + responseTimeoutMs`) and drain end (`warmupMs + measureMs +
+  drainMs`), the thresholds `tick()` and `answer()` apply. Its missing answer
+  therefore took at least that deadline minus the published time on the
+  `service` clock, or minus the scheduled time on the `response` clock. The
+  `Runner` keeps the minimum of these per clock as commands time out
+  (`Runner::censoring_bounds()`, two integer `min`s, no allocation). Each bound
+  starts at `responseTimeoutMs`, which is still the bound used for send failures
+  and unsent commands, so their treatment is unchanged. Example: with
+  `responseTimeoutMs=10`, a command sent 1 ms before drain end is timed out
+  after 1 ms. Its answer could have taken 2 ms, so a recorded 5 ms answer at the
+  `p50.all` rank is reported as `unobserved`, not as 5 ms.
 
 ### 8.3 Output files
 
@@ -301,14 +316,14 @@ Format 2 adds these fields to the format 1 fields of section 5:
 | --- | --- |
 | Definition | `latency.unit=ns`, `latency.clock`, `latency.origin=runStart`, `latency.phase=measurement`, `latency.sampleCompletes`, `latency.excluded`, `latency.correction=none` |
 | Histogram settings | `histogram.lowestNs=1`, `histogram.highestNs=3600000000000`, `histogram.significantDigits=3` |
-| Per histogram | `latency.<name>.{count,overflow,overflowMaxNs,min,mean,p50,p95,p99,p999,max}`; for `response.all` and `service.all` also `.denominator` and `.{p50,p95,p99}.all` |
+| Per histogram | `latency.<name>.{count,overflow,overflowMaxNs,min,mean,p50,p95,p99,p999,max}`; for `response.all` and `service.all` also `.denominator`, `.censorBoundNs` (section 8.2) and `.{p50,p95,p99}.all` |
 | Throughput | `offeredRate`, `achievedSendRate`, `measurementWallNs` (first measurement send to last on-time measurement answer), `achievedAnswerRate` |
 | Errors | all section 4 counters per phase, and `<phase>.rejected.<reason>` |
 | Seed, warm-up, workload | `spec.*` (seed, warmupMs, measureMs, rates, timeouts, ...), `planDigest`, `responseDigest` |
 | Run class | `runClass=functional-validation` for Debug, sanitizer or CI (`CI`/`GITHUB_ACTIONS` set) builds; `runClass=uncontrolled-release` otherwise; `runClassNote` |
 | Build and dependencies | `build.{type,sanitizers,compiler,cmakeVersion}`, `dependency.{aeron,googletest,hdrHistogram,sbe,java}` from a header CMake generates in the build tree |
 | Client configuration | `client.{a,b}.{commandChannel,eventChannel,commandStream,eventStream}`, `client.startupTimeoutMs`, `client.drainCap`, `client.threads=1`, `client.idle=yield` |
-| Commit | `commit` (the launcher passes `git describe --always --dirty --abbrev=40`), `commitDiffSha256` (SHA-256 of `git diff HEAD`, or `clean`; untracked files are not covered) |
+| Commit | `commit` (the launcher passes `git describe --always --dirty --abbrev=40`), `commitDiffSha256` (SHA-256 of `git diff HEAD`, or `clean`; untracked files are not covered). Both are `unknown` when `$root` is not the top of a Git work tree, for example a `git archive` extract; a Git error while reading the diff also gives `unknown` |
 | Host | `host`, `os.kernel`, `os.machine`, `os.pretty`, `cpu.model`, `cpu.logical`, `cpu.affinity`, `cpu.governor` (`unavailable` where sysfs lacks it, e.g. WSL2), `mem.total`, `startedAtUnixNs` |
 
 The metadata records the environment but does not control it. Pinning,
@@ -357,8 +372,9 @@ not set by this tool.
   - While a send blocks, the loop does not poll, so answers wait in the Aeron
     subscription and are timestamped late. This delay is part of both RTTs.
   - Timed-out commands are censored rather than sampled. Their true latency is
-    known only to be above `responseTimeoutMs`, which is why `pNN.all` can be
-    `unobserved`.
+    known only to be above the time they were watched for (section 8.2), which
+    can be less than `responseTimeoutMs` near drain end. This is why `pNN.all`
+    can be `unobserved`.
   - Unsent commands and send failures have no latency at all. They appear only
     in the counters and the `pNN.all` denominator.
   - Answers are read in route order, at most 64 events per route per iteration.
