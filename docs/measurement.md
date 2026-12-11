@@ -43,12 +43,20 @@ Every later experiment must record:
 - Histogram range, resolution/significant digits, overflow/underflow counts,
   sample count, aggregation method and units. No unobserved percentile values.
 
-Current output implements only the count and basic RTT statistics; it does not
-yet produce that complete experiment record. The driver uses shared threads and
+The Ping/Pong smoke test still reports only count and basic RTT statistics. The
+open-loop workload trader (issue #23, [workload.md section 8](workload.md#8-latency-histograms-issue-23))
+records HdrHistogram distributions from the schedule and from the actual send,
+saves raw histograms, censored percentiles, error accounting and most of the
+metadata above (commit and diff identity, dependency pins, build type, client
+configuration, host CPU/memory/kernel). It records the environment but does not
+control it. Repeated controlled trials, NIC/NUMA/power details and baseline
+comparisons remain experiment-runner work (roadmap task 9). Its results so far
+are functional validation, not benchmarks. The driver uses shared threads and
 small terms to keep the correctness test lightweight. Ping/pong yield when idle,
 and the transport adapter checks an error mutex. These are functional choices,
-not a tuned trading hot path. HdrHistogram is a concrete next measurement task,
-including tests that values outside its range cannot disappear silently.
+not a tuned trading hot path. HdrHistogram is integrated for the workload trader,
+and tests prove that values outside its range are counted as overflow and fail
+the run instead of disappearing.
 
 Shared GitHub Actions runners verify builds, memory safety in our code, protocol
 correctness and functional IPC. They do not establish performance claims. There

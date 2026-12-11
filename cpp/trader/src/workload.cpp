@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <charconv>
+#include <cstdio>
 #include <limits>
 #include <map>
 #include <sstream>
@@ -151,6 +152,29 @@ class Fields {
 };
 } // namespace
 
+const char* outcome_name(Outcome outcome) {
+    switch (outcome) {
+    case Outcome::accepted: return "accepted";
+    case Outcome::cancelled: return "cancelled";
+    case Outcome::rejected: return "rejected";
+    }
+    return "unknown";
+}
+
+LatencyHistogram Latencies::all_response() const {
+    LatencyHistogram all;
+    for (const auto& h : response)
+        all.add(h);
+    return all;
+}
+
+LatencyHistogram Latencies::all_service() const {
+    LatencyHistogram all;
+    for (const auto& h : service)
+        all.add(h);
+    return all;
+}
+
 const char* phase_name(Phase phase) {
     switch (phase) {
     case Phase::warmup: return "warmup";
@@ -296,6 +320,7 @@ std::size_t Runner::KeyHash::operator()(const Key& key) const noexcept {
 
 Runner::Runner(Spec spec, Plan plan)
     : spec_(std::move(spec)), plan_(std::move(plan)), response_digest_(fnv_offset) {
+    censoring_.response = censoring_.service = spec_.response_timeout_ms * ns_per_ms;
     if (plan_.commands.empty())
         throw std::invalid_argument("workload: empty plan");
     planned_ = plan_.commands.size();
@@ -375,10 +400,17 @@ Runner::TimePoint Runner::send_deadline(TimePoint now) const {
     return std::min(now + std::chrono::milliseconds(spec_.send_timeout_ms), phase_end);
 }
 
-void Runner::mark_sent(TimePoint now) {
+void Runner::mark_sent(TimePoint attempt_time, TimePoint now) {
     if (next_ >= plan_.commands.size() || records_[next_].state != State::planned)
         throw std::logic_error("workload: no command to mark sent");
     const auto at = elapsed(now);
+    if (phase_of(next_) == Phase::measurement) {
+        // Allocation-free: the histograms were sized in the constructor.
+        const auto attempt = elapsed(attempt_time);
+        const auto planned_at = plan_.commands[next_].scheduled;
+        latencies_.send_lag.record(attempt > planned_at ? attempt - planned_at : 0);
+        latencies_.offer.record(at > attempt ? at - attempt : 0);
+    }
     auto& record = records_[next_];
     record.state = State::sent;
     record.sent_at = at;
@@ -422,6 +454,7 @@ void Runner::tick(TimePoint now) {
             at - record.sent_at <= timeout)
             break;
         record.state = State::timed_out;
+        censor(timeout_cursor_);
         auto& c = counters_for(timeout_cursor_);
         --c.outstanding;
         ++c.timed_out;
@@ -436,7 +469,7 @@ void Runner::tick(TimePoint now) {
     }
 }
 
-void Runner::answer(std::size_t position, State outcome, Nanos at) {
+void Runner::answer(std::size_t position, State outcome, Nanos at, RejectReason reason) {
     auto& record = records_[position];
     auto& c = counters_for(position);
     const bool cleanup = phase_of(position) == Phase::cleanup;
@@ -450,6 +483,7 @@ void Runner::answer(std::size_t position, State outcome, Nanos at) {
         (at - record.sent_at > spec_.response_timeout_ms * ns_per_ms ||
          (cleanup ? at > cleanup_end() : at >= drain_end()))) {
         record.state = State::timed_out;
+        censor(position);
         record.answered_late = true;
         --c.outstanding;
         ++c.timed_out;
@@ -469,6 +503,22 @@ void Runner::answer(std::size_t position, State outcome, Nanos at) {
         ++c.responses;
         c.response_sum_ns += response;
         c.response_max_ns = std::max(c.response_max_ns, response);
+        c.last_answer_ns = std::max(c.last_answer_ns, at);
+        const auto phase = static_cast<std::size_t>(phase_of(position));
+        if (outcome == State::rejected) {
+            const auto slot = static_cast<std::size_t>(reason);
+            ++reject_reasons_[phase][slot < reject_reason_slots ? slot : 0];
+        }
+        // The one place a latency sample is recorded: an on-time terminal answer.
+        if (phase_of(position) == Phase::measurement) {
+            const auto kind =
+                static_cast<std::size_t>(outcome == State::accepted    ? Outcome::accepted
+                                         : outcome == State::cancelled ? Outcome::cancelled
+                                                                       : Outcome::rejected);
+            const auto scheduled = plan_.commands[position].scheduled;
+            latencies_.response[kind].record(at > scheduled ? at - scheduled : 0);
+            latencies_.service[kind].record(response);
+        }
     } else if (record.state == State::timed_out && !record.answered_late) {
         record.answered_late = true;
         ++c.late_responses;
@@ -481,6 +531,20 @@ void Runner::answer(std::size_t position, State outcome, Nanos at) {
                   ? " that was never sent"
                   : " that was already answered"));
     }
+}
+
+// A sent measurement command just timed out: it was watched until the earlier of
+// its response deadline and drain end, the same thresholds tick() and answer()
+// apply. Integer arithmetic only, so the measured loop stays allocation-free.
+void Runner::censor(std::size_t position) {
+    if (phase_of(position) != Phase::measurement)
+        return;
+    const auto sent_at = records_[position].sent_at;
+    const auto deadline = std::min(sent_at + spec_.response_timeout_ms * ns_per_ms, drain_end());
+    const auto scheduled = plan_.commands[position].scheduled;
+    censoring_.service = std::min(censoring_.service, deadline > sent_at ? deadline - sent_at : 0);
+    censoring_.response =
+        std::min(censoring_.response, deadline > scheduled ? deadline - scheduled : 0);
 }
 
 void Runner::on_event(std::uint32_t recipient, const OrderEvent& event, TimePoint now) {
@@ -535,7 +599,7 @@ void Runner::on_event(std::uint32_t recipient, const OrderEvent& event, TimePoin
                  "; its order may still rest");
             return;
         }
-        answer(*p, State::rejected, at);
+        answer(*p, State::rejected, at, e->reason);
     } else if (const auto* e = std::get_if<OrderCancelled>(&event)) {
         if (auto* p = lookup(e->cancel_client_order_id, false)) {
             const auto& request = std::get<CancelOrder>(plan_.commands[*p].command);
@@ -702,7 +766,34 @@ std::string Runner::check_invariants() const {
             out << name << ": lateResponses > timedOut; ";
         if (c.responses != c.accepted + c.cancelled + c.rejected)
             out << name << ": responses != accepted + cancelled + rejected; ";
+        std::uint64_t reasons = 0;
+        for (const auto n : reject_reasons_[p])
+            reasons += n;
+        if (reasons != c.rejected)
+            out << name << ": reject reasons != rejected; ";
     }
+    // Every on-time measurement answer is one sample of its outcome; every
+    // measurement send is one send-lag and one offer sample. Overflow is counted
+    // with the samples, so nothing disappears, but it still fails the run.
+    const auto& m = counters_[static_cast<std::size_t>(Phase::measurement)];
+    const std::array<std::uint64_t, outcome_count> answered{m.accepted, m.cancelled, m.rejected};
+    bool overflow = latencies_.send_lag.overflow() + latencies_.offer.overflow() != 0;
+    for (std::size_t o = 0; o < outcome_count; ++o) {
+        const auto* name = outcome_name(static_cast<Outcome>(o));
+        const auto& response = latencies_.response[o];
+        const auto& service = latencies_.service[o];
+        if (response.count() + response.overflow() != answered[o])
+            out << "measurement: response." << name << " samples != " << name << "; ";
+        if (service.count() + service.overflow() != answered[o])
+            out << "measurement: service." << name << " samples != " << name << "; ";
+        overflow = overflow || response.overflow() + service.overflow() != 0;
+    }
+    if (latencies_.send_lag.count() + latencies_.send_lag.overflow() != m.sent)
+        out << "measurement: sendLag samples != sent; ";
+    if (latencies_.offer.count() + latencies_.offer.overflow() != m.sent)
+        out << "measurement: offer samples != sent; ";
+    if (overflow)
+        out << "measurement: latency above histogram.highestNs (overflow); ";
     return out.str();
 }
 
@@ -729,11 +820,61 @@ void put_counters(std::ostream& out, const std::string& prefix, const Counters& 
 }
 } // namespace
 
+namespace {
+const char* reject_reason_name(std::size_t slot) {
+    static constexpr std::array<const char*, reject_reason_slots> names{
+        "unknownValue",           "malformedMessage", "unsupportedVersion", "unknownClient",
+        "unknownSymbol",          "invalidSide",      "invalidPrice",       "invalidQuantity",
+        "duplicateClientOrderId", "unknownOrder",     "orderAlreadyDone",   "throttled",
+        "internalError"};
+    return names[slot];
+}
+
+std::string value_or_none(const LatencyHistogram& h,
+                          std::uint64_t (LatencyHistogram::*get)() const) {
+    return h.count() == 0 ? std::string("none") : std::to_string((h.*get)());
+}
+
+// Distribution statistics in ns. An empty histogram reports `none`, never 0.
+void put_histogram(std::ostream& out, const std::string& name, const LatencyHistogram& h) {
+    const auto prefix = "latency." + name + ".";
+    out << prefix << "count=" << h.count() << '\n'
+        << prefix << "overflow=" << h.overflow() << '\n'
+        << prefix << "overflowMaxNs=" << h.overflow_max() << '\n'
+        << prefix << "min=" << value_or_none(h, &LatencyHistogram::min) << '\n';
+    if (h.count() == 0) {
+        out << prefix << "mean=none\n";
+    } else {
+        out << prefix << "mean=" << static_cast<std::uint64_t>(h.mean() + 0.5) << '\n';
+    }
+    for (const auto& [label, q] : {std::pair{"p50", p50}, std::pair{"p95", p95},
+                                   std::pair{"p99", p99}, std::pair{"p999", p999}})
+        out << prefix << label << '='
+            << (h.count() == 0 ? std::string("none") : std::to_string(h.percentile(q))) << '\n';
+    out << prefix << "max=" << value_or_none(h, &LatencyHistogram::max) << '\n';
+}
+
+// Percentiles over every command that should have had an answer, counting the
+// unanswered ones as worse than any recorded sample (docs/workload.md 8.2).
+void put_censored(std::ostream& out, const std::string& name, const LatencyHistogram& h,
+                  std::uint64_t denominator, std::uint64_t bound) {
+    const auto prefix = "latency." + name + ".";
+    out << prefix << "denominator=" << denominator << '\n'
+        << prefix << "censorBoundNs=" << bound << '\n';
+    for (const auto& [label, q] :
+         {std::pair{"p50", p50}, std::pair{"p95", p95}, std::pair{"p99", p99}}) {
+        const auto value = h.censored_percentile(q, denominator, bound);
+        out << prefix << label << ".all=" << (value ? std::to_string(*value) : "unobserved")
+            << '\n';
+    }
+}
+} // namespace
+
 std::string metadata(const Runner& runner, const std::vector<std::string>& extra) {
     std::ostringstream out;
-    out << "# Workload run metadata (docs/workload.md section 5). Times are nanoseconds\n"
+    out << "# Workload run metadata (docs/workload.md sections 5 and 8). Times are nanoseconds\n"
            "# from the run start on the trader's steady clock; rates are commands per second.\n"
-        << "format=1\n";
+        << "format=2\n";
     std::istringstream spec(canonical(runner.spec()));
     std::string line;
     while (std::getline(spec, line))
@@ -746,16 +887,93 @@ std::string metadata(const Runner& runner, const std::vector<std::string>& extra
     const auto span = measured.last_send_ns - measured.first_send_ns;
     out << "achievedSendRate="
         << (measured.sent > 1 && span > 0 ? (measured.sent - 1) * ns_per_s / span : 0) << '\n';
+    const auto wall = measured.responses > 0 && measured.last_answer_ns > measured.first_send_ns
+                          ? measured.last_answer_ns - measured.first_send_ns
+                          : 0;
+    out << "measurementWallNs=" << wall << '\n'
+        << "achievedAnswerRate=" << (wall > 0 ? measured.responses * ns_per_s / wall : 0) << '\n';
     for (std::size_t p = 0; p < phase_count; ++p)
         put_counters(out, std::string(phase_name(static_cast<Phase>(p))) + ".",
                      runner.counters(static_cast<Phase>(p)));
     put_counters(out, "total.", runner.total());
+    for (std::size_t p = 0; p < phase_count; ++p) {
+        const auto& reasons = runner.reject_reasons(static_cast<Phase>(p));
+        for (std::size_t r = 0; r < reject_reason_slots; ++r)
+            if (reasons[r] != 0)
+                out << phase_name(static_cast<Phase>(p)) << ".rejected." << reject_reason_name(r)
+                    << '=' << reasons[r] << '\n';
+    }
+    const auto& l = runner.latencies();
+    out << "latency.unit=ns\n"
+           "latency.clock=steady_clock(CLOCK_MONOTONIC)\n"
+           "latency.origin=runStart\n"
+           "latency.phase=measurement\n"
+           "latency.sampleCompletes=OrderAccepted|OrderCancelled|OrderRejected within "
+           "responseTimeoutMs\n"
+           "latency.excluded=timedOut,lateResponses,sendFailed,unsent,warmup,cleanup\n"
+           "latency.correction=none\n"
+        << "histogram.lowestNs=" << LatencyHistogram::default_lowest_ns << '\n'
+        << "histogram.highestNs=" << LatencyHistogram::default_highest_ns << '\n'
+        << "histogram.significantDigits=" << LatencyHistogram::default_significant_digits << '\n';
+    // A numeric .all percentile must be no worse than every missing answer: use
+    // the shortest time any missing command was actually watched on each clock.
+    const auto& bounds = runner.censoring_bounds();
+    const auto response_all = l.all_response();
+    const auto service_all = l.all_service();
+    put_histogram(out, "response.all", response_all);
+    put_censored(out, "response.all", response_all, measured.scheduled, bounds.response);
+    put_histogram(out, "service.all", service_all);
+    put_censored(out, "service.all", service_all, measured.sent, bounds.service);
+    for (std::size_t o = 0; o < outcome_count; ++o) {
+        const std::string name = outcome_name(static_cast<Outcome>(o));
+        put_histogram(out, "response." + name, l.response[o]);
+        put_histogram(out, "service." + name, l.service[o]);
+    }
+    put_histogram(out, "sendLag", l.send_lag);
+    put_histogram(out, "offer", l.offer);
     const auto invariants = runner.check_invariants();
     out << "invariants=" << (invariants.empty() ? "ok" : invariants) << '\n';
     out << "diagnostic=" << (runner.failed() ? runner.diagnostic() : "none") << '\n';
     for (const auto& line_text : extra)
         out << line_text << '\n';
     return out.str();
+}
+
+void write_histograms(const Runner& runner, const std::string& directory) {
+    const auto& l = runner.latencies();
+    std::vector<std::pair<std::string, const LatencyHistogram*>> all;
+    const auto response_all = l.all_response();
+    const auto service_all = l.all_service();
+    all.emplace_back("response.all", &response_all);
+    all.emplace_back("service.all", &service_all);
+    for (std::size_t o = 0; o < outcome_count; ++o) {
+        const std::string name = outcome_name(static_cast<Outcome>(o));
+        all.emplace_back("response." + name, &l.response[o]);
+        all.emplace_back("service." + name, &l.service[o]);
+    }
+    all.emplace_back("sendLag", &l.send_lag);
+    all.emplace_back("offer", &l.offer);
+    std::ostringstream raw;
+    raw << "# Raw latency histograms (docs/workload.md section 8.3): one block per histogram,\n"
+           "# '<lowestEquivalentValueNs> <count>' per non-empty bucket. Measurement phase only.\n";
+    for (const auto& [name, h] : all) {
+        h->write_raw(raw, name);
+        const auto path = directory + "/" + name + ".hgrm";
+        std::FILE* file = std::fopen(path.c_str(), "w");
+        if (!file)
+            throw std::runtime_error("cannot open " + path);
+        const bool written = h->write_percentiles(file);
+        if (std::fclose(file) != 0 || !written)
+            throw std::runtime_error("cannot write " + path);
+    }
+    const auto path = directory + "/histograms.txt";
+    std::FILE* file = std::fopen(path.c_str(), "w");
+    if (!file)
+        throw std::runtime_error("cannot open " + path);
+    const auto text = raw.str();
+    const bool written = std::fwrite(text.data(), 1, text.size(), file) == text.size();
+    if (std::fclose(file) != 0 || !written)
+        throw std::runtime_error("cannot write " + path);
 }
 
 std::string summary(const Runner& runner) {
@@ -772,6 +990,19 @@ std::string summary(const Runner& runner) {
     for (std::size_t p = 0; p < phase_count; ++p)
         line(phase_name(static_cast<Phase>(p)), runner.counters(static_cast<Phase>(p)));
     line("total", runner.total());
+    const auto& l = runner.latencies();
+    const auto latency = [&](const std::string& name, const LatencyHistogram& h) {
+        out << "WORKLOAD latency=" << name << " unit=ns count=" << h.count()
+            << " overflow=" << h.overflow();
+        if (h.count() != 0)
+            out << " p50=" << h.percentile(p50) << " p95=" << h.percentile(p95)
+                << " p99=" << h.percentile(p99) << " max=" << h.max();
+        out << '\n';
+    };
+    latency("response.all", l.all_response());
+    latency("service.all", l.all_service());
+    latency("sendLag", l.send_lag);
+    latency("offer", l.offer);
     return out.str();
 }
 } // namespace hft::workload

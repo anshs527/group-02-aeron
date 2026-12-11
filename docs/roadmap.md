@@ -67,4 +67,9 @@ reference-runtime validation, resolve remaining protocol/matching review and
 acceptance gaps, then implement the production market-data consumer and recovery
 workflow.
 
+Task 6 status: the open-loop workload (issue #22) and its HdrHistogram latency
+recording (issue #23, workload.md section 8) are implemented. A controlled
+baseline on dedicated hardware has not been established; existing runs are
+functional validation only.
+
 Pending non-feature decision: team license selection before publication.

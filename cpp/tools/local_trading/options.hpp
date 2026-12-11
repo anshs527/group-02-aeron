@@ -23,6 +23,9 @@ struct Options {
     // Open-loop workload trader (issue #22): spec file, metadata output, and a
     // free-form commit label copied into the metadata.
     std::string workload, metadata_out, commit;
+    // Issue #23: directory for metadata.txt, histograms.txt and *.hgrm files, and
+    // the SHA-256 of `git diff HEAD` (or "clean") copied into the metadata.
+    std::string results_dir, commit_diff;
     std::string md_session_state;
     std::int32_t md_incremental_stream = 3001, md_snapshot_stream = 3002;
     std::chrono::milliseconds md_snapshot_interval{1000};
@@ -97,6 +100,10 @@ inline Options options(int argc, char** argv, bool trader) {
             result.metadata_out = value;
         else if (key == "--commit" && trader)
             result.commit = value;
+        else if (key == "--results-dir" && trader)
+            result.results_dir = value;
+        else if (key == "--commit-diff" && trader)
+            result.commit_diff = value;
         else if (key == "--a-command-channel")
             result.a.command_channel = value;
         else if (key == "--a-event-channel")
@@ -146,8 +153,13 @@ inline Options options(int argc, char** argv, bool trader) {
             "absolute --aeron-dir and exactly one trader --fixture or --workload required");
     if (!result.workload.empty() && result.stop_after_step != 0)
         throw std::invalid_argument("--stop-after-step applies to --fixture only");
-    if ((!result.metadata_out.empty() || !result.commit.empty()) && result.workload.empty())
-        throw std::invalid_argument("--metadata-out and --commit require --workload");
+    if ((!result.metadata_out.empty() || !result.commit.empty() || !result.results_dir.empty() ||
+         !result.commit_diff.empty()) &&
+        result.workload.empty())
+        throw std::invalid_argument(
+            "--metadata-out, --results-dir, --commit and --commit-diff require --workload");
+    if (!result.results_dir.empty() && result.results_dir.front() != '/')
+        throw std::invalid_argument("--results-dir must be absolute");
     const auto channels = {result.a.command_channel, result.a.event_channel,
                            result.b.command_channel, result.b.event_channel};
     if (std::ranges::any_of(channels, [](const auto& channel) { return channel != "aeron:ipc"; }) &&

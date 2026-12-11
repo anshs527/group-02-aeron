@@ -6,6 +6,7 @@
 
 #include <array>
 #include <deque>
+#include <filesystem>
 #include <fstream>
 #include <map>
 #include <sstream>
@@ -270,6 +271,14 @@ TEST(WorkloadRunner, FullPlanThroughGatewayAndBookReconcilesAndEndsEmpty) {
     EXPECT_EQ(m.timed_out + m.send_failed + m.unsent + m.late_sends, 0U);
     EXPECT_EQ(runner.counters(Phase::warmup).scheduled, 100U);
     EXPECT_EQ(m.scheduled, 500U);
+    // Issue #23: one latency sample per on-time measurement answer, per outcome.
+    const auto& l = runner.latencies();
+    EXPECT_EQ(l.response[0].count(), m.accepted);
+    EXPECT_EQ(l.response[1].count(), m.cancelled);
+    EXPECT_EQ(l.response[2].count(), m.rejected);
+    EXPECT_EQ(l.all_service().count(), m.responses);
+    EXPECT_EQ(l.all_response().count(), m.scheduled) << "nothing timed out here";
+    EXPECT_EQ(l.send_lag.count(), m.sent);
     runner.begin_cleanup(at(now));
     const auto cleanup_count = runner.counters(Phase::cleanup).scheduled;
     EXPECT_EQ(cleanup_count, loop.sink.book.live_order_count());
@@ -684,10 +693,190 @@ TEST(WorkloadRunner, MetadataRecordsSpecDigestsAndCounters) {
     const auto s = file_spec("repeat.txt");
     Runner runner(s, hft::workload::generate(s));
     const auto text = hft::workload::metadata(runner, {"commit=abc"});
-    for (const auto* key :
-         {"format=1\n", "spec.seed=4242\n", "spec.clients=1\n", "planDigest=", "offeredRate=300\n",
-          "measurement.scheduled=150\n", "warmup.scheduled=30\n", "total.sendFailed=0\n",
-          "invariants=ok\n", "diagnostic=none\n", "commit=abc\n"})
+    for (const auto* key : {"format=2\n",
+                            "spec.seed=4242\n",
+                            "spec.clients=1\n",
+                            "planDigest=",
+                            "offeredRate=300\n",
+                            "measurement.scheduled=150\n",
+                            "warmup.scheduled=30\n",
+                            "total.sendFailed=0\n",
+                            "invariants=ok\n",
+                            "diagnostic=none\n",
+                            "commit=abc\n",
+                            "latency.unit=ns\n",
+                            "latency.clock=steady_clock(CLOCK_MONOTONIC)\n",
+                            "histogram.lowestNs=1\n",
+                            "histogram.highestNs=3600000000000\n",
+                            "histogram.significantDigits=3\n",
+                            "latency.response.all.count=0\n",
+                            "latency.response.all.p50=none\n",
+                            "latency.response.all.denominator=150\n",
+                            "latency.response.all.p99.all=unobserved\n",
+                            "latency.service.all.denominator=0\n",
+                            "latency.sendLag.overflow=0\n",
+                            "measurementWallNs=0\n",
+                            "achievedAnswerRate=0\n"})
         EXPECT_NE(text.find(key), std::string::npos) << key;
+}
+
+// Issue #23: which answers become latency samples, and of what.
+TEST(WorkloadLatency, OnlyOnTimeMeasurementAnswersAreSamples) {
+    Runner runner(spec(), small_plan());
+    runner.start(t0);
+    // Command 1: attempt on schedule, published 1 ms later, answered at 3 ms.
+    runner.mark_sent(at(0), at(1 * ms));
+    runner.on_event(1, accepted(1, 1), at(3 * ms));
+    // Command 2: attempt 2 ms late; never answered on time.
+    ASSERT_NE(runner.due(at(12 * ms)), nullptr);
+    runner.mark_sent(at(12 * ms), at(12 * ms));
+    runner.tick(at(23 * ms));
+    runner.on_event(1, accepted(2, 2), at(24 * ms)); // late answer: no sample
+    // Command 3: the cancel, rejected UnknownOrder 1 ms after its send.
+    ASSERT_NE(runner.due(at(24 * ms)), nullptr);
+    runner.mark_sent(at(24 * ms), at(24 * ms));
+    runner.on_event(1,
+                    hft::OrderRejected{1, 3, 1, hft::RequestType::cancel_order,
+                                       hft::RejectReason::unknown_order},
+                    at(25 * ms));
+    ASSERT_FALSE(runner.failed()) << runner.diagnostic();
+    const auto& l = runner.latencies();
+    const auto& c = runner.counters(Phase::measurement);
+    EXPECT_EQ(c.timed_out, 1U);
+    EXPECT_EQ(c.late_responses, 1U);
+    ASSERT_EQ(l.service[0].count(), 1U) << "the timed-out accept is not a sample";
+    EXPECT_TRUE(l.service[0].equivalent(l.service[0].min(), 2 * ms)) << "published -> answer";
+    EXPECT_TRUE(l.response[0].equivalent(l.response[0].min(), 3 * ms)) << "scheduled -> answer";
+    EXPECT_EQ(l.service[1].count(), 0U);
+    ASSERT_EQ(l.service[2].count(), 1U) << "rejects are answers, in their own histogram";
+    EXPECT_TRUE(l.service[2].equivalent(l.service[2].min(), 1 * ms));
+    EXPECT_TRUE(l.response[2].equivalent(l.response[2].min(), 5 * ms));
+    EXPECT_EQ(runner.reject_reasons(Phase::measurement)[9], 1U) << "UnknownOrder";
+    EXPECT_EQ(l.send_lag.count(), 3U);
+    EXPECT_TRUE(l.send_lag.equivalent(l.send_lag.max(), 4 * ms)) << "the cancel: 24 - 20 ms";
+    EXPECT_EQ(l.offer.count(), 3U);
+    EXPECT_TRUE(l.offer.equivalent(l.offer.max(), 1 * ms));
+    EXPECT_EQ(runner.check_invariants(), "");
+    // Censored percentiles over the 3 sent: p50 is the 2nd sample; p99 falls on
+    // the timed-out command, so it is unobserved.
+    const auto all = l.all_service();
+    EXPECT_EQ(all.censored_percentile(hft::p50, 3, 10 * ms),
+              all.percentile(hft::Quantile{100'000}));
+    EXPECT_FALSE(all.censored_percentile(hft::p99, 3, 10 * ms).has_value());
+    const auto text = hft::workload::metadata(runner, {});
+    EXPECT_NE(text.find("latency.service.all.p99.all=unobserved\n"), std::string::npos);
+    EXPECT_NE(text.find("measurement.rejected.unknownOrder=1\n"), std::string::npos);
+    EXPECT_NE(text.find("latency.service.all.count=2\n"), std::string::npos);
+}
+
+TEST(WorkloadLatency, SendFailuresUnsentWarmupAndCleanupAreNotSamples) {
+    auto plan = small_plan();
+    plan.commands[0].phase = Phase::warmup;
+    Runner runner(spec(), plan);
+    runner.start(t0);
+    runner.mark_sent(at(0));
+    runner.on_event(1, accepted(1, 1), at(1 * ms)); // warm-up answer
+    ASSERT_NE(runner.due(at(10 * ms)), nullptr);
+    runner.mark_send_failed(at(15 * ms), true);
+    runner.tick(at(150 * ms)); // the cancel becomes unsent
+    const auto& l = runner.latencies();
+    EXPECT_EQ(l.all_response().count(), 0U);
+    EXPECT_EQ(l.all_service().count(), 0U);
+    EXPECT_EQ(l.send_lag.count(), 0U) << "no measurement command was published";
+    runner.begin_cleanup(at(150 * ms));
+    ASSERT_NE(runner.due(at(150 * ms)), nullptr);
+    runner.mark_sent(at(151 * ms));
+    runner.on_event(1, hft::OrderCancelled{1, 4, 1, 1, 1, 5}, at(152 * ms));
+    EXPECT_TRUE(runner.cleanup_settled());
+    EXPECT_EQ(l.all_service().count(), 0U) << "cleanup is not measured";
+    EXPECT_EQ(l.send_lag.count(), 0U);
+    EXPECT_EQ(runner.check_invariants(), "");
+    const auto text = hft::workload::metadata(runner, {});
+    EXPECT_NE(text.find("latency.response.all.denominator=2\n"), std::string::npos);
+    EXPECT_NE(text.find("latency.response.all.p50.all=unobserved\n"), std::string::npos);
+}
+
+// PR #59 review: a command sent 1 ms before drain end is timed out after 1 ms,
+// not after the 10 ms response timeout. Its missing answer could have taken 2 ms,
+// so it may rank ahead of a recorded 5 ms answer: the 5 ms bucket must not be
+// reported as a known all-command percentile on either clock.
+TEST(WorkloadLatency, DrainLimitedTimeoutBoundsTheCensoredPercentiles) {
+    auto plan = small_plan();
+    plan.commands.resize(2);
+    plan.commands[1].scheduled = 149 * ms; // drain ends at 150 ms
+    Runner runner(spec(), plan);
+    runner.start(t0);
+    runner.mark_sent(at(0));
+    runner.on_event(1, accepted(1, 1), at(5 * ms)); // a 5 ms answer on both clocks
+    ASSERT_NE(runner.due(at(149 * ms)), nullptr);
+    runner.mark_sent(at(149 * ms));
+    runner.tick(at(150 * ms));
+    ASSERT_FALSE(runner.failed()) << runner.diagnostic();
+    const auto& c = runner.counters(Phase::measurement);
+    EXPECT_EQ(c.timed_out, 1U);
+    EXPECT_EQ(runner.check_invariants(), "");
+    const auto& l = runner.latencies();
+    ASSERT_EQ(l.all_service().count(), 1U);
+    EXPECT_TRUE(l.all_service().equivalent(l.all_service().min(), 5 * ms));
+    // Over 2 commands p50 is the 5 ms sample, which a 10 ms bound would admit.
+    ASSERT_TRUE(l.all_service().censored_percentile(hft::p50, 2, 10 * ms).has_value());
+    const auto text = hft::workload::metadata(runner, {});
+    EXPECT_NE(text.find("latency.service.all.denominator=2\n"), std::string::npos);
+    EXPECT_EQ(runner.censoring_bounds().service, 1 * ms);
+    EXPECT_EQ(runner.censoring_bounds().response, 1 * ms);
+    EXPECT_NE(text.find("latency.service.all.censorBoundNs=1000000\n"), std::string::npos);
+    EXPECT_NE(text.find("latency.service.all.p50.all=unobserved\n"), std::string::npos) << text;
+    EXPECT_NE(text.find("latency.response.all.p50.all=unobserved\n"), std::string::npos);
+    // The successful-sample distribution itself is unchanged.
+    EXPECT_NE(text.find("latency.service.all.count=1\n"), std::string::npos);
+    EXPECT_EQ(text.find("latency.service.all.p50=none\n"), std::string::npos);
+}
+
+TEST(WorkloadLatency, OverflowIsCountedAndFailsTheInvariants) {
+    auto plan = small_plan();
+    plan.commands.resize(1);
+    Runner runner(spec(), plan);
+    runner.start(t0);
+    // A send attempted more than an hour after its schedule: beyond the range.
+    const auto late = hft::LatencyHistogram::default_highest_ns + 1;
+    runner.mark_sent(at(late), at(late));
+    const auto& l = runner.latencies();
+    EXPECT_EQ(l.send_lag.count(), 0U);
+    EXPECT_EQ(l.send_lag.overflow(), 1U);
+    EXPECT_EQ(l.offer.count(), 1U);
+    EXPECT_NE(runner.check_invariants().find("overflow"), std::string::npos);
+    EXPECT_NE(hft::workload::metadata(runner, {}).find("latency.sendLag.overflow=1\n"),
+              std::string::npos);
+}
+
+TEST(WorkloadLatency, HistogramFilesRoundTrip) {
+    Runner runner(spec(), small_plan());
+    runner.start(t0);
+    runner.mark_sent(at(0), at(1 * ms));
+    runner.on_event(1, accepted(1, 1), at(3 * ms));
+    const auto dir = ::testing::TempDir() + "workload-histograms";
+    std::filesystem::create_directories(dir);
+    hft::workload::write_histograms(runner, dir);
+    std::ifstream raw(dir + "/histograms.txt");
+    ASSERT_TRUE(raw);
+    std::string line;
+    std::getline(raw, line);
+    ASSERT_EQ(line.rfind("#", 0), 0U);
+    std::getline(raw, line);
+    std::map<std::string, std::uint64_t> counts;
+    while (raw.peek() != EOF) {
+        std::string name;
+        const auto h = hft::LatencyHistogram::read_raw(raw, &name);
+        counts[name] = h.count();
+    }
+    EXPECT_EQ(counts.size(), 10U);
+    EXPECT_EQ(counts["response.all"], 1U);
+    EXPECT_EQ(counts["service.accepted"], 1U);
+    EXPECT_EQ(counts["service.rejected"], 0U);
+    EXPECT_EQ(counts["sendLag"], 1U);
+    for (const auto& [name, count] : counts) {
+        std::ifstream hgrm(dir + "/" + name + ".hgrm");
+        EXPECT_TRUE(hgrm) << name;
+    }
 }
 } // namespace

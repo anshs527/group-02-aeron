@@ -101,6 +101,7 @@ releases. Updates require a separate review and rerun of all correctness checks.
 | --- | --- | --- |
 | Aeron native C driver + C++ wrapper/C client | 1.48.0, commit `d800d60405738dc254eb47a6e0a14e4b86387981` | CMake FetchContent from https://github.com/aeron-io/aeron.git |
 | GoogleTest | 1.16.0, commit `6910c9d9165801d8827d628cb72eb7ea9dd538c5` | CMake FetchContent from https://github.com/google/googletest.git |
+| HdrHistogram_c (core-only) | 0.12.1, commit `30e9ce6ef5dcdc60f9270e1ca03c0966eaaf71d0` | CMake FetchContent from https://github.com/HdrHistogram/HdrHistogram_c.git |
 | SBE generator | `uk.co.real-logic:sbe-all:1.35.0` | CMake downloads https://repo.maven.apache.org/maven2/uk/co/real-logic/sbe-all/1.35.0/sbe-all-1.35.0.jar |
 | CMake optional local bootstrap | 3.31.6 | https://github.com/Kitware/CMake/releases/tag/v3.31.6; official binary archive and release SHA-256 list |
 | Formatter | clang-format 18 | Ubuntu 24.04 `clang-format-18` package |
@@ -132,11 +133,9 @@ Aeron Java/Gradle build is needed. Generated application codecs need Java 17+.
 GoogleTest is acquired only when `BUILD_TESTING=ON`. Upstream targets are system
 includes and excluded from the default build unless needed by our targets.
 
-HdrHistogram is deferred. The foundation only reports count/min/mean/max with a
-non-overflowing floating accumulator for nanosecond sums; it stores no histogram
-and reports no percentiles. Roadmap task 6 explicitly adds HdrHistogram, range
-configuration, overflow accounting, open-loop scheduling, and distribution tests.
-Prometheus/Grafana, Vagrant/VirtualBox, Terraform/GCP and Python orchestration
+HdrHistogram_c is used by the open-loop workload trader (issue #23); see
+[HdrHistogram](#hdrhistogram-issue-23). The Aeron ping smoke test still reports
+only count/min/mean/max. Prometheus/Grafana, Vagrant/VirtualBox, Terraform/GCP and Python orchestration
 versions will be chosen when those components are implemented. They are not
 build prerequisites and no unverified version promises are made for them.
 
@@ -149,6 +148,7 @@ SBE JAR; transfer them through a trusted local mechanism. Configure using:
 cmake --preset debug \
   -DFETCHCONTENT_SOURCE_DIR_AERON_DEP=/absolute/path/to/aeron-at-pinned-commit \
   -DFETCHCONTENT_SOURCE_DIR_GOOGLETEST=/absolute/path/to/googletest-at-pinned-commit \
+  -DFETCHCONTENT_SOURCE_DIR_HDR_HISTOGRAM_DEP=/absolute/path/to/hdrhistogram_c-at-pinned-commit \
   -DHFT_SBE_JAR=/absolute/path/to/sbe-all-1.35.0.jar
 ```
 
@@ -170,7 +170,8 @@ appear. Generation remains mandatory; an offline JAR and Java are still needed.
 - [Pinned C++ generator](https://github.com/aeron-io/simple-binary-encoding/blob/1.35.0/sbe-tool/src/main/java/uk/co/real_logic/sbe/generation/cpp/CppGenerator.java)
 
 Aeron and SBE retain their upstream licenses; GoogleTest retains its upstream
-license. These do not choose a license for the team's own code.
+license; HdrHistogram_c is released to the public domain (CC0 1.0) with a
+BSD-2-Clause alternative, per its `LICENSE.txt` and `COPYING.txt`. These do not choose a license for the team's own code.
 
 ## Trading loop and market-data contract (issues #16 and #19)
 
@@ -200,3 +201,43 @@ advertises SHA-256
 Guest OS packages follow the Ubuntu 24.04 repositories. The host runtime
 versions and guest resource settings belong in each acceptance result.
 See [the VM runbook](../infra/vagrant/README.md).
+
+## HdrHistogram (issue #23)
+
+- **Pin.** HdrHistogram_c **0.12.1**, commit
+  `30e9ce6ef5dcdc60f9270e1ca03c0966eaaf71d0` (release commit, 2026-10-16),
+  the C port maintained by the HdrHistogram project. On 2026-12-10 the tag was
+  checked with `git ls-remote` and the pinned `CMakeLists.txt` and
+  `hdr_histogram.h` were read. It is a lightweight tag, so the tag hash is the
+  commit. CMake fetches it with FetchContent in the build tree like Aeron and
+  GoogleTest (`SYSTEM EXCLUDE_FROM_ALL`). It is recorded in
+  `build/<preset>/dependency-manifest.txt` and in each workload run's metadata
+  (`dependency.hdrHistogram`).
+- **Core-only build.** `HDR_HISTOGRAM_CORE_ONLY=ON` builds only the static
+  record/percentile library `hdr_histogram_core_static` (`hdr_histogram.c`),
+  which needs only libc and libm. No zlib, threads, upstream tests or examples
+  are built, and no system package is added. It is a third-party target, so it
+  is not built with this project's `-Werror` or sanitizer flags. Our wrapper
+  `hft_latency` links it privately; no HdrHistogram type appears in our headers.
+- **Why 0.12.1.** It is the first release with the core-only option. 0.11.x
+  would need `HDR_LOG_REQUIRED=DISABLED` and would still build the interval
+  recorder and thread code.
+- **Raw histogram format.** The standard HdrHistogram interchange format,
+  the `.hlog` log of V2-encoded histograms, compresses each histogram with
+  zlib (`hdr_histogram_log.c`). zlib development headers are not in
+  `requirements-ubuntu.txt` and were not installed on the verification host,
+  and the core-only build excludes the log code. Raw histograms are therefore
+  saved as a lossless text dump (`histograms.txt`: one
+  `<lowestEquivalentValueNs> <count>` line per non-empty bucket, with the
+  configuration in a header; docs/workload.md section 8.3). Replaying it with
+  `hdr_record_values` into the same configuration rebuilds identical counts.
+  The `.hgrm` percentile files are standard HdrHistogram output.
+- **Switching to `.hlog`** would need:
+  - `zlib1g-dev` (Ubuntu) added to `requirements-ubuntu.txt` and CI,
+    a system package change that needs team approval;
+  - `HDR_HISTOGRAM_CORE_ONLY=OFF` with `HDR_LOG_REQUIRED=ON`, linking
+    `hdr_histogram_static` (which also pulls in Threads);
+  - writing with `hdr_log_write_header` and `hdr_log_write` after the run;
+  - updating the dependency manifest, this section and docs/workload.md 8.3.
+
+  The text dump could be kept next to it for review without tools.

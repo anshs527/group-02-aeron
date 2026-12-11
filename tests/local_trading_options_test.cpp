@@ -122,7 +122,22 @@ TEST(LocalTradingOptions, WorkloadTraderOptions) {
                         "--metadata-out", "/tmp/meta.txt"},
                        true),
                  std::invalid_argument);
-    for (const auto* option : {"--workload", "--metadata-out", "--commit"})
+    // Issue #23: results directory and diff identity, workload only, absolute.
+    const auto results = parse({"trader", "--aeron-dir", "/tmp/test", "--workload", "w.txt",
+                                "--results-dir", "/tmp/results", "--commit-diff", "clean"},
+                               true);
+    EXPECT_EQ(results.results_dir, "/tmp/results");
+    EXPECT_EQ(results.commit_diff, "clean");
+    EXPECT_THROW(parse({"trader", "--aeron-dir", "/tmp/test", "--workload", "w.txt",
+                        "--results-dir", "relative/dir"},
+                       true),
+                 std::invalid_argument);
+    EXPECT_THROW(parse({"trader", "--aeron-dir", "/tmp/test", "--fixture", "f.txt", "--results-dir",
+                        "/tmp/results"},
+                       true),
+                 std::invalid_argument);
+    for (const auto* option :
+         {"--workload", "--metadata-out", "--commit", "--results-dir", "--commit-diff"})
         EXPECT_THROW(parse({"exchange", "--aeron-dir", "/tmp/test", option, "x"}),
                      std::invalid_argument)
             << option;
