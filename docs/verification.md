@@ -1055,3 +1055,151 @@ added or run; the replace scenario runs over IPC only. The replace rules remain
 pending joint review (protocol.md section 12). No commits, pushes, remote edits
 or provisioned resources. This is functional verification, not a latency
 benchmark.
+
+## Latency histogram recording, issue #23 — 2026-12-10
+
+All results here are **functional validation, not benchmarks**. They make no
+performance claim. Latency values that appear in run logs come from a shared
+WSL2 laptop with no pinning or isolation and must not be quoted as performance.
+
+Environment:
+- Host: WSL2 `Linux 5.15.167.4-microsoft-standard-WSL2`, x86_64, Ubuntu
+  24.04.1 LTS, Intel Core Ultra 7 155H, 22 logical CPUs, about 7.4 GiB RAM,
+  `cpu.governor` unavailable.
+- Toolchain: GCC 13.3.0, CMake 3.31.6 (repository bootstrap), Java 17.0.21.1,
+  clang-format 18.
+- Dependency: HdrHistogram_c 0.12.1 `30e9ce6ef5dcdc60f9270e1ca03c0966eaaf71d0`,
+  fetched by FetchContent (network available) and built core-only. zlib
+  development headers are not installed on this host (`/usr/include/zlib.h`
+  absent), and nothing was installed.
+
+Executed checks, each from a fresh configure of the preset:
+
+| Check | debug | release | asan |
+| --- | --- | --- | --- |
+| `bash scripts/format.sh --check` | pass (exit 0; preset-independent) | | |
+| `cmake --preset <p>` | pass | pass | pass |
+| `cmake --build --preset <p>` (`-Werror`) | pass, 0 warnings | pass, 0 warnings | pass, 0 warnings |
+| `ctest --preset <p> -L unit` | 14/14 passed (0.73 s) | 14/14 passed (0.19 s) | 14/14 passed (3.84 s) |
+| `timeout --kill-after=5s 180s ctest --preset <p> -L integration` | 39/39 passed (67.5 s) | 39/39 passed (67.3 s) | 39/39 passed (68.0 s) |
+
+New tests:
+- `latency_histogram` (unit). Covers:
+  - range ends and an exact overflow boundary; overflow is counted, never lost
+    or clamped;
+  - 3-significant-digit precision and bucket equivalence;
+  - sample counts;
+  - known-distribution p50/p95/p99/p99.9 within one bucket;
+  - censored percentiles;
+  - merging, the lossless raw round trip and malformed raw input;
+  - `.hgrm` output.
+- `workload_allocations` (unit). Zero `operator new` calls across warm-up and
+  measurement, including a fill, a timeout with a late answer, and a send
+  failure. No allocation came from the #22 code, so none of it was changed.
+  What this proof does not cover is in docs/workload.md section 8.5.
+- `workload` (unit, extended). Checks that:
+  - only on-time measurement answers become samples, in their outcome's
+    histogram, with exact intervals;
+  - timeouts, late answers, send failures, unsent commands, warm-up and
+    cleanup add no samples;
+  - overflow fails the invariants;
+  - format-2 metadata keys are present;
+  - histogram files round-trip;
+  - through the full gateway and book, histogram counts equal `responses`.
+- `local_trading_options` (unit, extended): `--results-dir` and
+  `--commit-diff`.
+- `local_workload_{steady,burst,repeat,overload}` (IPC integration,
+  extended). Each also checks:
+  - `metadata.txt`, `histograms.txt` (10 histograms) and 10 `.hgrm` files;
+  - overflow is 0 and raw headers match the metadata;
+  - counts reconcile with `measurement.responses` and `measurement.sent`;
+  - p50 ≤ p95 ≤ p99 ≤ max;
+  - scenario checks as in docs/workload.md section 6.
+
+Repeated runs of `ctest --preset <p> -R '^local_workload_'`, run back to back
+after the matrix:
+
+| Preset | Runs | Result |
+| --- | --- | --- |
+| debug | 5 | 20/20 tests passed; per-test 1.77–3.01 s |
+| release | 3 | 12/12 tests passed; per-test 1.73–2.77 s |
+
+No flakiness was observed in these 32 executions. The overload scenario's
+accounting varies between runs, as expected, because the 1.5 s SIGSTOP lands
+at a slightly different point each time. Across the 11 overload runs found in
+the logs, `measurement.timedOut` ranged from 679 to 701 and
+`measurement.sendFailed` from 57 to 58. In every run,
+`latency.service.all.count` equalled `measurement.responses`, which was less
+than `measurement.sent`, and `latency.response.all.p99.all` was `unobserved`.
+Debug and ASan runs record `runClass=functional-validation`. Release runs
+outside CI record `runClass=uncontrolled-release`.
+
+Not run, or not established:
+- Native Ubuntu 24.04 outside WSL2, and GitHub Actions CI.
+- UDP or VM variants of the workload.
+- A controlled latency baseline: no CPU pinning or isolation, and no
+  repeated-trial protocol (docs/measurement.md).
+- `.hlog` output, which needs zlib (docs/dependencies.md).
+
+No commits, pushes, package installs or provisioned resources.
+
+## PR #59 review changes, issue #23 — 2026-12-11
+
+Two review comments, both fixed in the working tree (not committed).
+
+**Censoring bound (`cpp/trader/src/workload.cpp`).** `metadata()` used
+`responseTimeoutMs` as the bound for every missing answer. A command sent close
+to drain end is timed out at drain end, after less time than that. The `Runner`
+now keeps the minimum observation bound per clock (`Runner::censoring_bounds()`).
+A timed-out measurement command contributes the earlier of its response deadline
+and drain end, minus its published time (`service`) or its scheduled time
+(`response`). Each bound starts at `responseTimeoutMs`, so send failures and
+unsent commands are treated as before. Metadata prints the bound used as
+`latency.{response,service}.all.censorBoundNs`. The successful-sample histograms
+are unchanged. The update is two integer `min`s inside the existing timeout
+branches of `tick()` and `answer()`.
+
+- New test `WorkloadLatency.DrainLimitedTimeoutBoundsTheCensoredPercentiles`:
+  `responseTimeoutMs=10`, drain end at 150 ms. One command is answered after
+  5 ms. A second command is sent at 149 ms and times out at 150 ms.
+  - **Before the fix it failed**: metadata printed
+    `latency.response.all.p50.all=5001215` and
+    `latency.service.all.p50.all=5001215`. That is the 5 ms bucket, admitted by
+    the 10 ms bound.
+  - After the fix it passes: both bounds are 1 000 000 ns, and both `p50.all`
+    values are `unobserved`.
+- `workload_allocations` still passes. Its timeout path runs `censor()`.
+
+**Commit diff (`scripts/local_workload.sh`).** With no `.git`, `git diff --quiet
+HEAD` failed, so the hashing branch ran. Its `git diff HEAD` exited 129 and
+`set -euo pipefail` stopped the launcher. Now:
+- the script reads Git only when `$root` is the top of a Git work tree;
+- `git diff --quiet` exit 0 gives `clean` and exit 1 gives the SHA-256 of
+  `git diff HEAD`, hashed from a file so the bytes are exact;
+- any other exit code, or no Git work tree, leaves `commit` and
+  `commitDiffSha256` as `unknown`, and the run continues.
+
+All three cases were run with `steady` against the existing `build/debug`:
+
+| Case | Setup | Result |
+| --- | --- | --- |
+| non-Git, script at HEAD | `git archive HEAD \| tar -x -C <scratch>` | exit 129; only `driver.log` written, so the trader never started (reproduces the review) |
+| non-Git, fixed script | same extract with the working-tree script copied in | `WORKLOAD SCENARIO OK steady`; `commit=unknown`, `commitDiffSha256=unknown`, `result=ok` |
+| clean | scratch clone at c5f1a1f; fixed script copied in and marked `skip-worktree`; `git diff --quiet HEAD` exit 0 | `WORKLOAD SCENARIO OK steady`; `commit=c5f1a1f5…4723`, `commitDiffSha256=clean` |
+| dirty | this repo plus a temporary line appended to `docs/roadmap.md`, reverted afterwards | `WORKLOAD SCENARIO OK steady`; `commit=c5f1a1f5…4723-dirty`; `commitDiffSha256` matched `git diff HEAD \| sha256sum` (`9ff3b479…a8a1`) |
+
+Check matrix (WSL2, Ubuntu 24.04):
+
+| Command | Result |
+| --- | --- |
+| `bash scripts/format.sh --check` | exit 0 |
+| `cmake --build --preset debug` | exit 0 |
+| `ctest --preset debug -L unit --no-tests=error` | 14/14 passed |
+| `timeout --kill-after=5s 180s ctest --preset debug -L integration --no-tests=error` | 39/39 passed, 64.04 s |
+| `for i in 1 2 3; do ctest --preset debug -L workload --no-tests=error \|\| break; done` | 7/7 passed in each of 3 runs |
+| release: build, `-L unit`, `-L integration` (with the timeout) | exit 0; 14/14; 39/39 |
+| asan: build, `-L unit`, `-L integration` (with the timeout) | exit 0; 14/14; 39/39 |
+
+Not covered: commands still outstanding when a run is stopped or fails keep the
+`responseTimeoutMs` bound, as before. Such runs are already reported as failed.
+No commits, pushes, package installs or provisioned resources.

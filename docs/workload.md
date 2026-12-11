@@ -3,8 +3,8 @@
 `workload_trader` drives the real trading loop (`local_exchange` over Aeron)
 with a seeded, open-loop command plan. Commands are sent at their scheduled
 times whatever the responses do, and every planned command is accounted for.
-This is roadmap task 6's workload part. Latency histograms (HdrHistogram) are
-not part of it, and `docs/dependencies.md` still defers them.
+This is roadmap task 6's workload part. Issue #23 adds latency histograms
+(pinned HdrHistogram_c) for the measurement phase; see [section 8](#8-latency-histograms-issue-23).
 
 The generator and the accounting live in the transport-free library
 `hft_workload` (`cpp/trader/include/hft/workload.hpp`). The executable
@@ -74,7 +74,9 @@ let a backlog build after a stall and timestamp answers late; the cap keeps a
 flood of events from stopping sends. A command is due once its scheduled time has
 passed. A command whose time has passed is sent late, never skipped, and its
 lateness (actual minus scheduled send time) is recorded. The actual send time
-is taken when `send_command` returns, after Aeron accepted the frame.
+is taken when `send_command` returns, after Aeron accepted the frame. The time
+the command was found due, read before the send call, is kept as the send
+*attempt* time for the latency histograms (section 8).
 
 `send_command` retries a backpressured offer until `sendTimeoutMs`
 (AGENTS.md: retry within a deadline or report failure). A send that is not
@@ -144,7 +146,8 @@ for an order other than the one the cancel targeted, or OrderReplaced.
 
 ## 5. Metadata
 
-`--metadata-out <file>` writes `key=value` lines: `format=1`, the canonical spec
+`--metadata-out <file>` writes `key=value` lines: `format=2` (format 1 plus the
+latency and environment fields of section 8.4), the canonical spec
 as `spec.<key>`, `planDigest`, `responseDigest` (FNV-1a over every received
 event's route and encoded frame), `events`, `offeredRate` (measurement commands
 per second of `measureMs`), `achievedSendRate` (measurement sends per second
@@ -159,7 +162,8 @@ start.
 ```bash
 build/debug/bin/workload_trader --aeron-dir /dev/shm/aeron \
   --workload tests/fixtures/workload/steady.txt \
-  --metadata-out /tmp/steady-metadata.txt --commit "$(git rev-parse --short HEAD)"
+  --results-dir "$PWD/build/debug/logs/manual-steady" \
+  --commit "$(git describe --always --dirty --abbrev=40)"
 ctest --preset debug -L workload --output-on-failure
 ```
 
@@ -173,6 +177,17 @@ the whole loop:
 | `repeat` | two runs on fresh exchanges give the same plan digest, response digest and counts |
 | `overload` | the exchange is paused with SIGSTOP for 1.5 s; failed sends, timeouts, late responses and late sends are all nonzero, and the accounting still reconciles |
 
+Every scenario also checks the section 8 outputs:
+- All ten histograms exist and have no overflow.
+- The raw headers match the metadata counts.
+- Histogram counts reconcile with `measurement.responses` and `measurement.sent`.
+- p50 ≤ p95 ≤ p99 ≤ max.
+
+Scenario-specific checks:
+- `steady` and `burst`: every scheduled measurement command is a sample.
+- `repeat`: both runs have the same per-outcome sample counts and histogram settings.
+- `overload`: there are fewer `service` samples than sends, because timeouts are excluded; `sendLag.max` is at least 1 ms; and each `p99.all` is `unobserved` or within the timeout (and so within the censoring bound, which never exceeds it).
+
 ## 7. Limits
 
 - **Response order with two clients.** The exchange polls the two routes in
@@ -180,12 +195,186 @@ the whole loop:
   and rejects, can vary between runs. The plan is identical; exact response
   repeatability is claimed only for `clients=1`.
 - **Coordinated omission.** A blocked send delays the sends behind it; their
-  delay is recorded as lateness against the schedule, not hidden. Response
-  times are measured from the actual send, so they exclude that queueing;
-  read them together with lateness. No percentiles are reported.
+  delay is recorded as lateness against the schedule, not hidden. Section 8.6
+  explains how the histograms handle it.
 - **One thread, one exchange.** Rates above what one loop can send show up as
   growing lateness and `unsent` commands, not as offered load.
 - **Clocks.** All times come from the trader's steady clock; nothing is
   compared across hosts.
 - **No ReplaceOrder** in the mix yet; the generator emits NewOrder and
   CancelOrder only.
+
+## 8. Latency histograms (issue #23)
+
+Results from these runs are **functional validation, not benchmarks**. Debug,
+ASan and CI runs check that measurement and accounting are correct. Release
+runs on an uncontrolled machine also make no performance claim. Every metadata
+file says which kind of run it is (`runClass`, section 8.4).
+
+### 8.1 What is measured
+
+There is one clock, the trader's `std::chrono::steady_clock` (`hft::Clock`;
+CLOCK_MONOTONIC on Linux). Every value is an integer number of **nanoseconds**
+between two readings of that clock, both taken in the trader. Nanosecond units
+do not imply nanosecond timer accuracy. Nothing is compared across hosts.
+This is round-trip time (RTT), not one-way latency.
+
+Each command has four points:
+
+| Point | Taken |
+| --- | --- |
+| scheduled | the plan's offset from the run start (section 2) |
+| attempt | `Clock::now()` read by the loop just before it checks `due()` and calls `send_command` |
+| published | `Clock::now()` after `send_command` returns (Aeron accepted the frame); the response timeout runs from here |
+| answer | `Clock::now()` when the terminal event is read in `drain_route` |
+
+**A sample is completed by** the command's terminal answer (protocol.md D-4):
+OrderAccepted or OrderRejected for a NewOrder, and OrderCancelled or
+OrderRejected for a CancelOrder. The answer must arrive within
+`responseTimeoutMs` of `published` and before the drain end, which is the same
+rule that counts it as `accepted`, `cancelled` or `rejected`. OrderExecuted
+fills never complete a sample. The workload sends no ReplaceOrder.
+
+Histograms cover the **measurement phase only**, chosen by scheduled time.
+Warm-up and cleanup are never recorded.
+
+| Histogram | Interval | Samples |
+| --- | --- | --- |
+| `response.<outcome>` | scheduled → answer | one per on-time answer |
+| `service.<outcome>` | published → answer | one per on-time answer |
+| `sendLag` | scheduled → attempt | one per published send |
+| `offer` | attempt → published (encode plus Aeron offer, including backpressure retries) | one per published send |
+
+`<outcome>` is `accepted`, `cancelled` or `rejected`. Rejects are real answers,
+so they get their own histogram instead of being dropped or mixed in. They are
+also counted by reason as `<phase>.rejected.<reason>`. `response.all` and
+`service.all` merge the three outcomes after the run.
+
+### 8.2 Errors, timeouts and late answers
+
+- **Timeouts never become samples.** A timed-out command counts in `timedOut`.
+  If its answer arrives later, it also counts in `lateResponses`, but it is
+  never recorded in a histogram. Send failures, unsent commands, duplicates and
+  answers to unsent commands (which fail the run) are never recorded either.
+- **Reconciliation** is checked by `check_invariants()` and by
+  `scripts/local_workload.sh`:
+  - `response.<o>.count + overflow` and `service.<o>.count + overflow` equal
+    the phase's `accepted`, `cancelled` and `rejected`. Summed over the three
+    outcomes, they equal `measurement.responses`.
+  - `sendLag` and `offer` counts plus overflow equal `measurement.sent`.
+- **Overflow.** A value above `histogram.highestNs` is counted as overflow and
+  is never dropped or clamped. Any overflow breaks the invariants, so the run
+  fails.
+- **Percentiles over every command.** `pNN` is computed over on-time answers
+  only. `pNN.all` uses as denominator every command that should have been
+  answered: `measurement.scheduled` for `response.all` and `measurement.sent`
+  for `service.all`. It counts the unanswered commands as slower than every
+  sample. It is printed only when it is provably right: the rank must fall among
+  the recorded samples, and while some commands are unanswered the HdrHistogram
+  bucket's upper bound at that rank must be at most the **censoring bound**
+  `latency.<name>.censorBoundNs`. Otherwise it prints `unobserved`. No
+  percentile is reported for a value that was not observed. An empty histogram
+  reports `none`.
+- **Censoring bound.** It is the shortest time any missing answer is known to
+  have taken on that clock, so a reported bucket ranks ahead of every missing
+  command. A sent command times out at the earlier of its response deadline
+  (`published + responseTimeoutMs`) and drain end (`warmupMs + measureMs +
+  drainMs`), the thresholds `tick()` and `answer()` apply. Its missing answer
+  therefore took at least that deadline minus the published time on the
+  `service` clock, or minus the scheduled time on the `response` clock. The
+  `Runner` keeps the minimum of these per clock as commands time out
+  (`Runner::censoring_bounds()`, two integer `min`s, no allocation). Each bound
+  starts at `responseTimeoutMs`, which is still the bound used for send failures
+  and unsent commands, so their treatment is unchanged. Example: with
+  `responseTimeoutMs=10`, a command sent 1 ms before drain end is timed out
+  after 1 ms. Its answer could have taken 2 ms, so a recorded 5 ms answer at the
+  `p50.all` rank is reported as `unobserved`, not as 5 ms.
+
+### 8.3 Output files
+
+`--results-dir <absolute dir>` (requires `--workload`) writes the files below
+after the run. `scripts/local_workload.sh` points it at
+`build/<preset>/logs/local-workload.*/<run>-results/`, inside the gitignored
+build tree. Nothing is written into the source tree, and the trader has no
+default output path.
+
+| File | Content |
+| --- | --- |
+| `metadata.txt` | the same `key=value` text as `--metadata-out` (format 2) |
+| `histograms.txt` | raw and lossless: for each of the 10 histograms, a header `histogram=<name> unit=ns lowest=1 highest=3600000000000 significantDigits=3 totalCount=N overflow=O overflowMaxNs=M`, one `<lowestEquivalentValueNs> <count>` line per non-empty bucket, then `end` |
+| `<name>.hgrm` | HdrHistogram's classic percentile distribution (`hdr_percentiles_print`, 5 ticks per half distance, scale 1), with values in ns |
+
+Replaying `histograms.txt` with `LatencyHistogram::read_raw` rebuilds
+identical counts. `docs/dependencies.md` explains why this is a text dump
+rather than the compressed `.hlog` format.
+
+### 8.4 Metadata (format 2)
+
+Format 2 adds these fields to the format 1 fields of section 5:
+
+| Group | Keys |
+| --- | --- |
+| Definition | `latency.unit=ns`, `latency.clock`, `latency.origin=runStart`, `latency.phase=measurement`, `latency.sampleCompletes`, `latency.excluded`, `latency.correction=none` |
+| Histogram settings | `histogram.lowestNs=1`, `histogram.highestNs=3600000000000`, `histogram.significantDigits=3` |
+| Per histogram | `latency.<name>.{count,overflow,overflowMaxNs,min,mean,p50,p95,p99,p999,max}`; for `response.all` and `service.all` also `.denominator`, `.censorBoundNs` (section 8.2) and `.{p50,p95,p99}.all` |
+| Throughput | `offeredRate`, `achievedSendRate`, `measurementWallNs` (first measurement send to last on-time measurement answer), `achievedAnswerRate` |
+| Errors | all section 4 counters per phase, and `<phase>.rejected.<reason>` |
+| Seed, warm-up, workload | `spec.*` (seed, warmupMs, measureMs, rates, timeouts, ...), `planDigest`, `responseDigest` |
+| Run class | `runClass=functional-validation` for Debug, sanitizer or CI (`CI`/`GITHUB_ACTIONS` set) builds; `runClass=uncontrolled-release` otherwise; `runClassNote` |
+| Build and dependencies | `build.{type,sanitizers,compiler,cmakeVersion}`, `dependency.{aeron,googletest,hdrHistogram,sbe,java}` from a header CMake generates in the build tree |
+| Client configuration | `client.{a,b}.{commandChannel,eventChannel,commandStream,eventStream}`, `client.startupTimeoutMs`, `client.drainCap`, `client.threads=1`, `client.idle=yield` |
+| Commit | `commit` (the launcher passes `git describe --always --dirty --abbrev=40`), `commitDiffSha256` (SHA-256 of `git diff HEAD`, or `clean`; untracked files are not covered). Both are `unknown` when `$root` is not the top of a Git work tree, for example a `git archive` extract; a Git error while reading the diff also gives `unknown` |
+| Host | `host`, `os.kernel`, `os.machine`, `os.pretty`, `cpu.model`, `cpu.logical`, `cpu.affinity`, `cpu.governor` (`unavailable` where sysfs lacks it, e.g. WSL2), `mem.total`, `startedAtUnixNs` |
+
+The metadata records the environment but does not control it. Pinning,
+isolation, frequency control and competing load (docs/measurement.md) are
+not set by this tool.
+
+### 8.5 Hot path
+
+- All 8 recorded histograms (about 270 KB each) are allocated in the `Runner`
+  constructor before `start()`. `LatencyHistogram::record` checks the range
+  and increments one counter. It does not allocate, lock, log or make a system
+  call.
+- Samples are recorded only in `mark_sent` and in the on-time branch of
+  `answer`. The attempt time reuses the clock reading the loop already takes.
+- Files, percentiles, `/proc` and sysfs reads, and the summary all happen after
+  the trailing check.
+- The `workload_allocations` test replaces global `operator new` and drives
+  warm-up and measurement through `due`, `mark_sent`, `drain_route`/`on_event`,
+  `tick`, a fill, a timeout with a late answer, and a send failure. It finds
+  **zero allocations**, so no #22 code needed changing. Limits of that proof:
+  - It does not intercept `malloc`/`calloc`. HdrHistogram allocates with
+    `calloc`, but only in the constructor; its record path was read and does not
+    allocate.
+  - Existing failure paths still allocate, outside a successful measured path:
+    `fail()` builds a diagnostic string, and `step()` builds a `std::string`
+    from a send exception. `begin_cleanup` adds index nodes, but cleanup is not
+    measured.
+  - The transport calls (`send_command`, `poll_event`) are not covered by the
+    test. They encode into and decode from fixed `std::array` storage.
+
+### 8.6 Coordinated omission and generator lateness
+
+- `response.*` is measured from the **scheduled** time. When the loop falls
+  behind, because a send blocked under backpressure or a backlog of events was
+  drained, the delay stays in the samples of the commands that should have gone
+  out meanwhile. This is the intended-arrival model, so no
+  `hdr_record_corrected_value` correction is applied (`latency.correction=none`).
+- `service.*` is measured from the actual send. It excludes the generator's
+  queueing and is kept as the uncorrected view. On its own it understates
+  latency under load.
+- `sendLag` shows how late the generator was against its schedule, and `offer`
+  shows how long the transport took to accept each frame. Large `sendLag` with
+  small `offer` means the loop could not keep up with the offered rate (one
+  thread; see section 7). Large `offer` means backpressure.
+- Remaining limits:
+  - While a send blocks, the loop does not poll, so answers wait in the Aeron
+    subscription and are timestamped late. This delay is part of both RTTs.
+  - Timed-out commands are censored rather than sampled. Their true latency is
+    known only to be above the time they were watched for (section 8.2), which
+    can be less than `responseTimeoutMs` near drain end. This is why `pNN.all`
+    can be `unobserved`.
+  - Unsent commands and send failures have no latency at all. They appear only
+    in the counters and the `pNN.all` denominator.
+  - Answers are read in route order, at most 64 events per route per iteration.

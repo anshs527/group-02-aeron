@@ -15,6 +15,16 @@ FetchContent_Declare(aeron_dep
   SYSTEM EXCLUDE_FROM_ALL)
 FetchContent_MakeAvailable(aeron_dep)
 
+# HdrHistogram_c 0.12.1 (issue #23). The core-only build is the record/percentile
+# engine alone: libc/libm, no zlib, threads, tests or examples.
+set(HDR_HISTOGRAM_CORE_ONLY ON CACHE BOOL "" FORCE)
+FetchContent_Declare(hdr_histogram_dep
+  GIT_REPOSITORY https://github.com/HdrHistogram/HdrHistogram_c.git
+  GIT_TAG 30e9ce6ef5dcdc60f9270e1ca03c0966eaaf71d0
+  GIT_SUBMODULES ""
+  SYSTEM EXCLUDE_FROM_ALL)
+FetchContent_MakeAvailable(hdr_histogram_dep)
+
 if(BUILD_TESTING)
   set(INSTALL_GTEST OFF CACHE BOOL "" FORCE)
   set(BUILD_GMOCK OFF CACHE BOOL "" FORCE)
@@ -44,4 +54,4 @@ if(NOT EXISTS "${HFT_SBE_JAR}")
 endif()
 file(SHA256 "${HFT_SBE_JAR}" HFT_SBE_SHA256)
 file(WRITE "${CMAKE_BINARY_DIR}/dependency-manifest.txt"
-  "Aeron 1.48.0 d800d60405738dc254eb47a6e0a14e4b86387981\nGoogleTest 1.16.0 6910c9d9165801d8827d628cb72eb7ea9dd538c5\nSBE 1.35.0 sha256=${HFT_SBE_SHA256}\nJava=${Java_VERSION_STRING}\nCompiler=${CMAKE_CXX_COMPILER_ID} ${CMAKE_CXX_COMPILER_VERSION}\n")
+  "Aeron 1.48.0 d800d60405738dc254eb47a6e0a14e4b86387981\nGoogleTest 1.16.0 6910c9d9165801d8827d628cb72eb7ea9dd538c5\nHdrHistogram_c 0.12.1 30e9ce6ef5dcdc60f9270e1ca03c0966eaaf71d0\nSBE 1.35.0 sha256=${HFT_SBE_SHA256}\nJava=${Java_VERSION_STRING}\nCompiler=${CMAKE_CXX_COMPILER_ID} ${CMAKE_CXX_COMPILER_VERSION}\n")

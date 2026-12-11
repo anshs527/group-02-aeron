@@ -3,12 +3,19 @@
 // then drains, cancels its remaining orders and reports the accounting.
 #include "../local_trading/options.hpp"
 #include "hft/workload.hpp"
+#include "hft_build/build_info.hpp"
 
 #include <array>
+#include <cstdlib>
+#include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <sched.h>
 #include <string>
+#include <sys/utsname.h>
+#include <thread>
 #include <unistd.h>
+#include <vector>
 
 namespace {
 using hft::workload::Runner;
@@ -18,6 +25,104 @@ std::string host_name() {
     if (::gethostname(name.data(), name.size() - 1) != 0)
         return "unknown";
     return name.data();
+}
+
+// First line of `path` starting with `prefix`, after the prefix and any ": ".
+std::string read_field(const char* path, const std::string& prefix) {
+    std::ifstream in(path);
+    std::string line;
+    while (std::getline(in, line)) {
+        if (!line.starts_with(prefix))
+            continue;
+        auto value = line.substr(prefix.size());
+        const auto start = value.find_first_not_of(" \t:");
+        return start == std::string::npos ? "unavailable" : value.substr(start);
+    }
+    return "unavailable";
+}
+
+std::string cpu_affinity() {
+    cpu_set_t set;
+    CPU_ZERO(&set);
+    if (::sched_getaffinity(0, sizeof(set), &set) != 0)
+        return "unavailable";
+    std::string out;
+    constexpr std::size_t cpus = CPU_SETSIZE;
+    for (std::size_t cpu = 0; cpu < cpus; ++cpu) {
+        if (!CPU_ISSET(cpu, &set))
+            continue;
+        std::size_t last = cpu;
+        while (last + 1 < cpus && CPU_ISSET(last + 1, &set))
+            ++last;
+        out += (out.empty() ? "" : ",") + std::to_string(cpu) +
+               (last > cpu ? "-" + std::to_string(last) : "");
+        cpu = last;
+    }
+    return out;
+}
+
+// Host, build and client configuration for the run record (docs/workload.md
+// section 8.4). Read after the run: nothing here touches the measured loop.
+std::vector<std::string> environment(const hft::local::Options& config) {
+    std::vector<std::string> lines;
+    const std::string build_type = hft::build_info::build_type;
+    const std::string sanitizers = hft::build_info::sanitizers;
+    const bool ci = std::getenv("CI") != nullptr || std::getenv("GITHUB_ACTIONS") != nullptr;
+    if (build_type != "Release" || sanitizers != "none" || ci) {
+        lines.push_back("runClass=functional-validation");
+        lines.push_back("runClassNote=functional validation, not a benchmark: debug, sanitizer "
+                        "or CI builds; no performance claim");
+    } else {
+        lines.push_back("runClass=uncontrolled-release");
+        lines.push_back("runClassNote=not a benchmark: no controlled hardware, isolation or "
+                        "repeated-trial protocol (docs/measurement.md); no performance claim");
+    }
+    lines.push_back("build.type=" + build_type);
+    lines.push_back("build.sanitizers=" + sanitizers);
+    lines.push_back(std::string("build.compiler=") + hft::build_info::compiler);
+    lines.push_back(std::string("build.cmakeVersion=") + hft::build_info::cmake_version);
+    lines.push_back(std::string("dependency.aeron=") + hft::build_info::aeron);
+    lines.push_back(std::string("dependency.googletest=") + hft::build_info::googletest);
+    lines.push_back(std::string("dependency.hdrHistogram=") + hft::build_info::hdr_histogram);
+    lines.push_back(std::string("dependency.sbe=") + hft::build_info::sbe);
+    lines.push_back(std::string("dependency.java=") + hft::build_info::java);
+    for (const auto& [name, route] : {std::pair{"a", &config.a}, std::pair{"b", &config.b}}) {
+        const std::string prefix = std::string("client.") + name + ".";
+        lines.push_back(prefix + "commandChannel=" + route->command_channel);
+        lines.push_back(prefix + "eventChannel=" + route->event_channel);
+        lines.push_back(prefix + "commandStream=" + std::to_string(route->command_stream));
+        lines.push_back(prefix + "eventStream=" + std::to_string(route->event_stream));
+    }
+    lines.push_back("client.startupTimeoutMs=" + std::to_string(config.a.startup_timeout.count()));
+    lines.push_back("client.drainCap=" + std::to_string(hft::workload::drain_cap));
+    lines.push_back("client.threads=1");
+    lines.push_back("client.idle=yield");
+    utsname uts{};
+    if (::uname(&uts) == 0) {
+        lines.push_back(std::string("os.kernel=") + uts.sysname + " " + uts.release);
+        lines.push_back(std::string("os.machine=") + uts.machine);
+    } else {
+        lines.push_back("os.kernel=unavailable");
+        lines.push_back("os.machine=unavailable");
+    }
+    lines.push_back("os.pretty=" + read_field("/etc/os-release", "PRETTY_NAME="));
+    auto model = read_field("/proc/cpuinfo", "model name");
+    if (model == "unavailable")
+        model = read_field("/proc/cpuinfo", "CPU part");
+    lines.push_back("cpu.model=" + model);
+    lines.push_back("cpu.logical=" + std::to_string(std::thread::hardware_concurrency()));
+    lines.push_back("cpu.affinity=" + cpu_affinity());
+    lines.push_back("cpu.governor=" +
+                    read_field("/sys/devices/system/cpu/cpu0/cpufreq/scaling_governor", ""));
+    lines.push_back("mem.total=" + read_field("/proc/meminfo", "MemTotal"));
+    return lines;
+}
+
+void write_text(const std::string& path, const std::string& text) {
+    std::ofstream out(path);
+    out << text;
+    if (!out.flush())
+        throw std::runtime_error("cannot write " + path);
 }
 
 // Drains up to drain_cap events from each route, then applies timeouts. Never
@@ -42,8 +147,9 @@ bool step(Runner& runner, std::array<hft::TradingEndpoint*, 2>& routes) {
     const auto now = hft::Clock::now();
     if (const auto* command = runner.due(now)) {
         try {
+            // `now` is the send attempt: the time the command was found due.
             routes[command->sender - 1]->send_command(command->command, runner.send_deadline(now));
-            runner.mark_sent(hft::Clock::now());
+            runner.mark_sent(now, hft::Clock::now());
         } catch (const std::runtime_error& error) {
             const bool timeout =
                 std::string(error.what()).find("publication timeout") != std::string::npos;
@@ -114,15 +220,23 @@ int main(int argc, char** argv) {
         else if (!runner.cleanup_settled())
             failure = "cleanup incomplete: the exchange may still hold orders";
         std::cout << hft::workload::summary(runner);
-        if (!config.metadata_out.empty()) {
-            std::ofstream out(config.metadata_out);
-            out << hft::workload::metadata(
-                runner, {"commit=" + (config.commit.empty() ? "unknown" : config.commit),
-                         "host=" + host_name(), "startedAtUnixNs=" + std::to_string(started_at),
-                         "aCommandChannel=" + config.a.command_channel,
-                         "result=" + (failure.empty() ? std::string("ok") : failure)});
-            if (!out.flush())
-                throw std::runtime_error("cannot write workload metadata");
+        if (!config.metadata_out.empty() || !config.results_dir.empty()) {
+            auto extra = environment(config);
+            extra.push_back("commit=" + (config.commit.empty() ? "unknown" : config.commit));
+            extra.push_back("commitDiffSha256=" +
+                            (config.commit_diff.empty() ? "unknown" : config.commit_diff));
+            extra.push_back("host=" + host_name());
+            extra.push_back("startedAtUnixNs=" + std::to_string(started_at));
+            extra.push_back("aCommandChannel=" + config.a.command_channel);
+            extra.push_back("result=" + (failure.empty() ? std::string("ok") : failure));
+            const auto text = hft::workload::metadata(runner, extra);
+            if (!config.metadata_out.empty())
+                write_text(config.metadata_out, text);
+            if (!config.results_dir.empty()) {
+                std::filesystem::create_directories(config.results_dir);
+                write_text(config.results_dir + "/metadata.txt", text);
+                hft::workload::write_histograms(runner, config.results_dir);
+            }
         }
         if (!failure.empty())
             throw std::runtime_error(failure);
