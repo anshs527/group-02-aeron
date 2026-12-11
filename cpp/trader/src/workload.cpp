@@ -582,10 +582,21 @@ void Runner::on_event(std::uint32_t recipient, const OrderEvent& event, TimePoin
                      " remaining clientOrderId=" + std::to_string(e->client_order_id));
                 return;
             }
+            // leavesQuantity must be what this run's own fills leave, so a wrong
+            // value can neither end the order early (cleanup would then skip a
+            // resting remainder) nor keep a fully filled order open.
+            const auto remaining = quantity - record.filled - e->fill_quantity;
+            if (e->leaves_quantity != remaining) {
+                fail("OrderExecuted leavesQuantity=" + std::to_string(e->leaves_quantity) +
+                     " but " + std::to_string(remaining) +
+                     " remain after this fill tradeId=" + std::to_string(e->trade_id) +
+                     " clientOrderId=" + std::to_string(e->client_order_id));
+                return;
+            }
             record.last_trade_id = e->trade_id;
             record.filled += e->fill_quantity;
             ++counters_for(*p).fills;
-            if (e->leaves_quantity == 0)
+            if (remaining == 0)
                 record.order_done = true;
         }
     } else {

@@ -139,7 +139,8 @@ route, an unknown client order ID, a duplicate answer, an answer to a command
 that was never sent, a fill or cancel before OrderAccepted, a repeated fill (an
 OrderExecuted whose trade ID is not above the order's previous one), a fill after
 the order was done (fully filled, cancelled or rejected), a fill of more than
-the order's unfilled quantity, an OrderCancelled
+the order's unfilled quantity, a fill whose leavesQuantity differs from the
+order's own remainder, an OrderCancelled
 for an order other than the one the cancel targeted, or OrderReplaced.
 
 `scripts/local_workload.sh` also reconciles the two processes: the exchange's

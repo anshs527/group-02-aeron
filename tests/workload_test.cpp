@@ -636,10 +636,30 @@ TEST(WorkloadRunner, ProtocolViolationsFailTheRun) {
             r.on_event(1, fill(5, second, 0), at(3));
         });
     };
-    EXPECT_TRUE(fills(3, 3).failed()) << "fills total 6 of an order for 5";
+    const auto overfill = fills(3, 3);
+    EXPECT_TRUE(overfill.failed()) << "fills total 6 of an order for 5";
+    EXPECT_NE(overfill.diagnostic().find("fills 3 of 2 remaining"), std::string::npos)
+        << overfill.diagnostic();
     const auto exact = fills(3, 2);
     EXPECT_FALSE(exact.failed()) << exact.diagnostic();
     EXPECT_EQ(exact.counters(Phase::measurement).fills, 2U);
+    // leavesQuantity must match the order's own remainder, in both directions.
+    const auto leaves = [&](std::uint64_t quantity, std::uint64_t reported) {
+        return run([&](Runner& r) {
+            r.on_event(1, accepted(1, 1), at(1));
+            r.on_event(1, fill(4, quantity, reported), at(2));
+        });
+    };
+    const auto premature = leaves(2, 0);
+    EXPECT_TRUE(premature.failed()) << "leaves=0 while 3 of 5 remain";
+    EXPECT_NE(premature.diagnostic().find("leavesQuantity=0 but 3 remain"), std::string::npos)
+        << premature.diagnostic();
+    EXPECT_EQ(premature.counters(Phase::measurement).fills, 0U) << "not counted";
+    const auto lingering = leaves(5, 1);
+    EXPECT_TRUE(lingering.failed()) << "leaves=1 after an exact fill of 5";
+    EXPECT_NE(lingering.diagnostic().find("leavesQuantity=1 but 0 remain"), std::string::npos)
+        << lingering.diagnostic();
+    EXPECT_EQ(lingering.counters(Phase::measurement).fills, 0U) << "not counted";
 }
 
 // The route read first alternates, so neither route always waits for the other's
