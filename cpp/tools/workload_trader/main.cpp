@@ -27,6 +27,16 @@ std::string host_name() {
     return name.data();
 }
 
+// Drains up to drain_cap events from each route, alternating which route is
+// read first, then applies timeouts. Never publishes. Draining before each send
+// keeps answer timestamps close to arrival even when one command produced
+// several events or a stall left a backlog.
+bool receive(Runner& runner, std::array<hft::TradingEndpoint*, 2>& routes, std::uint32_t& first) {
+    const bool progress =
+        hft::workload::drain_routes(
+            runner, static_cast<std::uint32_t>(routes.size()), first, hft::workload::drain_cap,
+            [&](std::uint32_t route) { return routes[route - 1]->poll_event(); },
+            [] { return hft::Clock::now(); }) != 0;
 // First line of `path` starting with `prefix`, after the prefix and any ": ".
 std::string read_field(const char* path, const std::string& prefix) {
     std::ifstream in(path);
@@ -142,8 +152,8 @@ bool receive(Runner& runner, std::array<hft::TradingEndpoint*, 2>& routes) {
 
 // One loop iteration: receive, then send at most one due command. A send that is
 // not published within sendTimeoutMs or by the phase deadline is recorded as failed.
-bool step(Runner& runner, std::array<hft::TradingEndpoint*, 2>& routes) {
-    bool progress = receive(runner, routes);
+bool step(Runner& runner, std::array<hft::TradingEndpoint*, 2>& routes, std::uint32_t& first) {
+    bool progress = receive(runner, routes, first);
     const auto now = hft::Clock::now();
     if (const auto* command = runner.due(now)) {
         try {
@@ -179,6 +189,7 @@ int main(int argc, char** argv) {
         hft::TradingEndpoint b(config.b, hft::TradingRole::client, hft::ConnectionMode::deferred);
         hft::local::wait_ready(a, b, hft::Clock::now() + config.a.startup_timeout);
         std::array<hft::TradingEndpoint*, 2> routes{&a, &b};
+        std::uint32_t first = 0; // route read first on the next receive, alternating
         std::cout << "WORKLOAD READY name=" << spec.name << " seed=" << spec.seed
                   << " scheduled=" << runner.plan().commands.size()
                   << " planDigest=" << runner.plan().digest << std::endl;
@@ -188,7 +199,7 @@ int main(int argc, char** argv) {
         runner.start(hft::Clock::now());
         // Warm-up and measurement, then the bounded drain.
         while (!hft::local::stopping && !runner.failed() && !runner.settled(hft::Clock::now())) {
-            if (!step(runner, routes))
+            if (!step(runner, routes, first))
                 std::this_thread::yield();
         }
         // Cleanup: cancel every order that may still rest, so the book ends empty.
@@ -196,7 +207,7 @@ int main(int argc, char** argv) {
             runner.begin_cleanup(hft::Clock::now());
             while (!hft::local::stopping && !runner.failed() && !runner.cleanup_settled() &&
                    !runner.cleanup_expired(hft::Clock::now())) {
-                if (!step(runner, routes))
+                if (!step(runner, routes, first))
                     std::this_thread::yield();
             }
             runner.tick(hft::Clock::now());
@@ -204,7 +215,7 @@ int main(int argc, char** argv) {
             // last answer. Nothing is published here, even if cleanup expired.
             const auto until = hft::Clock::now() + std::chrono::milliseconds(100);
             while (!runner.failed() && hft::Clock::now() < until) {
-                if (!receive(runner, routes))
+                if (!receive(runner, routes, first))
                     std::this_thread::yield();
             }
         }

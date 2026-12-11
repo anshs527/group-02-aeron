@@ -630,10 +630,38 @@ void Runner::on_event(std::uint32_t recipient, const OrderEvent& event, TimePoin
                      " clientOrderId=" + std::to_string(e->client_order_id));
                 return;
             }
-            records_[*p].last_trade_id = e->trade_id;
+            // Nothing fills after the order is done (fully filled, cancelled or
+            // rejected), and fills never add up to more than the order quantity.
+            auto& record = records_[*p];
+            if (record.order_done) {
+                fail("OrderExecuted after the order was done tradeId=" +
+                     std::to_string(e->trade_id) +
+                     " clientOrderId=" + std::to_string(e->client_order_id));
+                return;
+            }
+            const auto quantity = std::get<NewOrder>(plan_.commands[*p].command).quantity;
+            if (e->fill_quantity > quantity - record.filled) {
+                fail("OrderExecuted fills " + std::to_string(e->fill_quantity) + " of " +
+                     std::to_string(quantity - record.filled) +
+                     " remaining clientOrderId=" + std::to_string(e->client_order_id));
+                return;
+            }
+            // leavesQuantity must be what this run's own fills leave, so a wrong
+            // value can neither end the order early (cleanup would then skip a
+            // resting remainder) nor keep a fully filled order open.
+            const auto remaining = quantity - record.filled - e->fill_quantity;
+            if (e->leaves_quantity != remaining) {
+                fail("OrderExecuted leavesQuantity=" + std::to_string(e->leaves_quantity) +
+                     " but " + std::to_string(remaining) +
+                     " remain after this fill tradeId=" + std::to_string(e->trade_id) +
+                     " clientOrderId=" + std::to_string(e->client_order_id));
+                return;
+            }
+            record.last_trade_id = e->trade_id;
+            record.filled += e->fill_quantity;
             ++counters_for(*p).fills;
-            if (e->leaves_quantity == 0)
-                records_[*p].order_done = true;
+            if (remaining == 0)
+                record.order_done = true;
         }
     } else {
         fail("unexpected OrderReplaced: the workload sends no ReplaceOrder");
