@@ -256,3 +256,10 @@ C++20 and existing Linux tmpfs, mmap, and file-lock facilities. This adds no
 third-party build or runtime dependency and changes no dependency pins. An
 existing node_exporter textfile collector can ingest its output as described in
 [Local trading](local-trading.md#service-metrics).
+
+## Local monitoring
+
+The optional Compose stack pins Prometheus 3.5.0, node_exporter 1.9.1, and
+Grafana 12.0.3 by tag and registry digest in `monitoring/compose.yaml`.
+The host collector uses the Python 3 standard library. See
+[monitoring setup](../monitoring/README.md).

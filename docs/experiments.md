@@ -1,0 +1,57 @@
+# Paired local experiments
+
+Build the Release preset, then run a baseline/candidate comparison.
+
+```bash
+cmake --build --preset release -j4
+python3 scripts/experiment.py --output build/comparison --idle-strategy spin --drain-cap 32
+```
+
+Pass `--dry-run` to print the plan without launching processes or creating
+the output directory. Use a fresh output directory for every comparison.
+The baseline uses `yield` with a drain cap of 64. Each side uses each of the
+three seeds with the same 2 s warm-up and 10 s measurement window at 500
+commands/s. Every trial starts a fresh trading loop and runs the same
+post-measurement accounting and histogram checks as the baseline scenario.
+
+A comparison is valid when both sides of every pair use the same workload
+plan, all 5,000 measurement commands are sent and answered in each trial,
+there are zero failed sends, unsent commands, timeouts, and outstanding
+commands, and every trial sustains at least 495 responses/s. Matching and
+response accounting must pass the workload launcher's checks. Latencies are
+in nanoseconds. A candidate improves under this gate if every candidate
+response p99 is lower than every baseline response p99 and its median
+service p99 is at most the baseline median.
+
+The output retains each trial's workload spec, resolved settings, metadata,
+histograms, launcher log, and exit result. `summary.json` records the comparison.
+Exit 0 denotes a valid comparison, and `improved` records the latency decision.
+Results on a shared host reflect scheduling and machine load.
+
+## Recovery
+
+Each trial runs in its own process group. A journal under the output directory
+records the baseline and candidate settings before the process can start.
+A rejected comparison, failed trial, or handled interruption runs the reference
+workload with the baseline settings before clearing the journal. The baseline
+health trial and its metadata are retained under `rollback-*`.
+
+After an unhandled controller exit, run
+`python3 scripts/experiment.py --output build/comparison --recover` with the
+same build. The controller checks the recorded boot and process start identity
+before signaling its process group, then runs the baseline health check.
+Keep the output directory until recovery succeeds. A failing health check
+retains the journal for another attempt.
+
+## Bounded search
+
+Run `python3 scripts/experiment_search.py --output build/search`. The fixed
+grid compares the manual choice `spin/32` and the alternative `yield/32`
+against the default `yield/64`. `--budget 1` evaluates only the manual
+choice and records the unevaluated setting. Each comparison uses three
+paired trials with the same workload and seeds. The best eligible candidate
+by median response p99 must pass a second comparison with seeds 25, 26, and
+27 before it is selected. A rejected or failed comparison invokes rollback.
+If no candidate passes discovery or confirmation, the selected setting is
+the default. Each comparison's raw histogram, metadata, and settings evidence
+is retained alongside `search.json`.

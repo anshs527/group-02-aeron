@@ -12,7 +12,11 @@
 # These runs are functional validation, not benchmarks.
 set -euo pipefail
 if [[ ${1:-} != --bounded ]]; then
-  exec timeout --kill-after=3s 55s bash "$0" --bounded "$@"
+  timeout_options=(--kill-after=3s)
+  if [[ ${HFT_EXPERIMENT_PROCESS_GROUP:-} == 1 ]]; then
+    timeout_options+=(--foreground)
+  fi
+  exec timeout "${timeout_options[@]}" 55s bash "$0" --bounded "$@"
 fi
 shift
 root=$(cd "$(dirname "$0")/.." && pwd)
@@ -28,7 +32,7 @@ for ((i=0; i<${#tuning[@]}; i+=2)); do
   case ${tuning[i]} in --idle-strategy|--drain-cap) ;; *) echo "Unknown tuning flag: ${tuning[i]}" >&2; exit 2;; esac
 done
 case "$scenario" in
-  baseline) spec="$root/scripts/baseline.spec" ;;
+  baseline) spec="${HFT_BASELINE_SPEC:-$root/scripts/baseline.spec}" ;;
   steady|burst|overload) spec="$root/tests/fixtures/workload/$scenario.txt" ;;
   repeat) spec="$root/tests/fixtures/workload/repeat.txt" ;;
   *) echo "Unknown scenario: $scenario" >&2; exit 2 ;;
