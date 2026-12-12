@@ -1,0 +1,6 @@
+global:
+  scrape_interval: 1s
+scrape_configs:
+  - job_name: trading
+    static_configs:
+      - targets: [textfile:9100]

@@ -1,0 +1,19 @@
+services:
+  textfile:
+    image: quay.io/prometheus/node-exporter:v1.9.1@sha256:d00a542e409ee618a4edc67da14dd48c5da66726bbd5537ab2af9c1dfc442c8a
+    command: [--collector.disable-defaults, --collector.textfile, --collector.textfile.directory=/metrics]
+    volumes:
+      - ${HFT_TEXTFILE_DIR:-./textfiles}:/metrics:ro
+  prometheus:
+    image: prom/prometheus:v3.5.0@sha256:63805ebb8d2b3920190daf1cb14a60871b16fd38bed42b857a3182bc621f4996
+    volumes:
+      - ./prometheus.yaml:/etc/prometheus/prometheus.yml:ro
+    ports:
+      - 127.0.0.1:9090:9090
+  grafana:
+    image: grafana/grafana:12.0.3@sha256:2d293767b5b92c1e7a9288e9e34f0135ccecf0b427eb7f4a1c4dd1523469d2c2
+    volumes:
+      - ./grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./grafana/dashboards:/dashboards:ro
+    ports:
+      - 127.0.0.1:3000:3000
