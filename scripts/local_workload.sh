@@ -40,10 +40,10 @@ else
   logs=$(mktemp -d "$build/logs/local-workload.XXXXXXXX")
 fi
 runtime=$(mktemp -d /tmp/hft-local-workload.XXXXXXXX)
-metrics_dir=
-if [[ $scenario == overload ]]; then
-  metrics_dir=$(mktemp -d /dev/shm/hft-workload-metrics.XXXXXXXX)
-  export HFT_METRICS_DIR="$metrics_dir"
+test_metrics_dir=
+if [[ $scenario == overload && ${HFT_TEST_OVERLOAD_METRICS:-} == 1 ]]; then
+  test_metrics_dir=$(mktemp -d /dev/shm/hft-workload-metrics.XXXXXXXX)
+  export HFT_METRICS_DIR="$test_metrics_dir"
 fi
 pids=()
 stop_children() {
@@ -63,7 +63,7 @@ cleanup() {
   trap - EXIT INT TERM
   stop_children
   rm -rf -- "$runtime"
-  if [[ -n $metrics_dir ]]; then rm -rf -- "$metrics_dir"; fi
+  if [[ -n $test_metrics_dir ]]; then rm -rf -- "$test_metrics_dir"; fi
   if ((status != 0)); then tail -n 40 "$logs"/*.log >&2 || true; fi
   echo "Local workload logs: $logs"
   exit "$status"
@@ -120,10 +120,12 @@ run() {
     sleep 0.5
     kill -STOP "$exchange"
     echo "paused exchange at $(date +%s%N)" >"$logs/$tag-pause.log"
-    "$build/bin/metrics_export" "$metrics_dir" >"$logs/live.prom"
-    grep -Eq '^hft_commands_total\{service="local_exchange"\} [1-9][0-9]*$' "$logs/live.prom"
-    # The collector exits unsuccessfully while both services are running.
-    if "$build/bin/metrics_export" "$metrics_dir/missing"; then exit 1; fi
+    if [[ -n $test_metrics_dir ]]; then
+      "$build/bin/metrics_export" "$test_metrics_dir" >"$logs/live.prom"
+      grep -Eq '^hft_commands_total\{service="local_exchange"\} [1-9][0-9]*$' "$logs/live.prom"
+      # The collector exits unsuccessfully while both services are running.
+      if "$build/bin/metrics_export" "$test_metrics_dir/missing"; then exit 1; fi
+    fi
     sleep 1.5
     kill -CONT "$exchange"
     echo "resumed exchange at $(date +%s%N)" >>"$logs/$tag-pause.log"
@@ -218,13 +220,15 @@ case "$scenario" in
     timed_out=$(value "$meta" total.timedOut)
     late=$(value "$meta" total.lateResponses)
     late_sends=$(value "$meta" measurement.lateSends)
-    "$build/bin/metrics_export" "$metrics_dir" >"$logs/final.prom"
-    for service in workload_trader local_exchange; do
-      grep -Fxq "hft_commands_total{service=\"$service\"} $(value "$meta" total.sent)" "$logs/final.prom"
-      grep -Fxq "hft_events_total{service=\"$service\"} $(value "$meta" events)" "$logs/final.prom"
-    done
-    grep -Fxq "hft_timeouts_total{service=\"workload_trader\"} $(( $(value "$meta" total.sendTimeouts) + timed_out ))" "$logs/final.prom"
-    grep -Fxq "hft_failures_total{service=\"workload_trader\"} $(value "$meta" total.sendFailed)" "$logs/final.prom"
+    if [[ -n $test_metrics_dir ]]; then
+      "$build/bin/metrics_export" "$test_metrics_dir" >"$logs/final.prom"
+      for service in workload_trader local_exchange; do
+        grep -Fxq "hft_commands_total{service=\"$service\"} $(value "$meta" total.sent)" "$logs/final.prom"
+        grep -Fxq "hft_events_total{service=\"$service\"} $(value "$meta" events)" "$logs/final.prom"
+      done
+      grep -Fxq "hft_timeouts_total{service=\"workload_trader\"} $(( $(value "$meta" total.sendTimeouts) + timed_out ))" "$logs/final.prom"
+      grep -Fxq "hft_failures_total{service=\"workload_trader\"} $(value "$meta" total.sendFailed)" "$logs/final.prom"
+    fi
     echo "overload: sendFailed=$failed sendTimeouts=$timeouts timedOut=$timed_out lateResponses=$late lateSends=$late_sends"
     [[ $failed -gt 0 && $timeouts == "$failed" && $timed_out -gt 0 && $late -gt 0 && $late_sends -gt 0 ]] ||
       { echo 'overload was not observed in the accounting' >&2; exit 1; }

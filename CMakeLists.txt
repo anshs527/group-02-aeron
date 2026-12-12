@@ -275,6 +275,8 @@ if(BUILD_TESTING)
       LABELS "integration;workload" TIMEOUT 60)
   endforeach()
 
+  set_tests_properties(local_workload_overload PROPERTIES ENVIRONMENT "HFT_TEST_OVERLOAD_METRICS=1")
+
   add_executable(hft_matching_exception_tests tests/order_book_exception_test.cpp)
   target_link_libraries(hft_matching_exception_tests PRIVATE hft_matching GTest::gtest_main)
   hft_target(hft_matching_exception_tests)
