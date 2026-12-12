@@ -18,6 +18,10 @@ shift
 root=$(cd "$(dirname "$0")/.." && pwd)
 build=$(realpath "${1:-$root/build/debug}")
 scenario=${2:-steady}
+tuning=("${@:3}")
+for ((i=0; i<${#tuning[@]}; i+=2)); do
+  case ${tuning[i]} in --idle-strategy|--drain-cap) ;; *) echo "Unknown tuning flag: ${tuning[i]}" >&2; exit 2;; esac
+done
 case "$scenario" in
   steady|burst|overload) spec="$root/tests/fixtures/workload/$scenario.txt" ;;
   repeat) spec="$root/tests/fixtures/workload/repeat.txt" ;;
@@ -87,7 +91,7 @@ run() {
   local tag=$1
   "$build/bin/local_exchange" "${args[@]}" >"$logs/$tag-exchange.log" 2>&1 &
   local exchange=$!; pids+=("$exchange")
-  "$build/bin/workload_trader" "${args[@]}" --workload "$spec" \
+  "$build/bin/workload_trader" "${args[@]}" --workload "$spec" "${tuning[@]}" \
     --metadata-out "$logs/$tag-metadata.txt" --results-dir "$logs/$tag-results" \
     --commit "$commit" --commit-diff "$commit_diff" >"$logs/$tag-trader.log" 2>&1 &
   local trader=$!; pids+=("$trader")

@@ -383,3 +383,12 @@ not set by this tool.
   - Unsent commands and send failures have no latency at all. They appear only
     in the counters and the `pNN.all` denominator.
   - Answers are read in route order, at most 64 events per route per iteration.
+
+### Comparing trader settings
+
+Run `bash scripts/local_workload.sh build/release repeat` for the default and
+append `--idle-strategy spin --drain-cap 1` for a candidate. Keep the workload
+file, seed, rate, deadlines, and machine conditions fixed. Each trader restart
+applies both settings. The default idle strategy is `yield`; `spin` immediately
+polls again when idle. The drain cap is 1–64 events per route per iteration
+(default 64). Each run records both values as `client.idle` and `client.drainCap`.
