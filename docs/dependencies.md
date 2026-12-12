@@ -248,3 +248,11 @@ Use HashiCorp Terraform 1.12.2 and registry.terraform.io/hashicorp/google
 6.45.0 with the signed distribution checksums in infra/terraform/.terraform.lock.hcl.
 Both x86-64 guests use ubuntu-os-cloud/ubuntu-2404-noble-amd64-v20261024.
 Review all three pins together with the mock plan before upgrading.
+
+## Service metrics
+
+The in-tree `metrics_export` executable writes Prometheus text exposition using
+C++20 and existing Linux tmpfs, mmap, and file-lock facilities. This adds no
+third-party build or runtime dependency and changes no dependency pins. An
+existing node_exporter textfile collector can ingest its output as described in
+[Local trading](local-trading.md#service-metrics).

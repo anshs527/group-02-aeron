@@ -34,7 +34,7 @@ Publications::Publications(const std::string& directory, std::int32_t incrementa
             return;
         std::this_thread::yield();
     }
-    throw std::runtime_error("market-data feed: publication registration timeout");
+    hft::metrics::timeout("market-data feed: publication registration timeout");
 }
 void Publications::check() {
     std::lock_guard lock(errors_->mutex);
@@ -99,7 +99,7 @@ Subscriptions::Subscriptions(const std::string& directory, std::int32_t incremen
                 return subscription;
             std::this_thread::yield();
         }
-        throw std::runtime_error("market-data consumer: subscription registration timeout");
+        hft::metrics::timeout("market-data consumer: subscription registration timeout");
     };
     // Order matters: incrementals first (docs/market-data.md, recovery step 1).
     incrementals_ = subscribe(incremental_stream);

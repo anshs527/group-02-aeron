@@ -1,4 +1,5 @@
 #include "hft/scripted_client.hpp"
+#include "hft/service_counters.hpp"
 
 #include <algorithm>
 #include <sstream>
@@ -115,6 +116,7 @@ const ScriptCommand* ScriptedClient::pending_command() const {
 void ScriptedClient::check_timeout(TimePoint now) {
     if ((status_ == ScriptStatus::pending_send || status_ == ScriptStatus::awaiting_responses) &&
         now >= deadline_) {
+        metrics::add(metrics::timeouts);
         std::ostringstream reason;
         reason << "timeout";
         if (status_ == ScriptStatus::pending_send)

@@ -249,3 +249,55 @@ The existing launcher leaves market data disabled. The native-driver opt-in
 exchange scenario runs with `bash scripts/market_data_ipc.sh build/debug` and
 verifies initial/periodic snapshots and a known order/fill/cancel scenario. No
 production market-data consumer is added.
+
+## Service metrics
+
+Create a private tmpfs directory per trading deployment and export its path in
+the environment of the exchange and traders before starting them. Keep the
+directory across service restarts. For example:
+
+```bash
+export HFT_METRICS_DIR=$(mktemp -d /dev/shm/hft-trading.XXXXXXXX)
+# Start the services with this environment. Read a snapshot at any time:
+build/debug/bin/metrics_export "$HFT_METRICS_DIR"
+```
+
+The standalone exporter emits Prometheus text exposition. To feed an existing
+node_exporter textfile collector, run the following periodically under an account
+with read access to the metrics directory. Set `TEXTFILE_DIR` to the collector's
+configured directory. Atomic rename publishes only successful, complete exports.
+
+```bash
+tmp=$(mktemp "$TEXTFILE_DIR/hft.XXXXXXXX") || exit 1
+trap 'rm -f "$tmp"' EXIT
+build/debug/bin/metrics_export "$HFT_METRICS_DIR" >"$tmp" &&
+  chmod 0644 "$tmp" && mv "$tmp" "$TEXTFILE_DIR/hft.prom"
+```
+
+Every counter has one fixed `service` label with values `local_exchange`,
+`scripted_trader`, or `workload_trader`. Each role exports the following series.
+
+| Counter | Increments when |
+| --- | --- |
+| `hft_commands_total` | A trader successfully publishes a command or the exchange receives a command frame, including a frame subsequently rejected. |
+| `hft_events_total` | The exchange successfully publishes an order event or a trader polls and decodes one. |
+| `hft_rejected_total` | A counted event is an OrderRejected. |
+| `hft_failures_total` | A service exits with a reported failure or the workload trader records a recoverable failed send. |
+| `hft_timeouts_total` | An application startup, publication, receive, idle, scripted step, or individual workload response deadline expires. A failed send or exit may also increment failures. |
+| `hft_backpressure_total` | A publication encounters Aeron BACK_PRESSURED for the first time on that send. Includes optional exchange feed publications. |
+| `hft_starts_total` | A process acquires the role's counter file, before trading startup. |
+| `hft_restarts_total` | A subsequent process starts with the same role file. The first start contributes zero. |
+
+Use `rate(hft_commands_total{service="local_exchange"}[1m])` for received
+commands per second. Each role has one writer. Startup reserves a fixed tmpfs
+page and takes a nonblocking writer lock. Counter updates use relaxed lock-free
+64-bit accesses on the application thread. Collection reads each counter
+independently, so related counters can advance between reads during live trading.
+The matching engine does no collection work.
+
+With the variable unset or the directory unavailable, services continue without
+publishing counters. A concurrent second instance needs a separate directory
+to expose its own metrics. Service exits leave the last counts available for
+reconciliation. Treat unchanged counts as compatible with both idle and stopped
+services, and monitor the textfile age for collector outages. Removing the
+directory after all services stop, or rebooting, resets its counters.
