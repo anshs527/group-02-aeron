@@ -23,12 +23,18 @@ for ((i=0; i<${#tuning[@]}; i+=2)); do
   case ${tuning[i]} in --idle-strategy|--drain-cap) ;; *) echo "Unknown tuning flag: ${tuning[i]}" >&2; exit 2;; esac
 done
 case "$scenario" in
+  baseline) spec="$root/scripts/baseline.spec" ;;
   steady|burst|overload) spec="$root/tests/fixtures/workload/$scenario.txt" ;;
   repeat) spec="$root/tests/fixtures/workload/repeat.txt" ;;
   *) echo "Unknown scenario: $scenario" >&2; exit 2 ;;
 esac
 mkdir -p "$build/logs"
-logs=$(mktemp -d "$build/logs/local-workload.XXXXXXXX")
+if [[ $scenario == baseline ]]; then
+  logs=${3:?baseline trial directory required}
+  mkdir "$logs"
+else
+  logs=$(mktemp -d "$build/logs/local-workload.XXXXXXXX")
+fi
 runtime=$(mktemp -d /tmp/hft-local-workload.XXXXXXXX)
 pids=()
 stop_children() {
@@ -167,7 +173,7 @@ check_histograms() {
 run first
 meta="$logs/first-metadata.txt"
 case "$scenario" in
-  steady|burst)
+  steady|burst|baseline)
     # No overload expected at these rates: every command sent and answered on time.
     for key in total.sendFailed total.unsent total.timedOut; do
       [[ $(value "$meta" "$key") == 0 ]] || { echo "$key is not 0" >&2; exit 1; }

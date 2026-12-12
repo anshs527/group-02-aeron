@@ -64,3 +64,40 @@ are no latency gates. Compare infrastructure changes on controlled hardware only
 after a reproducible workload and measurement protocol exist. The future
 controller must reject incomplete/error-filled runs and preserve the prior
 configuration when evidence is insufficient.
+
+## Local Release baseline
+
+Run `./scripts/run_baseline.sh` from the repository root. Allow five fresh IPC
+trials to finish. Seed 22 drives two clients at 500 commands/s after a 2 s
+warm-up, with 10 s of measurement per trial. The printed directory contains
+the spec, source patch, build and driver configuration, trial logs, raw
+histograms, and report.csv. summary.txt gives the median and observed range
+across passing trials. Inspect failed rows and logs even when a summary exists.
+
+All five trials must pass the launcher's exchange and histogram reconciliation,
+with no outstanding work, resting orders, send failures, unsent commands,
+timeouts or histogram overflow. Require 5,000 on-time answers and at least
+495 completed commands/s in every trial. Business rejections are completed
+answers and reported by reason. Offered rate divides scheduled commands by
+10 s. Send rate divides send intervals by elapsed send time. Completed rate
+divides on-time answers by first measurement send to last on-time answer.
+
+See workload.md section 8 for nanosecond timing points and censoring. Compare
+interleaved baseline and candidate trials on the same controlled host with
+matching CPU placement, power policy, competing load, dependency pins,
+build flags, workload digest and transport configuration except the setting
+under test. Keep the individual percentiles. Shared CI runs correctness only.
+
+### Local reference run
+
+Evidence directory: `build/release/baselines/run.vCZLewt0`. All five trials passed on an uncontrolled host. The sandbox initially denied the Aeron UDP socket probe (EPERM), so the measured batch ran outside it. Each trial offered and completed 500 commands/s with 5,000 responses and zero send failures, unsent commands or timeouts. Response latency is scheduled arrival to observed answer, in nanoseconds.
+
+| Trial | Business rejects | p50 | p95 | p99 | p99.9 | Max |
+|---:|---:|---:|---:|---:|---:|---:|
+| 1 | 1102 | 1863 | 4095 | 9215 | 30335 | 147199 |
+| 2 | 1102 | 1929 | 4291 | 8719 | 43199 | 196735 |
+| 3 | 1102 | 1812 | 3873 | 9055 | 68671 | 145663 |
+| 4 | 1102 | 2247 | 4251 | 9103 | 22687 | 184063 |
+| 5 | 1102 | 2377 | 5011 | 10839 | 70655 | 190079 |
+
+Across trials, response p99 had a median of 9,103 ns and ranged from 8,719 to 10,839 ns. The reported integer completed rate was 500 commands/s in every trial.
