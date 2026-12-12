@@ -193,6 +193,17 @@ if(BUILD_TESTING)
   hft_target(hft_market_data_tests)
   add_test(NAME market_data COMMAND hft_market_data_tests)
   set_tests_properties(market_data PROPERTIES LABELS "unit;codec;market-data" TIMEOUT 20)
+  add_executable(metrics_writer_peer tests/metrics_writer_peer.cpp)
+  target_include_directories(metrics_writer_peer PRIVATE cpp/common/include)
+  target_link_options(metrics_writer_peer PRIVATE -Wl,--wrap=posix_fallocate)
+  hft_target(metrics_writer_peer)
+  add_test(NAME metrics_writer
+    COMMAND python3 "${CMAKE_CURRENT_SOURCE_DIR}/tests/metrics_writer.py"
+      $<TARGET_FILE:metrics_writer_peer> $<TARGET_FILE:metrics_export>)
+  set_tests_properties(metrics_writer PROPERTIES LABELS integration TIMEOUT 20)
+  add_test(NAME metrics_launcher
+    COMMAND bash "${CMAKE_CURRENT_SOURCE_DIR}/tests/metrics_launcher.sh" "${CMAKE_BINARY_DIR}")
+  set_tests_properties(metrics_launcher PROPERTIES LABELS integration TIMEOUT 100)
   add_test(NAME local_trading_concurrent
     COMMAND bash "${CMAKE_CURRENT_SOURCE_DIR}/scripts/local_trading_concurrent.sh" "${CMAKE_BINARY_DIR}")
   set_tests_properties(local_trading_concurrent PROPERTIES LABELS integration TIMEOUT 55)
@@ -201,12 +212,12 @@ if(BUILD_TESTING)
   hft_target(local_trading_peer)
   foreach(scenario IN ITEMS happy replace no-driver no-peer wrong-response missing-response session-closed identity-reject invalid-command peer-exit duplicate-response misrouted-response wrong-book exchange-crash disconnect-after-command duplicate-command restart slow-consumer stalled-consumer)
     add_test(NAME local_trading_${scenario}
-      COMMAND bash "${CMAKE_CURRENT_SOURCE_DIR}/scripts/local_trading.sh" "${CMAKE_BINARY_DIR}" "${scenario}")
+      COMMAND bash "${CMAKE_CURRENT_SOURCE_DIR}/scripts/local_trading.sh" --test-metrics "${CMAKE_BINARY_DIR}" "${scenario}")
     set_tests_properties(local_trading_${scenario} PROPERTIES LABELS integration TIMEOUT 50)
   endforeach()
   foreach(scenario IN ITEMS happy no-peer disconnect-after-command slow-consumer stalled-consumer)
     add_test(NAME local_trading_udp_${scenario}
-      COMMAND bash "${CMAKE_CURRENT_SOURCE_DIR}/scripts/local_trading.sh" "${CMAKE_BINARY_DIR}" "${scenario}" udp)
+      COMMAND bash "${CMAKE_CURRENT_SOURCE_DIR}/scripts/local_trading.sh" --test-metrics "${CMAKE_BINARY_DIR}" "${scenario}" udp)
     set_tests_properties(local_trading_udp_${scenario} PROPERTIES
       LABELS "integration;udp" RESOURCE_LOCK local_trading_udp TIMEOUT 50)
   endforeach()
