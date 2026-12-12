@@ -241,3 +241,10 @@ See [the VM runbook](../infra/vagrant/README.md).
   - updating the dependency manifest, this section and docs/workload.md 8.3.
 
   The text dump could be kept next to it for review without tools.
+
+## Compute Engine UDP experiments
+
+Use HashiCorp Terraform 1.12.2 and registry.terraform.io/hashicorp/google
+6.45.0 with the signed distribution checksums in infra/terraform/.terraform.lock.hcl.
+Both x86-64 guests use ubuntu-os-cloud/ubuntu-2404-noble-amd64-v20261024.
+Review all three pins together with the mock plan before upgrading.

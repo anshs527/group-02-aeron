@@ -8,6 +8,20 @@ run=${host_logs##*/}
 echo "VM acceptance logs: $host_logs"
 exec 9<Vagrantfile
 flock -n 9
+if [[ ${HFT_GCP:-0} == 1 ]]; then
+  : "${HFT_PROJECT:?}" "${HFT_EXPERIMENT:?}"
+  gcp_ssh() {
+    timeout --kill-after=3s 65s gcloud compute ssh "$HFT_EXPERIMENT-$1" --project="$HFT_PROJECT" \
+      --zone=us-central1-a --tunnel-through-iap --quiet --command="$2"
+  }
+  remote() { gcp_ssh "$@"; }
+  date -u >"$host_logs/host.log"
+  for role in exchange trader; do
+    gcloud compute instances describe "$HFT_EXPERIMENT-$role" --zone=us-central1-a \
+      --project="$HFT_PROJECT" --format='yaml(name,zone,machineType,disks,networkInterfaces)' >>"$host_logs/host.log"
+  done
+  remote exchange 'cat /opt/hft/source-revision.txt' >>"$host_logs/host.log"
+else
 {
   date -u
   uname -a
@@ -26,6 +40,7 @@ done
 remote() {
   timeout --kill-after=3s 65s ssh -F "$host_logs/$1.ssh" -o BatchMode=yes -T "$1" "$2"
 }
+fi
 exchange_command="timeout --kill-after=5s 55s bash /opt/hft/infra/vagrant/guest.sh exchange $scenario $run"
 run_exchange() {
   if [[ $scenario == slow-consumer || $scenario == stalled-consumer ]]; then
