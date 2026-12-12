@@ -16,9 +16,9 @@ cleanup() {
 trap cleanup EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
-bash "$root/scripts/local_trading.sh" "$build" >"$logs/a.log" 2>&1 &
+bash "$root/scripts/local_trading.sh" --test-metrics "$build" >"$logs/a.log" 2>&1 &
 pids+=("$!")
-bash "$root/scripts/local_trading.sh" "$build" >"$logs/b.log" 2>&1 &
+bash "$root/scripts/local_trading.sh" --test-metrics "$build" >"$logs/b.log" 2>&1 &
 pids+=("$!")
 for pid in "${pids[@]}"; do wait "$pid"; done
 [[ $(sed -n 's/^Local trading logs: //p' "$logs/a.log") != $(sed -n 's/^Local trading logs: //p' "$logs/b.log") ]]
