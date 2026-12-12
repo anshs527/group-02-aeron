@@ -196,3 +196,29 @@ TEST(LocalTradingOptions, MarketDataRequiresStateAndDistinctStreams) {
                  std::invalid_argument);
 }
 } // namespace
+// Issue #72: the event tap is exchange-only, off by default, absolute, and
+// bounded; a capacity without a tap is an error rather than silently ignored.
+TEST(LocalTradingOptions, EventTapIsOptInAndExchangeOnly) {
+    const auto off = parse({"exchange", "--aeron-dir", "/tmp/test"});
+    EXPECT_TRUE(off.event_tap.empty());
+    EXPECT_EQ(off.event_tap_capacity, 65536U);
+    const auto on = parse({"exchange", "--aeron-dir", "/tmp/test", "--event-tap", "/dev/shm/tap",
+                           "--event-tap-capacity", "1024"});
+    EXPECT_EQ(on.event_tap, "/dev/shm/tap");
+    EXPECT_EQ(on.event_tap_capacity, 1024U);
+    for (auto capacity : {"16", "1048576"})
+        EXPECT_NO_THROW(parse({"exchange", "--aeron-dir", "/tmp/test", "--event-tap",
+                               "/dev/shm/tap", "--event-tap-capacity", capacity}));
+    for (auto capacity : {"15", "1048577", "0", "x"})
+        EXPECT_THROW(parse({"exchange", "--aeron-dir", "/tmp/test", "--event-tap", "/dev/shm/tap",
+                            "--event-tap-capacity", capacity}),
+                     std::invalid_argument);
+    EXPECT_THROW(parse({"exchange", "--aeron-dir", "/tmp/test", "--event-tap-capacity", "1024"}),
+                 std::invalid_argument);
+    EXPECT_THROW(parse({"exchange", "--aeron-dir", "/tmp/test", "--event-tap", "relative"}),
+                 std::invalid_argument);
+    EXPECT_THROW(parse({"trader", "--aeron-dir", "/tmp/test", "--fixture", "demo", "--event-tap",
+                        "/dev/shm/tap"},
+                       true),
+                 std::invalid_argument);
+}

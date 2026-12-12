@@ -33,6 +33,10 @@ struct Options {
     std::chrono::milliseconds md_snapshot_interval{1000};
     md::PublisherLimits md_limits;
     std::chrono::milliseconds timeout{5000};
+    // Issue #72: opt-in read-only event tap (docs/live-replay.md). Exchange only;
+    // empty means off, which is the default and the benchmark configuration.
+    std::string event_tap;
+    std::uint64_t event_tap_capacity = std::uint64_t{1} << 16;
 };
 inline bool valid_udp_channel(std::string_view uri) {
     constexpr std::string_view prefix = "aeron:udp?";
@@ -96,6 +100,8 @@ inline Options options(int argc, char** argv, bool trader) {
             result.md_session_state = value;
         else if (key == "--fixture")
             result.fixture = value;
+        else if (key == "--event-tap" && !trader)
+            result.event_tap = value;
         else if (key == "--workload" && trader)
             result.workload = value;
         else if (key == "--idle-strategy" && trader) {
@@ -134,6 +140,8 @@ inline Options options(int argc, char** argv, bool trader) {
                 result.md_snapshot_stream = n;
             else if (key == "--md-snapshot-interval-ms" && !trader && n <= 60000)
                 result.md_snapshot_interval = std::chrono::milliseconds(n);
+            else if (key == "--event-tap-capacity" && !trader && n >= 16 && n <= (1 << 20))
+                result.event_tap_capacity = static_cast<std::uint64_t>(n);
             else if (key == "--md-max-orders" && !trader)
                 result.md_limits.orders = static_cast<std::size_t>(n);
             else if (key == "--md-max-levels" && !trader)
@@ -172,6 +180,10 @@ inline Options options(int argc, char** argv, bool trader) {
         result.workload.empty())
         throw std::invalid_argument(
             "--metadata-out, --results-dir, --commit and --commit-diff require --workload");
+    if (seen.contains("--event-tap-capacity") && result.event_tap.empty())
+        throw std::invalid_argument("--event-tap-capacity requires --event-tap");
+    if (!result.event_tap.empty() && result.event_tap.front() != '/')
+        throw std::invalid_argument("--event-tap must be absolute");
     if (!result.results_dir.empty() && result.results_dir.front() != '/')
         throw std::invalid_argument("--results-dir must be absolute");
     const auto channels = {result.a.command_channel, result.a.event_channel,

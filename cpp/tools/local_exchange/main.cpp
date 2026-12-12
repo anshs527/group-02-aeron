@@ -1,4 +1,5 @@
 #include "../local_trading/options.hpp"
+#include "hft/event_tap.hpp"
 #include "hft/feed_session.hpp"
 #include "hft/gateway.hpp"
 #include "hft/market_data_publisher.hpp"
@@ -8,6 +9,7 @@
 #include "hft/service_metrics.hpp"
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <cstdlib>
 #include <fstream>
 #include <iostream>
@@ -25,6 +27,11 @@ class MatchingSink final : public hft::CommandSink {
     void cancel(const hft::CancelOrder& order) override { book.cancel(order, events); }
     void replace(const hft::ReplaceOrder& order) override { book.replace(order, events); }
 };
+std::uint64_t wall_ns() {
+    return static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(
+                                          std::chrono::system_clock::now().time_since_epoch())
+                                          .count());
+}
 const char* side_name(hft::Side side) { return side == hft::Side::buy ? "Buy" : "Sell"; }
 template <typename Order> std::string describe(const Order& order, std::uint64_t leaves) {
     return std::string("side=") + side_name(order.side) +
@@ -84,6 +91,15 @@ int main(int argc, char** argv) {
         }
         std::signal(SIGINT, hft::local::stop);
         std::signal(SIGTERM, hft::local::stop);
+        // Off unless --event-tap is given (never in benchmarks, docs/live-replay.md).
+        // Created before the clients connect, so a viewer can attach first.
+        // Writing never waits; a slow or absent reader only misses records.
+        std::unique_ptr<hft::tap::Writer> tap;
+        if (!config.event_tap.empty()) {
+            tap = std::make_unique<hft::tap::Writer>(config.event_tap, config.event_tap_capacity);
+            std::cout << "EXCHANGE EVENT TAP path=" << config.event_tap
+                      << " capacity=" << tap->capacity() << std::endl;
+        }
         hft::TradingEndpoint a(config.a, hft::TradingRole::exchange, hft::ConnectionMode::deferred);
         hft::TradingEndpoint b(config.b, hft::TradingRole::exchange, hft::ConnectionMode::deferred);
         hft::local::wait_ready(a, b, hft::Clock::now() + config.a.startup_timeout);
@@ -127,6 +143,17 @@ int main(int argc, char** argv) {
                 if (outcome.reject)
                     engine.events.emplace_back(*outcome.reject);
                 ++commands;
+                if (tap) {
+                    const auto from = static_cast<std::uint32_t>(route + 1);
+                    const auto resting = engine.book.live_order_count();
+                    try {
+                        tap->write(hft::tap::command_record(
+                            hft::decode_command(std::span<char>(storage).first(length)), from,
+                            resting, wall_ns()));
+                    } catch (const std::exception&) {
+                        tap->write(hft::tap::invalid_command_record(from, resting, wall_ns()));
+                    }
+                }
                 if (scenario) {
                     if (commands > scenario->steps().size())
                         throw std::runtime_error(
@@ -172,6 +199,8 @@ int main(int argc, char** argv) {
                             " for command clientId=" + std::to_string(route + 1) +
                             " clientOrderId=" + std::to_string(id));
                     }
+                    if (tap)
+                        tap->write(hft::tap::event_record(event, recipient, wall_ns()));
                     ++sent;
                 }
                 idle_deadline = hft::Clock::now() + config.timeout;
