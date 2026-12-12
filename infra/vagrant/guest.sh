@@ -41,7 +41,9 @@ printf '%s\n' "$route"
 if [[ $role == exchange && ( $scenario == loss || $scenario == reorder ) ]]; then
   nic=$(awk 'NR == 1 {for (i=1; i<NF; i++) if ($i == "dev") print $(i+1)}' <<<"$route")
   [[ -n $nic && $nic != lo ]]
-  ip -4 -o address show dev "$nic" | grep -F " $local_ip/24 "
+  ip -4 -o address show dev "$nic" | grep -F " $local_ip/"
+  management_nic=$(ip -4 route show default | awk 'NR == 1 {print $5}')
+  [[ -n $management_nic && $nic != "$management_nic" ]]
   if [[ $scenario == loss ]]; then
     sudo -n tc qdisc add dev "$nic" root netem loss random 10%
   else

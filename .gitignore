@@ -34,3 +34,6 @@ service-account*.json
 .vagrant/
 CMakeUserPresets.json
 .DS_Store
+terraform.tfstate.d/
+crash*.log
+*.tfvars.json
