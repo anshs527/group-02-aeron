@@ -18,7 +18,12 @@ shift
 root=$(cd "$(dirname "$0")/.." && pwd)
 build=$(realpath "${1:-$root/build/debug}")
 scenario=${2:-steady}
-tuning=("${@:3}")
+if [[ $scenario == baseline ]]; then
+  logs=${3:?baseline trial directory required}
+  tuning=("${@:4}")
+else
+  tuning=("${@:3}")
+fi
 for ((i=0; i<${#tuning[@]}; i+=2)); do
   case ${tuning[i]} in --idle-strategy|--drain-cap) ;; *) echo "Unknown tuning flag: ${tuning[i]}" >&2; exit 2;; esac
 done
@@ -30,7 +35,6 @@ case "$scenario" in
 esac
 mkdir -p "$build/logs"
 if [[ $scenario == baseline ]]; then
-  logs=${3:?baseline trial directory required}
   mkdir "$logs"
 else
   logs=$(mktemp -d "$build/logs/local-workload.XXXXXXXX")
