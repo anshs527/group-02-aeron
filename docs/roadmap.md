@@ -69,7 +69,7 @@ workflow.
 
 Task 6 status: the open-loop workload (issue #22) and its HdrHistogram latency
 recording (issue #23, workload.md section 8) are implemented. A controlled
-baseline on dedicated hardware has not been established; existing runs are
-functional validation only.
+baseline on dedicated hardware has not been established; five uncontrolled Release trials passed the local baseline gates
+(see docs/measurement.md for results and reproduction).
 
 Pending non-feature decision: team license selection before publication.
