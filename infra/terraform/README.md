@@ -64,15 +64,29 @@ for both guests (including reviewed untracked source files):
 set -euo pipefail
 umask 077
 stage=$(mktemp -d)
-git ls-files -co --exclude-standard -z >"$stage/manifest"
+git ls-files --cached --others --exclude-standard --deduplicate -z |
+  while IFS= read -r -d '' path; do
+    if [[ -e $path || -L $path ]]; then
+      printf '%s\0' "$path"
+    fi
+  done >"$stage/manifest"
 tar --null --no-recursion -T "$stage/manifest" -cf "$stage/src.tar"
 git rev-parse HEAD >"$stage/source-revision.txt"
 git status --porcelain >>"$stage/source-revision.txt"
 sha256sum "$stage/src.tar" >>"$stage/source-revision.txt"
 tar -rf "$stage/src.tar" -C "$stage" source-revision.txt
+# Log the digest of the completed archive sent to both guests.
+sha256sum "$stage/src.tar" | tee "$stage/upload.sha256"
 for role in exchange trader; do
   gcloud compute ssh "$HFT_EXPERIMENT-$role" --project="$HFT_PROJECT" --zone=us-central1-a \
-    --tunnel-through-iap --command='set -e; sudo mkdir -p /opt/hft; sudo chown "$(id -u):$(id -g)" /opt/hft; tar -xf - -C /opt/hft; bash /opt/hft/infra/terraform/prepare-guest.sh '"$role" <"$stage/src.tar"
+    --tunnel-through-iap --command='set -e
+      incoming=$(sudo mktemp -d /opt/hft-upload.XXXXXXXX)
+      trap "sudo rm -rf -- $incoming" EXIT
+      sudo chown "$(id -u):$(id -g)" "$incoming"
+      tar -xf - -C "$incoming"
+      sudo rm -rf -- /opt/hft
+      sudo mv -T -- "$incoming" /opt/hft
+      bash /opt/hft/infra/terraform/prepare-guest.sh '"$role" <"$stage/src.tar"
 done
 for scenario in happy no-peer disconnect-after-command slow-consumer stalled-consumer loss reorder; do
   HFT_GCP=1 bash infra/vagrant/acceptance.sh "$scenario"
