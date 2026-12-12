@@ -18,6 +18,15 @@ shift
 root=$(cd "$(dirname "$0")/.." && pwd)
 build=$(realpath "${1:-$root/build/debug}")
 scenario=${2:-steady}
+if [[ $scenario == baseline ]]; then
+  logs=${3:?baseline trial directory required}
+  tuning=("${@:4}")
+else
+  tuning=("${@:3}")
+fi
+for ((i=0; i<${#tuning[@]}; i+=2)); do
+  case ${tuning[i]} in --idle-strategy|--drain-cap) ;; *) echo "Unknown tuning flag: ${tuning[i]}" >&2; exit 2;; esac
+done
 case "$scenario" in
   baseline) spec="$root/scripts/baseline.spec" ;;
   steady|burst|overload) spec="$root/tests/fixtures/workload/$scenario.txt" ;;
@@ -26,7 +35,6 @@ case "$scenario" in
 esac
 mkdir -p "$build/logs"
 if [[ $scenario == baseline ]]; then
-  logs=${3:?baseline trial directory required}
   mkdir "$logs"
 else
   logs=$(mktemp -d "$build/logs/local-workload.XXXXXXXX")
@@ -93,7 +101,7 @@ run() {
   local tag=$1
   "$build/bin/local_exchange" "${args[@]}" >"$logs/$tag-exchange.log" 2>&1 &
   local exchange=$!; pids+=("$exchange")
-  "$build/bin/workload_trader" "${args[@]}" --workload "$spec" \
+  "$build/bin/workload_trader" "${args[@]}" --workload "$spec" "${tuning[@]}" \
     --metadata-out "$logs/$tag-metadata.txt" --results-dir "$logs/$tag-results" \
     --commit "$commit" --commit-diff "$commit_diff" >"$logs/$tag-trader.log" 2>&1 &
   local trader=$!; pids+=("$trader")

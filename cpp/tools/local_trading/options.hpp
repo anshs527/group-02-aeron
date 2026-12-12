@@ -18,6 +18,8 @@ inline volatile std::sig_atomic_t stopping = 0;
 inline void stop(int) { stopping = 1; }
 struct Options {
     TradingOptions a, b;
+    bool yield_when_idle = true;
+    std::size_t drain_cap = 64;
     std::string fixture;
     std::size_t stop_after_step = 0;
     // Open-loop workload trader (issue #22): spec file, metadata output, and a
@@ -96,7 +98,16 @@ inline Options options(int argc, char** argv, bool trader) {
             result.fixture = value;
         else if (key == "--workload" && trader)
             result.workload = value;
-        else if (key == "--metadata-out" && trader)
+        else if (key == "--idle-strategy" && trader) {
+            if (value != "yield" && value != "spin")
+                throw std::invalid_argument("--idle-strategy requires yield or spin");
+            result.yield_when_idle = value == "yield";
+        } else if (key == "--drain-cap" && trader) {
+            const auto end = value.data() + value.size();
+            const auto [ptr, error] = std::from_chars(value.data(), end, result.drain_cap);
+            if (error != std::errc{} || ptr != end || result.drain_cap < 1 || result.drain_cap > 64)
+                throw std::invalid_argument("--drain-cap requires an integer from 1 to 64");
+        } else if (key == "--metadata-out" && trader)
             result.metadata_out = value;
         else if (key == "--commit" && trader)
             result.commit = value;
@@ -153,6 +164,9 @@ inline Options options(int argc, char** argv, bool trader) {
             "absolute --aeron-dir and exactly one trader --fixture or --workload required");
     if (!result.workload.empty() && result.stop_after_step != 0)
         throw std::invalid_argument("--stop-after-step applies to --fixture only");
+    if ((seen.contains("--idle-strategy") || seen.contains("--drain-cap")) &&
+        result.workload.empty())
+        throw std::invalid_argument("tuning options require --workload");
     if ((!result.metadata_out.empty() || !result.commit.empty() || !result.results_dir.empty() ||
          !result.commit_diff.empty()) &&
         result.workload.empty())

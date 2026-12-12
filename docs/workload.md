@@ -67,8 +67,8 @@ Examples are in `tests/fixtures/workload/`.
 
 ## 3. Sending and the run
 
-One thread runs a loop: read up to `drain_cap` events from each route
-(`cpp/trader/include/hft/workload.hpp`), apply timeouts, then send at most one
+One thread drains each route up to the configured cap (default 64 events per route)
+(`cpp/trader/include/hft/workload.hpp`), applies timeouts, then sends at most one
 due command. One command can produce several events (OrderAccepted plus fills),
 so reading only one per route per iteration would let a backlog build after a
 stall and timestamp answers late; the cap keeps a flood of events from stopping
@@ -327,7 +327,7 @@ Format 2 adds these fields to the format 1 fields of section 5:
 | Seed, warm-up, workload | `spec.*` (seed, warmupMs, measureMs, rates, timeouts, ...), `planDigest`, `responseDigest` |
 | Run class | `runClass=functional-validation` for Debug, sanitizer or CI (`CI`/`GITHUB_ACTIONS` set) builds; `runClass=uncontrolled-release` otherwise; `runClassNote` |
 | Build and dependencies | `build.{type,sanitizers,compiler,cmakeVersion}`, `dependency.{aeron,googletest,hdrHistogram,sbe,java}` from a header CMake generates in the build tree |
-| Client configuration | `client.{a,b}.{commandChannel,eventChannel,commandStream,eventStream}`, `client.startupTimeoutMs`, `client.drainCap`, `client.threads=1`, `client.idle=yield` |
+| Client configuration | `client.{a,b}.{commandChannel,eventChannel,commandStream,eventStream}`, `client.startupTimeoutMs`, `client.drainCap`, `client.threads=1`, `client.idle` (default `yield`) |
 | Commit | `commit` (the launcher passes `git describe --always --dirty --abbrev=40`), `commitDiffSha256` (SHA-256 of `git diff HEAD`, or `clean`; untracked files are not covered). Both are `unknown` when `$root` is not the top of a Git work tree, for example a `git archive` extract; a Git error while reading the diff also gives `unknown` |
 | Host | `host`, `os.kernel`, `os.machine`, `os.pretty`, `cpu.model`, `cpu.logical`, `cpu.affinity`, `cpu.governor` (`unavailable` where sysfs lacks it, e.g. WSL2), `mem.total`, `startedAtUnixNs` |
 
@@ -382,4 +382,26 @@ not set by this tool.
     can be `unobserved`.
   - Unsent commands and send failures have no latency at all. They appear only
     in the counters and the `pNN.all` denominator.
-  - Answers are read in route order, at most 64 events per route per iteration.
+  - The starting route alternates each iteration. The per-route drain cap defaults to 64 events.
+
+### Comparing trader settings
+
+Use `bash scripts/local_workload.sh build/release repeat` as a smoke test. It
+runs the single-client fixture twice on fresh exchanges and checks that the plan
+digest, response digest, and counts match.
+
+For a five-trial comparison, run both batches on the same machine under similar
+load. Each command launches five Release trials using `scripts/baseline.spec`.
+
+```bash
+./scripts/run_baseline.sh
+./scripts/run_baseline.sh --idle-strategy spin --drain-cap 1
+```
+
+The default trader yields when idle and drains up to 64 events per route. The
+second command polls again immediately when idle and drains at most one event
+per route. In each printed evidence directory, check trials 1 through 5 in
+`<trial>/first-metadata.txt`. All ten trials should have the same `planDigest`
+and `offeredRate`. The default trials should record `client.idle=yield` and
+`client.drainCap=64`, and the tuned trials should record `client.idle=spin` and
+`client.drainCap=1`. Each batch's `summary.txt` should report `5/5 valid trials`.

@@ -8,6 +8,27 @@ hft::local::Options parse(std::vector<std::string> arguments, bool trader = fals
         argv.push_back(value.data());
     return hft::local::options(static_cast<int>(argv.size()), argv.data(), trader);
 }
+TEST(LocalTradingOptions, WorkloadTuning) {
+    auto workload = [](std::vector<std::string> flags) {
+        std::vector<std::string> args{"trader", "--aeron-dir", "/tmp/test", "--workload", "spec"};
+        args.insert(args.end(), flags.begin(), flags.end());
+        return parse(args, true);
+    };
+    EXPECT_TRUE(workload({}).yield_when_idle);
+    EXPECT_EQ(workload({}).drain_cap, 64U);
+    EXPECT_FALSE(workload({"--idle-strategy", "spin"}).yield_when_idle);
+    EXPECT_TRUE(workload({"--idle-strategy", "yield"}).yield_when_idle);
+    EXPECT_EQ(workload({"--drain-cap", "1"}).drain_cap, 1U);
+    EXPECT_EQ(workload({"--drain-cap", "64"}).drain_cap, 64U);
+    for (auto bad : {"0", "-1", "65", "1x", "1.2", "99999999999999999999999"})
+        EXPECT_THROW(workload({"--drain-cap", bad}), std::invalid_argument);
+    EXPECT_THROW(workload({"--idle-strategy", "wait"}), std::invalid_argument);
+    for (bool trader : {false, true})
+        EXPECT_THROW(
+            parse({"tool", "--aeron-dir", "/tmp/test", "--fixture", "demo", "--drain-cap", "1"},
+                  trader),
+            std::invalid_argument);
+}
 TEST(LocalTradingOptions, ExplicitRoutesAndDefaults) {
     const auto options = parse({"exchange", "--aeron-dir", "/tmp/test"});
     EXPECT_EQ(options.a.command_stream, 2001);

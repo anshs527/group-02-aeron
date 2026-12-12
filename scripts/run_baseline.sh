@@ -14,7 +14,7 @@ systemd-detect-virt >"$out/virtualization.txt" || true
 for trial in {1..5}; do
   status=0
   cat /proc/loadavg >>"$out/load.txt"
-  bash scripts/local_workload.sh build/release baseline "$out/$trial" >"$out/$trial.log" 2>&1 || status=$?
+  bash scripts/local_workload.sh build/release baseline "$out/$trial" "$@" >"$out/$trial.log" 2>&1 || status=$?
   echo "$status" >"$out/$trial.status"
   cat /proc/loadavg >>"$out/load.txt"
 done
