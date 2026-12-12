@@ -29,12 +29,6 @@ if [[ $test_metrics == true ]]; then
   if [[ $scenario == identity-reject ]]; then
     export HFT_METRICS_DIR="$test_metrics_dir/missing"
   fi
-# Keep one private tmpfs metrics directory across the simulated process restart.
-metrics_dir=$(mktemp -d /dev/shm/hft-metrics.XXXXXXXX)
-export HFT_METRICS_DIR="$metrics_dir"
-if [[ $scenario == identity-reject ]]; then
-  # Fail metrics initialization in both processes while the trading oracle runs.
-  export HFT_METRICS_DIR="$metrics_dir/missing"
 fi
 pids=()
 stop_children() {
@@ -55,7 +49,6 @@ cleanup() {
   stop_children
   rm -rf -- "$runtime"
   if [[ -n $test_metrics_dir ]]; then rm -rf -- "$test_metrics_dir"; fi
-  rm -rf -- "$runtime" "$metrics_dir"
   if ((status != 0)); then cat "$logs"/*.log >&2 || true; fi
   echo "Local trading logs: $logs"
   exit "$status"
@@ -304,25 +297,4 @@ if [[ $test_metrics == true ]]; then
     identity-reject) [[ ! -e "$test_metrics_dir/local_exchange.v1" ]] ;;
   esac
 fi
-# No exporter ran during trading. Read the final snapshots in a separate process.
-"$build/bin/metrics_export" "$metrics_dir" >"$logs/metrics.prom"
-metric() { grep -Fx "hft_${1}_total{service=\"$2\"} $3" "$logs/metrics.prom" >/dev/null; }
-case "$scenario" in
-  happy|replace)
-    rejects=$(grep -c '^expect: .*msg=OrderRejected ' "$fixture" || true)
-    for service in local_exchange scripted_trader; do
-      metric commands "$service" "$commands"
-      metric events "$service" "$events"
-      metric rejected "$service" "$rejects"
-      metric failures "$service" 0
-      metric timeouts "$service" 0
-      metric starts "$service" 1
-      metric restarts "$service" 0
-    done ;;
-  restart) metric restarts local_exchange 1; metric commands local_exchange 4 ;;
-  missing-response) metric timeouts scripted_trader 1; metric failures scripted_trader 1 ;;
-  slow-consumer|stalled-consumer)
-    grep -Eq '^hft_backpressure_total\{service="local_exchange"\} [1-9][0-9]*$' "$logs/metrics.prom" ;;
-  identity-reject) [[ ! -e "$metrics_dir/local_exchange.v1" ]] ;;
-esac
 cat "$logs/trader.log" "$logs/exchange.log"
