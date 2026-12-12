@@ -107,6 +107,10 @@ target_include_directories(hft_market_data_consumer PUBLIC cpp/trader/include)
 target_link_libraries(hft_market_data_consumer PUBLIC hft_market_data)
 hft_target(hft_market_data_consumer)
 
+add_executable(metrics_export cpp/tools/metrics_export/main.cpp)
+target_include_directories(metrics_export PRIVATE cpp/common/include)
+hft_target(metrics_export)
+
 add_executable(local_exchange cpp/tools/local_exchange/main.cpp)
 target_link_libraries(local_exchange PRIVATE hft_transport hft_scripted_client hft_gateway hft_matching hft_market_data_publisher hft_market_data_transport)
 hft_target(local_exchange)

@@ -2,6 +2,7 @@
 // plan on its own schedule over the two client routes, independent of responses,
 // then drains, cancels its remaining orders and reports the accounting.
 #include "../local_trading/options.hpp"
+#include "hft/service_metrics.hpp"
 #include "hft/workload.hpp"
 #include "hft_build/build_info.hpp"
 
@@ -153,6 +154,7 @@ bool step(Runner& runner, std::array<hft::TradingEndpoint*, 2>& routes, std::uin
         } catch (const std::runtime_error& error) {
             const bool timeout =
                 std::string_view(error.what()).find("publication timeout") != std::string::npos;
+            hft::metrics::add(hft::metrics::failures);
             runner.mark_send_failed(hft::Clock::now(), timeout);
         }
         progress = true;
@@ -162,6 +164,7 @@ bool step(Runner& runner, std::array<hft::TradingEndpoint*, 2>& routes, std::uin
 } // namespace
 
 int main(int argc, char** argv) {
+    hft::metrics::Writer metrics("workload_trader.v1");
     try {
         const auto config = hft::local::options(argc, argv, true);
         if (config.workload.empty())
@@ -247,6 +250,7 @@ int main(int argc, char** argv) {
                   << " responseDigest=" << runner.response_digest() << '\n';
         return 0;
     } catch (const std::exception& error) {
+        hft::metrics::add(hft::metrics::failures);
         std::cerr << "WORKLOAD FAILED: " << error.what() << '\n';
         return 1;
     }

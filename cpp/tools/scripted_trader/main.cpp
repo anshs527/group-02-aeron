@@ -1,10 +1,12 @@
 #include "../local_trading/options.hpp"
 #include "hft/scripted_client.hpp"
+#include "hft/service_metrics.hpp"
 #include <array>
 #include <fstream>
 #include <iostream>
 
 int main(int argc, char** argv) {
+    hft::metrics::Writer metrics("scripted_trader.v1");
     try {
         const auto config = hft::local::options(argc, argv, true);
         if (config.fixture.empty())
@@ -95,6 +97,7 @@ int main(int argc, char** argv) {
         std::cout << "TRADER OK commands=" << sent << " events=" << received << '\n';
         return 0;
     } catch (const std::exception& error) {
+        hft::metrics::add(hft::metrics::failures);
         std::cerr << "TRADER FAILED: " << error.what() << '\n';
         return 1;
     }

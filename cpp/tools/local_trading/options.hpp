@@ -203,6 +203,6 @@ inline void wait_ready(TradingEndpoint& a, TradingEndpoint& b, Deadline deadline
             return;
         std::this_thread::sleep_for(std::chrono::milliseconds(1));
     }
-    throw std::runtime_error("startup timeout waiting for both client routes");
+    hft::metrics::timeout("startup timeout waiting for both client routes");
 }
 } // namespace hft::local

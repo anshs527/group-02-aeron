@@ -1203,3 +1203,26 @@ Check matrix (WSL2, Ubuntu 24.04):
 Not covered: commands still outstanding when a run is stopped or fails keep the
 `responseTimeoutMs` bound, as before. Such runs are already reported as failed.
 No commits, pushes, package installs or provisioned resources.
+
+## Integrated service metrics
+
+Verified locally on Ubuntu 26.04.1 LTS with the Debug preset. The formatting
+check (`bash scripts/format.sh --check`), both modified launchers' Bash syntax
+checks, and `cmake --build --preset debug -j4` exited 0. Fresh generation from
+both XML schemas using the pinned SBE 1.35.0 JAR produced byte-identical codec
+directories to the Debug build.
+
+CTest passed 14/14 unit tests and 39/39 integration tests using
+`ctest --preset debug -L <label> --output-on-failure --no-tests=error -j2`
+with labels `unit` and `integration`. Integration ran with native IPC and
+loopback access. The partial-fill and replace fixtures reconciled commands,
+events, and rejects on both roles. The restart scenario recorded one exchange
+restart. The slow and stalled consumers recorded positive backpressure.
+
+During the overload run a live export succeeded, a second exporter exited
+unsuccessfully, and trading finished with 4,792 commands and 9,766 events on
+both roles. The workload trader exported 59 failed sends and 744 combined send
+and response timeouts, reconciling with workload metadata. These counts describe
+this run and vary with scheduling. The identity-reject scenario also passed
+with the metrics directory unavailable. Ubuntu 24.04 and controlled monitoring
+overhead were outside this verification run.

@@ -1,4 +1,5 @@
 #include "hft/transport.hpp"
+#include "hft/service_counters.hpp"
 
 #include <concurrent/logbuffer/FrameDescriptor.h>
 
@@ -57,7 +58,7 @@ void Endpoint::wait_ready(Deadline deadline) {
             return;
         std::this_thread::sleep_for(std::chrono::milliseconds(1));
     }
-    throw std::runtime_error("startup timeout waiting for driver/peer and both streams");
+    hft::metrics::timeout("startup timeout waiting for driver/peer and both streams");
 }
 
 void Endpoint::check() {
@@ -134,7 +135,7 @@ std::size_t Endpoint::receive(std::span<char> frame, Deadline deadline) {
             return length;
         std::this_thread::yield();
     }
-    throw std::runtime_error("response timeout waiting for complete message");
+    hft::metrics::timeout("response timeout waiting for complete message");
 }
 
 namespace {
@@ -158,14 +159,21 @@ TradingEndpoint::TradingEndpoint(const TradingOptions& options, TradingRole role
                              header_size + 65535, mode) {}
 std::size_t TradingEndpoint::poll_command_frame(std::span<char> storage) {
     require_role(TradingRole::exchange);
-    return endpoint_.poll(storage);
+    auto length = endpoint_.poll(storage);
+    if (length)
+        metrics::add(metrics::commands);
+    return length;
 }
 std::optional<OrderEvent> TradingEndpoint::poll_event() {
     require_role(TradingRole::client);
     const auto length = endpoint_.poll(storage_);
     if (!length)
         return std::nullopt;
-    return decode_event(std::span<char>(storage_).first(length));
+    auto event = decode_event(std::span<char>(storage_).first(length));
+    metrics::add(metrics::events);
+    if (std::holds_alternative<OrderRejected>(event))
+        metrics::add(metrics::rejected);
+    return event;
 }
 void TradingEndpoint::require_role(TradingRole expected) const {
     if (role_ != expected) {
@@ -188,6 +196,7 @@ void TradingEndpoint::send_command(const OrderCommand& command, Deadline deadlin
             endpoint_.send(frame, deadline);
         },
         command);
+    metrics::add(metrics::commands);
 }
 void TradingEndpoint::send_event(const OrderEvent& event, Deadline deadline,
                                  const std::function<void()>& on_backpressure) {
@@ -210,6 +219,9 @@ void TradingEndpoint::send_event(const OrderEvent& event, Deadline deadline,
             endpoint_.send(frame, deadline, on_backpressure);
         },
         event);
+    metrics::add(metrics::events);
+    if (std::holds_alternative<OrderRejected>(event))
+        metrics::add(metrics::rejected);
 }
 OrderCommand TradingEndpoint::receive_command(Deadline deadline) {
     require_role(TradingRole::exchange);

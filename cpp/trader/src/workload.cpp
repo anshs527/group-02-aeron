@@ -1,4 +1,5 @@
 #include "hft/workload.hpp"
+#include "hft/service_counters.hpp"
 
 #include <algorithm>
 #include <charconv>
@@ -458,6 +459,7 @@ void Runner::tick(TimePoint now) {
         auto& c = counters_for(timeout_cursor_);
         --c.outstanding;
         ++c.timed_out;
+        metrics::add(metrics::timeouts);
         ++awaiting_late_;
     }
     const auto limit = cleanup_ ? plan_.commands.size() : planned_;
@@ -487,6 +489,7 @@ void Runner::answer(std::size_t position, State outcome, Nanos at, RejectReason 
         record.answered_late = true;
         --c.outstanding;
         ++c.timed_out;
+        metrics::add(metrics::timeouts);
         ++c.late_responses;
         return;
     }

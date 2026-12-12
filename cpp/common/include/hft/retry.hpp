@@ -1,5 +1,6 @@
 #pragma once
 
+#include "hft/service_counters.hpp"
 #include <chrono>
 #include <cstdint>
 #include <stdexcept>
@@ -29,12 +30,18 @@ inline OfferResult classify_offer(std::int64_t status) {
 }
 
 template <typename Offer> void offer_until(Offer&& offer, Deadline deadline) {
+    bool backpressured = false;
     while (Clock::now() < deadline) {
-        if (classify_offer(offer()) == OfferResult::accepted) {
+        const auto status = offer();
+        if (status == -2 && !backpressured) {
+            metrics::add(metrics::backpressure);
+            backpressured = true;
+        }
+        if (classify_offer(status) == OfferResult::accepted) {
             return;
         }
         std::this_thread::yield();
     }
-    throw std::runtime_error("publication timeout (backpressure or disconnected peer)");
+    hft::metrics::timeout("publication timeout (backpressure or disconnected peer)");
 }
 } // namespace hft

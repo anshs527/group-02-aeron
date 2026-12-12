@@ -5,6 +5,7 @@
 #include "hft/market_data_transport.hpp"
 #include "hft/order_book.hpp"
 #include "hft/scripted_client.hpp"
+#include "hft/service_metrics.hpp"
 #include <algorithm>
 #include <array>
 #include <cstdlib>
@@ -68,6 +69,7 @@ void check_book(const hft::OrderBook& book, const hft::ScenarioStep& step) {
 }
 } // namespace
 int main(int argc, char** argv) {
+    hft::metrics::Writer metrics("local_exchange.v1");
     try {
         const auto config = hft::local::options(argc, argv, false);
         // Without --fixture there is no parsing, no per-command check and no extra output.
@@ -189,7 +191,7 @@ int main(int argc, char** argv) {
             }
             first = (first + 1) % routes.size();
             if (hft::Clock::now() >= idle_deadline)
-                throw std::runtime_error("exchange idle timeout");
+                hft::metrics::timeout("exchange idle timeout");
             if (!progress)
                 std::this_thread::yield();
         }
@@ -202,8 +204,13 @@ int main(int argc, char** argv) {
                     " fixture steps=" + std::to_string(scenario->steps().size()));
             std::cout << "EXCHANGE BOOK OK steps=" << commands << '\n';
         }
-        return engine.book.live_order_count() == 0 ? 0 : 1;
+        if (engine.book.live_order_count() != 0) {
+            hft::metrics::add(hft::metrics::failures);
+            return 1;
+        }
+        return 0;
     } catch (const std::exception& error) {
+        hft::metrics::add(hft::metrics::failures);
         std::cerr << "EXCHANGE FAILED: " << error.what() << '\n';
         return 1;
     }
