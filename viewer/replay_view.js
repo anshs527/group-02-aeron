@@ -191,64 +191,102 @@
       return null;
     }
 
-    // Book from the newest verified checkpoint at or before the position. No
-    // intermediate state is derived: records after the checkpoint are counted
-    // as not yet reflected. null when the run has no checkpoint yet.
+    // Book from the newest verified checkpoint at or before the position
+    // (issue #68). The recording's only book evidence is checkpoints: the
+    // exchange's own book, confirmed after a fixture step. No intermediate state
+    // is derived from messages. Records after the checkpoint are listed in
+    // `pending` as not yet reflected. null when the run has no checkpoint yet.
     bookAt(index) {
       const end = this.at(index);
       const start = this.runStart(Math.max(end, 0));
-      let since = 0;
+      const pending = [];
       for (let i = end; i >= start; i--) {
         const item = this.history[i];
         if (item.type === "checkpoint") {
           const levels = { Buy: new Map(), Sell: new Map() };
           for (const order of item.resting) {
             const side = levels[order.side];
-            const level = side.get(order.priceTicks) || { priceTicks: order.priceTicks, quantity: 0, orders: 0 };
+            const level = side.get(order.priceTicks) || { priceTicks: order.priceTicks, quantity: 0, orders: [] };
             level.quantity += order.leavesQuantity;
-            level.orders += 1;
+            level.orders.push(order); // in the checkpoint's priority order
             side.set(order.priceTicks, level);
           }
+          const sorted = (side, better) => [...levels[side].values()].sort(better);
           return {
             step: item.step,
             afterSeq: item.afterSeq,
             source: item.source,
-            pendingRecords: since,
-            bids: [...levels.Buy.values()].sort((a, b) => b.priceTicks - a.priceTicks),
-            asks: [...levels.Sell.values()].sort((a, b) => a.priceTicks - b.priceTicks),
+            index: i,
+            pendingRecords: pending.length,
+            pending: pending.reverse(), // oldest first
+            bids: sorted("Buy", (a, b) => b.priceTicks - a.priceTicks), // best (highest) first
+            asks: sorted("Sell", (a, b) => a.priceTicks - b.priceTicks), // best (lowest) first
             orders: item.resting,
           };
         }
-        if (typeof item.seq === "number") since++;
+        if (typeof item.seq === "number") pending.push({ seq: item.seq, msg: item.msg });
       }
       return null;
     }
 
-    // The newest trade at or before the position, with its execution reports
-    // grouped by tradeId (one per side). null before the first fill.
-    tradeAt(index) {
+    // Every trade in the run up to the position, in the order it was first
+    // reported (issue #68). A trade is reported twice, once to each side, so
+    // reports are grouped by tradeId: one entry per trade, never one per
+    // report. A report repeated exactly (same recipient, order and trade) is
+    // counted once and noted in `duplicates`.
+    tradesAt(index) {
       const end = this.at(index);
       const start = this.runStart(Math.max(end, 0));
-      let tradeId;
-      for (let i = end; i >= start && tradeId === undefined; i--) {
-        if (this.history[i].msg === "OrderExecuted") tradeId = this.history[i].tradeId;
-      }
-      if (tradeId === undefined) return null;
-      const reports = [];
+      const trades = new Map();
       for (let i = start; i <= end; i++) {
         const item = this.history[i];
-        if (item.msg === "OrderExecuted" && item.tradeId === tradeId) reports.push(item);
+        if (item.msg !== "OrderExecuted") continue;
+        let trade = trades.get(item.tradeId);
+        if (!trade) {
+          trade = { tradeId: item.tradeId, reports: [], keys: new Set(), duplicates: 0, lastIndex: i };
+          trades.set(item.tradeId, trade);
+        }
+        const key = JSON.stringify([item.to, item.clientId, item.clientOrderId, item.orderId,
+          item.liquidity, item.side, item.fillPriceTicks, item.fillQuantity, item.leavesQuantity]);
+        if (trade.keys.has(key)) {
+          trade.duplicates++;
+          continue;
+        }
+        trade.keys.add(key);
+        trade.lastIndex = i;
+        trade.reports.push(item);
       }
-      const prices = new Set(reports.map((r) => r.fillPriceTicks));
-      const quantities = new Set(reports.map((r) => r.fillQuantity));
-      return {
-        tradeId,
-        priceTicks: reports[0].fillPriceTicks,
-        quantity: reports[0].fillQuantity,
-        reports: reports.map((r) => ({ seq: r.seq, clientId: r.clientId, orderId: r.orderId, side: r.side, liquidity: r.liquidity })),
-        complete: reports.length === 2,
-        consistent: prices.size === 1 && quantities.size === 1,
-      };
+      return [...trades.values()].map((trade) => {
+        const reports = trade.reports;
+        const side = (liquidity) => {
+          const r = reports.find((report) => report.liquidity === liquidity);
+          return r ? { seq: r.seq, clientId: r.clientId, orderId: r.orderId, side: r.side, leavesQuantity: r.leavesQuantity } : null;
+        };
+        const maker = side("Maker");
+        const taker = side("Taker");
+        const complete = reports.length === 2 && maker !== null && taker !== null;
+        return {
+          tradeId: trade.tradeId,
+          priceTicks: reports[0].fillPriceTicks,
+          quantity: reports[0].fillQuantity,
+          maker,
+          taker,
+          reports: reports.map((r) => ({ seq: r.seq, clientId: r.clientId, orderId: r.orderId, side: r.side, liquidity: r.liquidity })),
+          complete,
+          consistent: new Set(reports.map((r) => r.fillPriceTicks)).size === 1 &&
+            new Set(reports.map((r) => r.fillQuantity)).size === 1 && (reports.length === 1 || (complete && maker.side !== taker.side)),
+          duplicates: trade.duplicates,
+          lastIndex: trade.lastIndex,
+        };
+      });
+    }
+
+    // The trade whose newest report is at or before the position, or null
+    // before the first fill.
+    tradeAt(index) {
+      const trades = this.tradesAt(index);
+      if (!trades.length) return null;
+      return trades.reduce((latest, trade) => (trade.lastIndex > latest.lastIndex ? trade : latest));
     }
 
     // History indices in the selected order's lifecycle: its command, replies,

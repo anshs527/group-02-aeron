@@ -310,6 +310,92 @@ test("client order IDs are client-scoped and runs do not mix", () => {
   assert.equal(m.participantName(3), "Client 3", "unnamed routes get a generic name");
 });
 
+// ---- Issue #68: book and trade panels driven by the shared position.
+test("the book names the events it does not reflect yet, and its orders", () => {
+  const m = bundled();
+  const midTrade = m.bookAt(indexOf(m, (i) => i.seq === 5));
+  assert.deepEqual(midTrade.pending, [{ seq: 3, msg: "NewOrder" }, { seq: 4, msg: "OrderAccepted" }, { seq: 5, msg: "OrderExecuted" }]);
+  assert.deepEqual(midTrade.asks[0].orders.map((o) => [o.orderId, o.clientId, o.clientOrderId, o.leavesQuantity]), [[1, 1, 101, 10]]);
+  const confirmed = m.bookAt(indexOf(m, (i) => i.type === "checkpoint" && i.step === 2));
+  assert.deepEqual(confirmed.pending, []);
+  assert.deepEqual(confirmed.asks.map((l) => [l.priceTicks, l.quantity, l.orders.length]), [[100, 6, 1]]);
+  // Several orders and levels: best price first per side, priority order kept.
+  const book = new ReplayModel({});
+  book.add({ type: "checkpoint", step: 1, afterSeq: 0, resting: [
+    { side: "Sell", priceTicks: 101, orderId: 3, clientId: 1, clientOrderId: 3, leavesQuantity: 2 },
+    { side: "Sell", priceTicks: 100, orderId: 1, clientId: 1, clientOrderId: 1, leavesQuantity: 5 },
+    { side: "Sell", priceTicks: 100, orderId: 4, clientId: 2, clientOrderId: 4, leavesQuantity: 1 },
+    { side: "Buy", priceTicks: 98, orderId: 5, clientId: 2, clientOrderId: 5, leavesQuantity: 7 },
+    { side: "Buy", priceTicks: 99, orderId: 2, clientId: 2, clientOrderId: 2, leavesQuantity: 3 },
+  ] });
+  const b = book.bookAt(0);
+  assert.deepEqual(b.asks.map((l) => [l.priceTicks, l.quantity, l.orders.map((o) => o.orderId)]), [[100, 6, [1, 4]], [101, 2, [3]]]);
+  assert.deepEqual(b.bids.map((l) => [l.priceTicks, l.quantity]), [[99, 3], [98, 7]]);
+});
+
+test("trades list one entry per trade from its paired reports", () => {
+  const m = bundled();
+  const trades = m.tradesAt(m.history.length - 1);
+  assert.equal(trades.length, 1, "two execution reports, one trade");
+  const [t] = trades;
+  assert.deepEqual([t.tradeId, t.quantity, t.priceTicks, t.complete, t.consistent, t.duplicates], [1, 4, 100, true, true, 0]);
+  assert.deepEqual(t.maker, { seq: 5, clientId: 1, orderId: 1, side: "Sell", leavesQuantity: 6 });
+  assert.deepEqual(t.taker, { seq: 6, clientId: 2, orderId: 2, side: "Buy", leavesQuantity: 0 });
+  const half = m.tradesAt(indexOf(m, (i) => i.seq === 5))[0];
+  assert.equal(half.taker, null, "the taker's report has not arrived yet");
+});
+
+test("a repeated execution report is counted once", () => {
+  const m = new ReplayModel({});
+  const report = (seq, to, liquidity) => ({ seq, to, msg: "OrderExecuted", clientId: to, orderId: to, tradeId: 1, side: to === 1 ? "Sell" : "Buy", fillPriceTicks: 100, fillQuantity: 4, leavesQuantity: 0, liquidity });
+  [report(1, 1, "Maker"), report(2, 1, "Maker"), report(3, 2, "Taker")].forEach((r) => m.add(r)); // seq 2 repeats seq 1's report
+  const trades = m.tradesAt(2);
+  assert.equal(trades.length, 1);
+  assert.deepEqual([trades[0].reports.length, trades[0].duplicates, trades[0].complete, trades[0].consistent], [2, 1, true, true]);
+  assert.equal(m.add(report(3, 2, "Taker")), false, "the same seq again is dropped before it reaches the trade");
+});
+
+test("conflicting reports from the same participant are not duplicates", () => {
+  const m = new ReplayModel({});
+  const maker = { seq: 1, to: 1, clientId: 1, orderId: 1, tradeId: 1, msg: "OrderExecuted",
+    side: "Sell", liquidity: "Maker", fillPriceTicks: 100, fillQuantity: 4, leavesQuantity: 2 };
+  m.add(maker);
+  m.add({ ...maker, seq: 2, leavesQuantity: 3 });
+  const trade = m.tradesAt(1)[0];
+  assert.deepEqual([trade.reports.length, trade.duplicates, trade.complete, trade.consistent], [2, 0, false, false]);
+});
+
+test("seeking backward restores the book and the last trade", () => {
+  const m = bundled();
+  const fresh = bundled();
+  const state = (model, i) => {
+    const book = model.bookAt(i);
+    const trade = model.tradeAt(i);
+    return {
+      book: book && { step: book.step, asks: book.asks.map((l) => [l.priceTicks, l.quantity]), pending: book.pending.map((p) => p.seq) },
+      trade: trade && [trade.tradeId, trade.quantity, trade.priceTicks, trade.reports.length],
+      trades: model.tradesAt(i).length,
+    };
+  };
+  const end = m.history.length - 1;
+  const checkpoint = (n) => indexOf(m, (i) => i.type === "checkpoint" && i.step === n);
+  m.seek(end);
+  assert.deepEqual(state(m, m.position()), { book: { step: 3, asks: [], pending: [] }, trade: [1, 4, 100, 2], trades: 1 });
+  m.seek(checkpoint(2));
+  assert.deepEqual(state(m, m.position()), { book: { step: 2, asks: [[100, 6]], pending: [] }, trade: [1, 4, 100, 2], trades: 1 });
+  m.seek(indexOf(m, (i) => i.seq === 5));
+  assert.deepEqual(state(m, m.position()), { book: { step: 1, asks: [[100, 10]], pending: [3, 4, 5] }, trade: [1, 4, 100, 1], trades: 1 });
+  m.seek(indexOf(m, (i) => i.seq === 4));
+  assert.deepEqual(state(m, m.position()), { book: { step: 1, asks: [[100, 10]], pending: [3, 4] }, trade: null, trades: 0 });
+  m.seek(1);
+  assert.deepEqual(state(m, m.position()), { book: null, trade: null, trades: 0 });
+  // Back and forth in any order gives what a fresh model shows at that position.
+  for (const i of [end, 2, 9, 0, 6, 12, 5, 3]) {
+    m.seek(i);
+    assert.deepEqual(state(m, m.position()), state(fresh, i), "position " + i);
+  }
+});
+
 let failed = 0;
 for (const [name, body] of tests) {
   try {
