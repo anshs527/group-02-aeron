@@ -37,12 +37,23 @@
   h2 { font-size: 14px; margin: 12px 0 4px; }
   #diagram { width: 100%; max-width: 640px; height: auto; display: block; }
   #diagram .node rect { fill: #8881; stroke: currentColor; }
-  #diagram .node text, #diagram .label { fill: currentColor; font: 12px system-ui, sans-serif; text-anchor: middle; }
-  #diagram .path { stroke: #8886; stroke-width: 2; fill: none; }
-  #diagram .path.active { stroke: var(--ok); stroke-width: 3; }
-  #diagram .path.active.reply { stroke: var(--warn); }
-  #diagram .dot { fill: var(--ok); cursor: pointer; }
-  #diagram .dot.reply { fill: var(--warn); }
+  #diagram .container { fill: none; stroke: #8888; stroke-dasharray: 6 4; }
+  #diagram .node text, #diagram .label, #diagram .container-label { fill: currentColor; font: 12px system-ui, sans-serif; text-anchor: middle; }
+  #diagram .label { font-weight: 600; paint-order: stroke; stroke: Canvas; stroke-width: 4px; }
+  #diagram .edge { stroke: #8886; stroke-width: 1.5; fill: none; }
+  #diagram .edge.active { stroke-width: 3.5; }
+  #diagram .dot { cursor: pointer; stroke: Canvas; stroke-width: 1.5; }
+  #diagram .dot.selected { stroke: currentColor; stroke-width: 3; }
+  /* Message kinds: one colour each; rejects and undecodable commands dashed. */
+  .kind-new { --kind: #1565c0; } .kind-cancel { --kind: #6a1b9a; } .kind-replace { --kind: #00838f; }
+  .kind-invalid { --kind: #616161; } .kind-accepted { --kind: #2e7d32; } .kind-rejected { --kind: #c62828; }
+  .kind-cancelled { --kind: #8d6e63; } .kind-executed { --kind: #ef6c00; } .kind-replaced { --kind: #00897b; }
+  #diagram .edge.active[class*="kind-"] { stroke: var(--kind); }
+  #diagram .edge.active.kind-rejected, #diagram .edge.active.kind-invalid { stroke-dasharray: 6 3; }
+  #diagram .dot[class*="kind-"] { fill: var(--kind); }
+  .legend { display: flex; flex-wrap: wrap; gap: 4px 12px; font-size: 12px; margin: 4px 0; }
+  .legend span::before { content: ""; display: inline-block; width: 10px; height: 10px; margin-right: 4px; background: var(--kind); vertical-align: -1px; }
+  .legend .shape::before { background: none; width: auto; height: auto; margin: 0; }
   .book td, .book th { text-align: right; }
   .book .ask { color: var(--bad); } .book .bid { color: var(--ok); }
   .book .order td { color: var(--muted); font-size: 11px; }
@@ -83,6 +94,7 @@
   <label>Open replay file <input id="file" type="file" accept=".jsonl,.json,.txt"></label>
   <button id="demo" type="button" title="viewer/recordings/partial_fill_then_cancel.jsonl">Load bundled demo</button>
   <button id="synthetic" type="button" title="tests/fixtures/replay/synthetic_partial_fill_then_cancel.jsonl">Load synthetic example</button>
+  <button id="synthetic-hops" type="button" title="tests/fixtures/replay/synthetic_gateway_hops.jsonl">Load synthetic gateway hops</button>
   <button id="save" type="button">Save buffered history</button>
   <span class="muted"><kbd>Space</kbd> play/pause, <kbd>&larr;</kbd> <kbd>&rarr;</kbd> step, <kbd>Home</kbd> restart</span>
 </div>
@@ -90,6 +102,7 @@
   <section>
     <h2>Order flow</h2>
     <svg id="diagram" viewBox="0 0 640 200" role="img" aria-label="Messages between participants and the exchange"></svg>
+    <div id="legend" class="legend"></div>
     <h2>Timeline</h2>
     <table>
       <thead><tr><th>seq</th><th>route</th><th>msg</th><th>client</th><th>ids</th><th>side</th><th>price</th><th>qty</th><th>leaves</th><th>resting</th></tr></thead>
@@ -103,7 +116,7 @@
     <div id="trade" class="muted">No trade yet.</div>
     <h2>Trades</h2>
     <table id="trades" class="trades"></table>
-    <h2>Selected entry</h2>
+    <h2>Selected entry <span id="detail-source" class="muted"></span></h2>
     <pre id="detail" class="muted">Nothing yet.</pre>
     <h2>Order lifecycle</h2>
     <ol id="lifecycle" class="lifecycle"></ol>
@@ -112,6 +125,7 @@
 <script src="replay_contract.js"></script>
 <script src="replay_view.js"></script>
 <script src="replay_playback.js"></script>
+<script src="replay_flow.js"></script>
 <script>
 "use strict";
 const session = new ReplaySession({ capacity: 5000 });
@@ -161,53 +175,114 @@ function renderRecording() {
   box.textContent = origin + run.scenario + " (format " + h.format + " v" + h.formatVersion + ")" + captured + verified + ".";
 }
 
+// Order flow (issue #67): nodes and edges from the trace's observed
+// connections (replay_flow.js). A gateway and matching engine appear only when
+// the trace observed hops through them; otherwise the exchange is one node.
+// The message at the playback position is a dot moving along its edge: colour
+// for its kind, a circle for a command and a square for a reply, and an arrow
+// in its direction. Clicking a dot pauses and selects that event.
+let animatedDot = null; // the event whose dot last crossed its edge
 function renderDiagram(index) {
   const svg = $("diagram");
-  const participants = session.model.participants(index);
-  const flow = session.model.flow(index);
-  const exchange = { x: 320, y: 100 };
-  const places = new Map();
-  participants.forEach((p, i) => {
-    const column = i % 2 === 0 ? 64 : 576;
-    const row = Math.floor(i / 2), rows = Math.ceil(participants.length / 2) || 1;
-    places.set(p.route, { x: column, y: 200 * (row + 1) / (rows + 1), name: p.name });
-  });
+  const graph = ReplayFlow.flowGraph(session.model);
+  const dot = index >= 0 ? ReplayFlow.dotAt(session.model, index) : null;
+  const selected = session.selected();
+  svg.setAttribute("viewBox", "0 0 " + graph.width + " " + graph.height);
   const parts = [];
   const defs = element("svg:defs");
-  const marker = element("svg:marker", { id: "arrow", viewBox: "0 0 10 10", refX: 10, refY: 5, markerWidth: 8, markerHeight: 8, orient: "auto-start-reverse" });
-  marker.appendChild(element("svg:path", { d: "M0,0 L10,5 L0,10 z", fill: "currentColor" }));
-  defs.appendChild(marker);
-  parts.push(defs);
-  for (const [route, place] of places) {
-    const active = flow && (flow.from === route || flow.to === route);
-    const reply = active && flow.from === "exchange";
-    const fromPoint = reply ? exchange : place, toPoint = reply ? place : exchange;
-    const inset = (a, b, d) => { const len = Math.hypot(b.x - a.x, b.y - a.y); return { x: a.x + (b.x - a.x) * d / len, y: a.y + (b.y - a.y) * d / len }; };
-    const a = inset(fromPoint, toPoint, 64), b = inset(toPoint, fromPoint, 64);
-    const id = "path-" + route;
-    const attrs = { id, d: "M" + a.x + "," + a.y + " L" + b.x + "," + b.y, class: "path" + (active ? " active" + (reply ? " reply" : "") : ""), "data-route": route };
-    if (active) attrs["marker-end"] = "url(#arrow)";
-    parts.push(element("svg:path", attrs));
-    if (active) {
-      const dot = element("svg:circle", { r: 6, class: "dot" + (reply ? " reply" : ""), "data-index": index });
-      const motion = element("svg:animateMotion", { dur: "0.6s", fill: "freeze", repeatCount: "1" });
-      motion.appendChild(element("svg:mpath", { href: "#" + id }));
-      dot.appendChild(motion);
-      dot.addEventListener("click", () => { session.model.seek(index); schedule(); });
-      parts.push(dot);
-      parts.push(element("svg:text", { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 - 14, class: "label" }, flow.msg + " (seq " + flow.seq + ")"));
-    }
-    const node = element("svg:g", { class: "node", "data-route": route });
-    node.appendChild(element("svg:rect", { x: place.x - 58, y: place.y - 18, width: 116, height: 36, rx: 6 }));
-    node.appendChild(element("svg:text", { x: place.x, y: place.y + 4 }, place.name + " (client " + route + ")"));
-    parts.push(node);
+  for (const [id, fill] of [["arrow", "#8886"], ["arrow-active", "context-stroke"]]) {
+    const marker = element("svg:marker", { id, viewBox: "0 0 10 10", refX: 10, refY: 5, markerWidth: 7, markerHeight: 7, orient: "auto" });
+    marker.appendChild(element("svg:path", { d: "M0,0 L10,5 L0,10 z", fill }));
+    defs.appendChild(marker);
   }
-  const node = element("svg:g", { class: "node", "data-route": "exchange" });
-  node.appendChild(element("svg:rect", { x: exchange.x - 58, y: exchange.y - 22, width: 116, height: 44, rx: 6 }));
-  node.appendChild(element("svg:text", { x: exchange.x, y: exchange.y + 4 }, "Exchange"));
-  parts.push(node);
+  parts.push(defs);
+  if (graph.container) {
+    const c = graph.container;
+    parts.push(element("svg:rect", { class: "container", x: c.x, y: c.y, width: c.w, height: c.h, rx: 10 }));
+    parts.push(element("svg:text", { class: "container-label", x: c.x + c.w / 2, y: c.y + 16 }, "Exchange"));
+  }
+  let activeId = null, activeLine = null;
+  graph.edges.forEach((edge, i) => {
+    const line = ReplayFlow.edgeLine(graph, edge);
+    if (!line) return;
+    const active = dot && dot.edge === edge.key;
+    const id = "edge-" + i;
+    const attrs = { id, class: "edge" + (active ? " active kind-" + dot.kind : ""), d: "M" + line.x1 + "," + line.y1 + " L" + line.x2 + "," + line.y2,
+      "data-edge": edge.from + ">" + edge.to, "marker-end": active ? "url(#arrow-active)" : "url(#arrow)" };
+    const path = element("svg:path", attrs);
+    path.appendChild(element("svg:title", {}, edge.from + " → " + edge.to + ": " +
+      Object.entries(edge.messages).map(([msg, n]) => msg + " " + n).join(", ") + (edge.observer ? " (observed by " + edge.observer + ")" : "")));
+    parts.push(path);
+    if (active) { activeId = id; activeLine = line; }
+  });
+  for (const node of graph.nodes) {
+    const g = element("svg:g", { class: "node", "data-node": node.id });
+    g.appendChild(element("svg:rect", { x: node.x - node.w / 2, y: node.y - node.h / 2, width: node.w, height: node.h, rx: 6 }));
+    g.appendChild(element("svg:text", { x: node.x, y: node.y + 4 }, node.name + (node.kind === "client" ? " (client " + node.route + ")" : "")));
+    parts.push(g);
+  }
+  if (dot && activeId) {
+    const reply = dot.direction === "reply";
+    const isSelected = selected && selected.index === dot.index;
+    const marker = reply ? element("svg:rect", { x: -6, y: -6, width: 12, height: 12 }) : element("svg:circle", { r: 7 });
+    marker.setAttribute("class", "dot kind-" + dot.kind + " " + dot.direction + (isSelected ? " selected" : ""));
+    for (const [key, value] of Object.entries({ index: dot.index, edge: dot.from + ">" + dot.to, kind: dot.kind, direction: dot.direction, msg: dot.msg })) {
+      marker.setAttribute("data-" + key, String(value));
+    }
+    // A new event's dot crosses its edge in time with playback: one step lasts
+    // stepMs x 100 / speed ms and the dot takes 60% of it, clamped. Other
+    // renders (a selection, a live message elsewhere) leave it at rest at the
+    // receiving end. begin="indefinite" + beginElement() starts it now: an
+    // inserted animation with the default begin is timed from page load and
+    // would already be over.
+    let motion = null;
+    if (animatedDot !== dot.index) {
+      animatedDot = dot.index;
+      const seconds = Math.min(0.6, Math.max(0.15, playback.stepMs * 100 / playback.speed * 0.6 / 1000));
+      motion = element("svg:animateMotion", { dur: seconds.toFixed(2) + "s", begin: "indefinite", fill: "freeze" });
+      motion.appendChild(element("svg:mpath", { href: "#" + activeId }));
+      marker.appendChild(motion);
+      // Until the animation starts, the dot waits at the sender.
+      marker.setAttribute("transform", "translate(" + activeLine.x1 + "," + activeLine.y1 + ")");
+    } else {
+      marker.setAttribute("transform", "translate(" + activeLine.x2 + "," + activeLine.y2 + ")");
+    }
+    marker.setAttribute("data-animated", String(motion !== null));
+    marker.appendChild(element("svg:title", {}, dot.label + " (click or Enter to select)"));
+    // Selecting pauses playback there and exposes the event as the selection.
+    const choose = () => { playback.pause(); session.select(dot.index); schedule(); };
+    marker.setAttribute("tabindex", "0");
+    marker.setAttribute("role", "button");
+    marker.setAttribute("aria-label", "Select " + dot.label);
+    marker.addEventListener("click", choose);
+    marker.addEventListener("keydown", (event) => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); event.stopPropagation(); choose(); } });
+    parts.push(marker);
+    // Label above the edge, and clear of any box under its midpoint.
+    const mx = (activeLine.x1 + activeLine.x2) / 2;
+    let my = (activeLine.y1 + activeLine.y2) / 2 - 12;
+    for (const node of graph.nodes) {
+      if (Math.abs(mx - node.x) < node.w / 2 + 40 && my > node.y - node.h / 2 - 6 && my < node.y + node.h / 2 + 6) my = node.y - node.h / 2 - 8;
+    }
+    parts.push(element("svg:text", { class: "label", x: mx, y: my }, dot.label));
+  } else {
+    animatedDot = null;
+  }
+  const hadFocus = document.activeElement && document.activeElement.classList && document.activeElement.classList.contains("dot");
   svg.replaceChildren(...parts);
-  svg.setAttribute("data-flow", flow ? flow.from + ">" + flow.to + ":" + flow.msg + ":" + flow.seq : "");
+  if (hadFocus) { const again = svg.querySelector(".dot"); if (again) again.focus(); }
+  const motion = svg.querySelector("animateMotion");
+  if (motion && typeof motion.beginElement === "function") {
+    motion.parentNode.removeAttribute("transform"); // the motion places it from now on
+    motion.beginElement();
+  }
+  svg.setAttribute("data-flow", dot ? dot.from + ">" + dot.to + ":" + dot.msg + ":" + dot.seq : "");
+  svg.setAttribute("data-nodes", graph.nodes.map((n) => n.id).join(","));
+  svg.setAttribute("data-edges", graph.edges.map((e) => e.from + ">" + e.to).join(","));
+  svg.setAttribute("data-finer", String(graph.finer));
+  // Legend: the kinds this trace contains, and the two shapes.
+  const kinds = [...new Set(graph.edges.flatMap((e) => Object.keys(e.messages)))];
+  $("legend").replaceChildren(...kinds.map((msg) => element("span", { class: "kind-" + (ReplayFlow.KINDS[msg] || "other") }, msg)),
+    element("span", { class: "shape muted" }, "● command (to the exchange)  ■ reply (from it)"));
 }
 
 // Book panel (issue #68): only confirmed checkpoints, never a book derived
@@ -346,8 +421,13 @@ function render() {
     fragment.appendChild(row);
   }
   rows.replaceChildren(fragment);
-  const current = session.model.current();
-  $("detail").textContent = current ? JSON.stringify(current, null, 2) : "Nothing yet.";
+  // A selection is always the event at the playback position (selected()
+  // drops it once playback moves), so the entry shown is the current one.
+  const selected = session.selected();
+  const shown = session.model.current();
+  $("detail").textContent = shown ? JSON.stringify(shown, null, 2) : "Nothing yet.";
+  $("detail").setAttribute("data-selected", selected ? String(selected.index) : "");
+  $("detail-source").textContent = selected ? "(selected in the order flow)" : shown ? "(at the playback position)" : "";
   const currentRow = rows.querySelector("tr.current");
   if (currentRow) currentRow.scrollIntoView({ block: "nearest" });
 }
@@ -450,6 +530,7 @@ document.addEventListener("keydown", (event) => {
 });
 $("demo").onclick = () => loadBundled("partial_fill_then_cancel", 0);
 $("synthetic").onclick = () => loadBundled("synthetic_partial_fill_then_cancel", 0);
+$("synthetic-hops").onclick = () => loadBundled("synthetic_gateway_hops", 0);
 $("file").onchange = async (event) => {
   const file = event.target.files[0];
   if (!file) return;
@@ -483,6 +564,11 @@ if (params.has("demo")) {
   if (ReplayPlayback.SPEEDS.includes(speed)) playback.setSpeed(speed);
   loadBundled(params.get("demo"), path.length ? path : [0], () => {
     if (params.get("play") === "1") control(() => playback.play());
+    // click=dot clicks the message dot, and click=dot-enter presses Enter on
+    // it, as a presenter selecting it would.
+    const dot = /^dot(-enter)?$/.test(params.get("click") || "") && document.querySelector("#diagram .dot");
+    if (dot) dot.dispatchEvent(params.get("click") === "dot" ? new MouseEvent("click", { bubbles: true })
+      : new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
   });
 } else if (location.protocol === "http:" || location.protocol === "https:") {
   const source = new EventSource("events"); // reconnects with Last-Event-ID

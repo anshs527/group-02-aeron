@@ -1613,3 +1613,66 @@ Not covered:
 - `tsc`.
 
 No new dependencies; no pushes or package installs.
+
+## Replay order flow, issue #67 — 2026-12-13
+
+Implemented on the local branch `keshav-replay-viewer-issues`, on top of #66
+(`f98b73c`). Not pushed.
+
+What it adds:
+- **`viewer/replay_flow.js`** (plain JavaScript, `// @ts-check`, as for
+  #66). It builds nodes and directed edges from the header's observed
+  connections, or from the events of a headerless stream. The gateway and
+  matching engine appear, inside the exchange, only when hops through them
+  were observed; otherwise the exchange is one node. `dotAt` gives each
+  event's hop, kind and direction.
+- **Diagram (`viewer/index.html`):**
+  - lanes for opposite directions, arrowheads and a colour per message kind,
+    shown in a legend;
+  - dashed paths for rejects and invalid commands;
+  - a circle for a command and a square for a reply;
+  - the dot animated once per new position, timed by the playback speed
+    (`begin="indefinite"` plus `beginElement()`).
+- **Selection:** clicking a dot, or pressing Enter on it, pauses playback and
+  sets `ReplaySession.selected()`, which "Selected entry" reports. The
+  selection ends when playback moves.
+- **Bundled demo:** `synthetic_gateway_hops` is now bundled by
+  `make_synthetic.py`. The relay serves `/replay_flow.js`. `?click=dot` and
+  `?click=dot-enter` exist for the browser check.
+
+| Check | Result |
+| --- | --- |
+| `node tests/replay_flow_test.js` | 14/14 passed |
+| `node tests/replay_viewer_test.js`, `replay_playback_test.js`, `replay_contract_test.js` | 22/22, 15/15, 7/7 passed |
+| `python3 -I tests/replay_contract_test.py`, `replay_package_test.py`, `replay_live_test.py` | OK, OK, OK |
+| `python3 tests/fixtures/replay/make_synthetic.py --check` | exit 0 |
+| `python3 -I tests/replay_browser_check.py` | `BROWSER CHECK OK … flow combined+gateway-hops=16 dot-click=selected; browser Google Chrome 158.0.8127.108` |
+| Container `ctest --test-dir build/release -L replay` | 8/8 passed (clean clone at `f98b73c` plus the #67 files). `replay_flow` is Node-only, so it is not registered there. |
+
+Mutations, each restored afterwards (19):
+- in the flow module:
+  - lanes, finer detection, explicit hops, direction, kind, reply routing;
+  - client order, connections, derived counts, border offsets;
+- in the session: the selection kept after playback moves;
+- in the page:
+  - a click that doesn't pause, or doesn't select;
+  - animating on every redraw;
+  - Enter ignored;
+  - the wrong active edge.
+
+All but three were caught in the first round:
+- **Border offsets:** a test now checks that lines end outside the boxes.
+- **Two equivalent mutants:** `undefined` versus `null` in `select`, and
+  showing the selection versus the current entry, which are always the same
+  event. The redundant branch was removed.
+
+Not covered:
+- **Visible animation:** headless Chrome under virtual time does not advance
+  the SVG clock, so the dot's mid-path motion was not observed. The check
+  covers its start and end states and the screenshots.
+- real pointer clicks, as opposed to dispatched events;
+- Firefox and Safari: the active arrowhead uses `context-stroke`;
+- `tsc`;
+- a recorded trace with finer hops, because no producer emits one yet.
+
+No new dependencies; no pushes or package installs.
