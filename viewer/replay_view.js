@@ -434,6 +434,33 @@
       this.options = options || {};
       this.model = new ReplayModel(this.options);
       this.source = null;
+      this.selection = null;
+    }
+
+    // The selected event (issue #67): shared viewer state that the diagram's
+    // dots, and the inspector, read and set. Held by reference, so trimming
+    // the live history never makes it point at another entry. null when
+    // nothing is selected (the inspector then follows the playback position).
+    select(index) {
+      const item = this.model.history[index];
+      this.selection = item === undefined ? null : item;
+    }
+
+    clearSelection() {
+      this.selection = null;
+    }
+
+    // {index, item} of the selection, or null if none, if it was trimmed away,
+    // or once playback has moved off it (selecting is done where playback is
+    // paused; moving on returns the inspector to the playback position).
+    selected() {
+      if (!this.selection) return null;
+      const index = this.model.history.indexOf(this.selection);
+      if (index < 0 || index !== this.model.position()) {
+        this.selection = null;
+        return null;
+      }
+      return { index, item: this.selection };
     }
 
     // Live stream (an EventSource or anything with close()).
@@ -458,6 +485,7 @@
       next.pause();
       next.seek(0);
       this.model = next;
+      this.selection = null; // it belonged to the previous file
       return next;
     }
   }
