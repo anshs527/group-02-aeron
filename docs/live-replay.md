@@ -5,10 +5,11 @@ pause or rewind recent history, and return to live. The same files open offline.
 Nothing is hosted: everything runs on the local machine and binds to loopback.
 
 The prerequisite replay issues (#64 trace format, #65 capture, #66–#69 viewer,
-#70 packaged demo) were not merged when this was implemented. So the line format
-below is **provisional**. It reuses the acceptance-fixture vocabulary
-(`tests/fixtures/acceptance/README.md`) so that it can be aligned with #64 when
-that lands. The packaged demo (#70, [replay-demo.md](replay-demo.md)) adds
+#70 packaged demo) were not merged when this was implemented. The record, gap
+and status lines below use the acceptance-fixture vocabulary
+(`tests/fixtures/acceptance/README.md`). They are now the body lines of replay
+trace format version 1 (issue #64, [replay-format.md](replay-format.md)). A
+live stream is a trace without its header line. The packaged demo (#70, [replay-demo.md](replay-demo.md)) adds
 minimal order-flow, book, trade and order-lifecycle panels to the same viewer,
 plus a verified bundled recording; the full #66–#69 views remain open.
 

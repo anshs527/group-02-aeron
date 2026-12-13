@@ -23,6 +23,7 @@ To watch a local run in a browser, follow [local live replay viewing](docs/live-
 an opt-in exchange event tap, off by default and in benchmarks.
 To present the verified partial-fill-then-cancel recording offline (no build,
 exchange, network or GCP), follow the [exchange replay demo](docs/replay-demo.md).
+Replay traces follow the versioned [replay trace format](docs/replay-format.md).
 The [aggregated market-data contract](docs/market-data.md) provides schema 422,
 validated codecs, and snapshot/recovery semantics. Live market-data publishing,
 workloads, the autonomous controller, monitoring, VM provisioning, and cloud
