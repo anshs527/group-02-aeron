@@ -19,13 +19,25 @@
       this.connection = "offline";
       this.lastSeq = 0;
       this.restarts = 0;
+      this.epoch = undefined; // writer epoch of the current run, when lines carry it
     }
 
     // One parsed replay line. Returns true if it was added to the history.
     add(item) {
       if (!item || typeof item !== "object") return false;
+      const opening = item.type === "status" && item.state === "open";
+      if (!opening && item.epoch !== undefined && this.epoch !== undefined && item.epoch !== this.epoch) {
+        // Records, tap gaps and statuses carry the writer epoch. A new one means
+        // the exchange restarted and seq began again at 1, even when the "open"
+        // status was lost (for example in a relay gap on reconnect). Lines
+        // without an epoch (older files) rely on the "open" status alone.
+        this.restarts++;
+        this.lastSeq = 0;
+        if (item.type !== "status") this.writer = "open";
+      }
+      if (item.epoch !== undefined) this.epoch = item.epoch;
       if (item.type === "status") {
-        if (item.state === "open") {
+        if (opening) {
           if (this.writer !== "unknown" && this.writer !== "waiting") this.restarts++;
           // A (re)opened tap numbers its records from 1 again; a reader that
           // starts from the latest record begins mid-sequence, which is fine.
@@ -152,6 +164,40 @@
     }
   }
 
+  // What the page shows: one model, plus the live stream when there is one.
+  // Opening a file parses it into a fresh model first; only if that succeeds
+  // is the stream closed and the model replaced. A bad file changes nothing.
+  class ReplaySession {
+    constructor(options) {
+      this.options = options || {};
+      this.model = new ReplayModel(this.options);
+      this.source = null;
+    }
+
+    // Live stream (an EventSource or anything with close()).
+    attach(source) {
+      this.source = source;
+      this.model.connection = "connecting";
+    }
+
+    // Offline playback of a stored replay. Throws on a bad file, leaving the
+    // current model and stream untouched.
+    loadText(text) {
+      const next = new ReplayModel(this.options);
+      next.loadText(text);
+      if (this.source) {
+        this.source.close();
+        this.source = null;
+      }
+      next.connection = "offline";
+      next.pause();
+      next.seek(0);
+      this.model = next;
+      return next;
+    }
+  }
+
   root.ReplayModel = ReplayModel;
-  if (typeof module !== "undefined" && module.exports) module.exports = { ReplayModel };
+  root.ReplaySession = ReplaySession;
+  if (typeof module !== "undefined" && module.exports) module.exports = { ReplayModel, ReplaySession };
 })(typeof window !== "undefined" ? window : globalThis);

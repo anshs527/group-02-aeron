@@ -9,6 +9,7 @@ import socket
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import unittest
 from pathlib import Path
@@ -152,6 +153,50 @@ class RelayTest(unittest.TestCase):
         self.assertEqual(got[0][1], {"type": "gap", "source": "relay", "fromId": 1,
                                      "toId": 1996, "missed": 1996})
         self.assertEqual([data["seq"] for _, data in got[1:]], [1997, 1998, 1999, 2000])
+        relay.send(line(2001))
+        self.assertEqual(relay.events(1, last_id=2000)[0][1]["seq"], 2001)
+        stalled.close()
+
+    def test_history_and_queue_truncation_give_one_exact_gap(self):
+        relay = self.relay("--buffer", "10", "--client-queue", "4")
+        relay.send(*(line(n) for n in range(1, 21)))
+        relay.wait_for(lambda s: s["lastId"] == 20)
+        # History holds 11-20 and the queue only 4 (gap + 3 lines): one gap 1-17.
+        got = relay.events(4, last_id=0)
+        self.assertEqual(got[0], (None, {"type": "gap", "source": "relay", "fromId": 1,
+                                         "toId": 17, "missed": 17}))
+        self.assertEqual([i for i, _ in got[1:]], [18, 19, 20])
+        self.assertEqual([data["seq"] for _, data in got[1:]], [18, 19, 20])
+        # Only the queue truncates: still one exact gap.
+        got = relay.events(4, last_id=12)
+        self.assertEqual(got[0][1], {"type": "gap", "source": "relay", "fromId": 13,
+                                     "toId": 17, "missed": 5})
+        self.assertEqual([i for i, _ in got[1:]], [18, 19, 20])
+        # A backlog that fits the queue exactly needs no gap.
+        got = relay.events(4, last_id=16)
+        self.assertEqual([i for i, _ in got], [17, 18, 19, 20])
+
+    def test_stalled_connection_write_times_out_and_others_keep_receiving(self):
+        # Queues big enough that only the bounded socket write can end the
+        # stalled connection.
+        relay = self.relay("--buffer", "100000", "--client-queue", "100000",
+                           "--write-timeout-ms", "300")
+        stalled = socket.create_connection((relay.host, relay.port))
+        stalled.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 4096)
+        stalled.sendall(f"GET /events HTTP/1.1\r\nHost: {relay.host}\r\n\r\n".encode())
+        relay.wait_for(lambda s: s["connections"] == 1)
+        received = []
+        reader = threading.Thread(target=lambda: received.extend(relay.events(2000, timeout=30)))
+        reader.start()
+        relay.wait_for(lambda s: s["connections"] == 2)
+        padding = "x" * 2000
+        relay.send(*(json.dumps({"seq": n, "msg": "NewOrder", "pad": padding}) for n in range(1, 2001)))
+        status = relay.wait_for(lambda s: s["closedStalledConnections"] == 1, timeout=20)
+        self.assertEqual(status["closedSlowConnections"], 0, "ended by the write bound, not the queue")
+        reader.join(timeout=30)
+        self.assertEqual([data["seq"] for _, data in received], list(range(1, 2001)))
+        self.assertEqual([i for i, _ in received], list(range(1, 2001)))
+        relay.wait_for(lambda s: s["connections"] == 0)
         relay.send(line(2001))
         self.assertEqual(relay.events(1, last_id=2000)[0][1]["seq"], 2001)
         stalled.close()

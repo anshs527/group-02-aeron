@@ -75,9 +75,11 @@ const char* reason_name(std::uint8_t value) {
 
 class Json {
   public:
-    Json(std::uint64_t seq, const Record& r) {
-        text_ =
-            "{\"seq\":" + std::to_string(seq) + ",\"timeNs\":" + std::to_string(r.words[r_time]);
+    Json(std::uint64_t seq, const Record& r, std::optional<std::uint64_t> epoch) {
+        text_ = "{\"seq\":" + std::to_string(seq);
+        if (epoch)
+            text_ += ",\"epoch\":" + std::to_string(*epoch);
+        text_ += ",\"timeNs\":" + std::to_string(r.words[r_time]);
     }
     Json& field(const char* key, std::uint64_t value) {
         text_ += ",\"" + std::string(key) + "\":" + std::to_string(value);
@@ -196,8 +198,8 @@ Record event_record(const OrderEvent& event, std::uint32_t to, std::uint64_t tim
 
 Kind kind(const Record& record) { return static_cast<Kind>(byte(record, 0)); }
 
-std::string to_json(std::uint64_t seq, const Record& r) {
-    Json j(seq, r);
+std::string to_json(std::uint64_t seq, const Record& r, std::optional<std::uint64_t> epoch) {
+    Json j(seq, r, epoch);
     const auto route = static_cast<std::uint32_t>(r.words[r_route]);
     const auto client = r.words[r_route] >> 32;
     const auto k = kind(r);
@@ -447,8 +449,13 @@ WriterState Reader::state() const {
         return WriterState::closed;
     if (replaced())
         return WriterState::replaced;
-    if (pid_ > 0 && kill(pid_, 0) != 0 && errno == ESRCH)
-        return WriterState::exited;
+    if (pid_ > 0 && kill(pid_, 0) != 0 && errno == ESRCH) {
+        // The writer may have closed and exited after the first check (this
+        // reader can be preempted or stopped between them). A clean close
+        // happens before the exit, so it is visible now if it happened.
+        return at(base_, h_closed).load(std::memory_order_acquire) ? WriterState::closed
+                                                                   : WriterState::exited;
+    }
     return WriterState::live;
 }
 } // namespace hft::tap

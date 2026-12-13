@@ -78,10 +78,12 @@ std::string status(const char* state, const hft::tap::Reader* reader) {
     return text + "}";
 }
 
-std::string gap(std::uint64_t from, std::uint64_t to) {
-    return "{\"type\":\"gap\",\"fromSeq\":" + std::to_string(from) +
-           ",\"toSeq\":" + std::to_string(to) + ",\"missed\":" + std::to_string(to - from + 1) +
-           "}";
+// Records and gaps carry the writer's epoch: `seq` restarts at 1 for each
+// epoch, and a consumer may miss the "open" status that announces a new one.
+std::string gap(std::uint64_t epoch, std::uint64_t from, std::uint64_t to) {
+    return "{\"type\":\"gap\",\"epoch\":" + std::to_string(epoch) +
+           ",\"fromSeq\":" + std::to_string(from) + ",\"toSeq\":" + std::to_string(to) +
+           ",\"missed\":" + std::to_string(to - from + 1) + "}";
 }
 
 // Opens the tap, waiting up to the timeout for a writer to create it.
@@ -103,34 +105,36 @@ std::unique_ptr<hft::tap::Reader> open_tap(const Options& o, bool& waiting_repor
     }
 }
 
-// Drains what is readable now. Adjacent gaps are merged into one line.
-// Returns false if stdout is gone.
+// Drains one bounded batch of what is readable now. Adjacent gaps are merged
+// into one line. Returns false if stdout is gone.
+constexpr int batch = 4096;
 bool drain(const hft::tap::Reader& reader, std::uint64_t& cursor) {
+    const auto epoch = reader.epoch();
     std::optional<std::pair<std::uint64_t, std::uint64_t>> pending;
-    for (int i = 0; i < 4096; ++i) {
+    for (int i = 0; i < batch; ++i) {
         const auto result = reader.next(cursor);
         using Type = hft::tap::Reader::Result::Type;
         if (result.type == Type::gap) {
             if (pending && pending->second + 1 == result.gap_from)
                 pending->second = result.gap_to;
             else {
-                if (pending && !emit(gap(pending->first, pending->second)))
+                if (pending && !emit(gap(epoch, pending->first, pending->second)))
                     return false;
                 pending.emplace(result.gap_from, result.gap_to);
             }
             continue;
         }
         if (pending) {
-            if (!emit(gap(pending->first, pending->second)))
+            if (!emit(gap(epoch, pending->first, pending->second)))
                 return false;
             pending.reset();
         }
         if (result.type == Type::none)
             break;
-        if (!emit(hft::tap::to_json(result.seq, result.record)))
+        if (!emit(hft::tap::to_json(result.seq, result.record, epoch)))
             return false;
     }
-    if (pending && !emit(gap(pending->first, pending->second)))
+    if (pending && !emit(gap(epoch, pending->first, pending->second)))
         return false;
     return std::fflush(stdout) == 0;
 }
@@ -150,14 +154,23 @@ int main(int argc, char** argv) {
                 return 1;
             hft::tap::WriterState state = hft::tap::WriterState::live;
             while (!stopping) {
-                // Read the state first, so records written before the writer
-                // stopped are always drained before the stop is reported.
+                // Read the state first: once it is terminal, the writer publishes
+                // nothing more, so last() is its final sequence.
                 state = reader->state();
-                if (!drain(*reader, cursor))
-                    return 1;
-                if (state != hft::tap::WriterState::live)
-                    break;
-                std::this_thread::sleep_for(o.poll);
+                if (state == hft::tap::WriterState::live) {
+                    if (!drain(*reader, cursor))
+                        return 1;
+                    std::this_thread::sleep_for(o.poll);
+                    continue;
+                }
+                // Drain the whole retained ring before reporting the stop or
+                // reopening, in bounded batches with an interruption check
+                // between them. Each batch advances the cursor.
+                const auto final_seq = reader->last();
+                while (!stopping && cursor <= final_seq)
+                    if (!drain(*reader, cursor))
+                        return 1;
+                break;
             }
             if (stopping)
                 break;

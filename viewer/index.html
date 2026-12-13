@@ -60,7 +60,7 @@
 <script src="replay_view.js"></script>
 <script>
 "use strict";
-const model = new ReplayModel({ capacity: 5000 });
+const session = new ReplaySession({ capacity: 5000 });
 const $ = (id) => document.getElementById(id);
 const VISIBLE_ROWS = 200;
 let pending = false;
@@ -77,7 +77,7 @@ function describe(item) {
 
 function render() {
   pending = false;
-  const s = model.summary();
+  const s = session.model.summary();
   const connection = $("connection");
   connection.textContent = s.connection;
   connection.className = "badge " + (s.connection === "live" ? "ok" : s.connection === "disconnected" ? "bad" : "muted");
@@ -87,12 +87,12 @@ function render() {
   $("writer").className = "badge " + (s.writer === "live" ? "ok" : s.writer === "exited" ? "bad" : "muted");
   $("counts").textContent = s.entries + " buffered, " + s.missed + " missed, " + s.trimmed + " trimmed";
   const warnings = $("warnings");
-  warnings.replaceChildren(...model.warnings().map((text) => { const li = document.createElement("li"); li.textContent = text; return li; }));
+  warnings.replaceChildren(...session.model.warnings().map((text) => { const li = document.createElement("li"); li.textContent = text; return li; }));
   const scrub = $("scrub");
   scrub.max = String(Math.max(0, s.entries - 1));
   scrub.value = String(Math.max(0, s.position));
   const rows = $("rows");
-  const visible = model.visible(VISIBLE_ROWS);
+  const visible = session.model.visible(VISIBLE_ROWS);
   const offset = s.position + 1 - visible.length;
   const fragment = document.createDocumentFragment();
   visible.forEach((item, i) => {
@@ -101,36 +101,37 @@ function render() {
     [seq, route, msg, client, ids, item.side, item.priceTicks ?? item.fillPriceTicks, item.quantity ?? item.fillQuantity ?? item.cancelledQuantity, item.leavesQuantity, item.resting].forEach((v) => cell(row, v));
     if (item.type) row.className = "marker";
     if (offset + i === s.position) row.className += " current";
-    row.addEventListener("click", () => { model.seek(offset + i); schedule(); });
+    row.addEventListener("click", () => { session.model.seek(offset + i); schedule(); });
     fragment.appendChild(row);
   });
   rows.replaceChildren(fragment);
-  const current = model.current();
+  const current = session.model.current();
   $("detail").textContent = current ? JSON.stringify(current, null, 2) : "Nothing yet.";
-  if (model.live && rows.lastElementChild) rows.lastElementChild.scrollIntoView({ block: "nearest" });
+  if (session.model.live && rows.lastElementChild) rows.lastElementChild.scrollIntoView({ block: "nearest" });
 }
 function schedule() { if (!pending) { pending = true; requestAnimationFrame(render); } }
 
-$("pause").onclick = () => { model.pause(); schedule(); };
-$("live").onclick = () => { model.goLive(); schedule(); };
-$("back").onclick = () => { model.step(-1); schedule(); };
-$("forward").onclick = () => { model.step(1); if (model.cursor >= model.history.length - 1) model.goLive(); schedule(); };
-$("scrub").oninput = (event) => { model.seek(Number(event.target.value)); schedule(); };
+$("pause").onclick = () => { session.model.pause(); schedule(); };
+$("live").onclick = () => { session.model.goLive(); schedule(); };
+$("back").onclick = () => { session.model.step(-1); schedule(); };
+$("forward").onclick = () => { session.model.step(1); if (session.model.cursor >= session.model.history.length - 1) session.model.goLive(); schedule(); };
+$("scrub").oninput = (event) => { session.model.seek(Number(event.target.value)); schedule(); };
 $("file").onchange = async (event) => {
   const file = event.target.files[0];
   if (!file) return;
   try {
-    model.loadText(await file.text());
-    model.pause();
-    model.seek(0);
+    // A fresh model per file, committed only if it parses; this also leaves
+    // live viewing (the stream is closed), so playback is not mixed with it.
+    session.loadText(await file.text());
   } catch (error) {
-    alert("Cannot load " + file.name + ": " + error.message);
+    alert("Cannot load " + file.name + ": " + error.message + ". The current view is unchanged.");
   }
+  event.target.value = ""; // the same file can be opened again
   schedule();
 };
 $("save").onclick = () => {
   const link = document.createElement("a");
-  link.href = URL.createObjectURL(new Blob([model.toText()], { type: "application/x-ndjson" }));
+  link.href = URL.createObjectURL(new Blob([session.model.toText()], { type: "application/x-ndjson" }));
   link.download = "replay-" + new Date().toISOString().replace(/[:.]/g, "-") + ".jsonl";
   link.click();
   URL.revokeObjectURL(link.href);
@@ -138,12 +139,15 @@ $("save").onclick = () => {
 
 // Live only when served by scripts/replay_live.py; from file:// it is offline.
 if (location.protocol === "http:" || location.protocol === "https:") {
-  model.connection = "connecting";
   const source = new EventSource("events"); // reconnects with Last-Event-ID
-  source.onopen = () => { model.connection = "live"; schedule(); };
-  source.onerror = () => { model.connection = "disconnected"; schedule(); };
+  session.attach(source);
+  // Ignore anything from a stream the session has closed (offline playback).
+  const live = () => session.source === source;
+  source.onopen = () => { if (live()) { session.model.connection = "live"; schedule(); } };
+  source.onerror = () => { if (live()) { session.model.connection = "disconnected"; schedule(); } };
   source.onmessage = (event) => {
-    try { model.add(JSON.parse(event.data)); } catch (error) { model.invalid++; }
+    if (!live()) return;
+    try { session.model.add(JSON.parse(event.data)); } catch (error) { session.model.invalid++; }
     schedule();
   };
 }

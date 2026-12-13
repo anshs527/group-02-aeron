@@ -56,9 +56,9 @@ prints one JSON object per line:
 
 | Line | Meaning |
 | --- | --- |
-| `{"seq":1,"timeNs":…,"from":1,"msg":"NewOrder",…,"resting":1}` | A command from client route 1, with the live orders after it. |
-| `{"seq":2,"timeNs":…,"to":1,"msg":"OrderAccepted",…}` | An event sent to client route 1. |
-| `{"type":"gap","fromSeq":3,"toSeq":9,"missed":7}` | Records overwritten before this reader got to them. |
+| `{"seq":1,"epoch":…,"timeNs":…,"from":1,"msg":"NewOrder",…,"resting":1}` | A command from client route 1, with the live orders after it. |
+| `{"seq":2,"epoch":…,"timeNs":…,"to":1,"msg":"OrderAccepted",…}` | An event sent to client route 1. |
+| `{"type":"gap","epoch":…,"fromSeq":3,"toSeq":9,"missed":7}` | Records overwritten before this reader got to them. |
 | `{"type":"status","state":"open","epoch":…,"pid":…,"capacity":…,"last":…}` | A tap file was opened; `seq` starts again at 1 for each epoch. |
 | `{"type":"status","state":"closed"\|"exited"\|"replaced"\|"waiting",…}` | The writer shut down cleanly, died without closing, or was replaced by a restart; or no tap exists yet. |
 
@@ -68,6 +68,16 @@ because it couldn't be decoded), `OrderAccepted`, `OrderRejected`,
 `OrderCancelled`, `OrderExecuted` or `OrderReplaced`. Prices are integer ticks
 and quantities are integer units. `timeNs` is `CLOCK_REALTIME` at capture: use
 it for display only, and use `seq` for order.
+
+Records and gaps carry the writer's `epoch`, the same value as in the `open`
+status. So a consumer that misses an `open` status, for example inside a relay
+gap after a reconnect, can still tell that `seq` started again. Files written
+before `epoch` was added still load; they rely on the `open` status alone.
+
+Once the writer has stopped (closed, exited or replaced), the reader drains
+the whole retained ring before it prints the terminal status or moves to a new
+file. It reads in batches of 4096 records and checks for SIGINT/SIGTERM
+between batches.
 
 Without `--follow`, the reader prints what the file holds and its final status,
 then exits. That is how a finished run is read offline. With `--follow`, it
@@ -89,13 +99,22 @@ build/debug/bin/event_tap_reader --tap /dev/shm/hft-tap/exchange.tap --follow --
   to block the relay.
 - Every message carries an SSE `id`. A browser resumes with `Last-Event-ID` and
   gets the next line, so nothing is repeated or lost. If what it needs is no
-  longer buffered, or doesn't fit its queue, it first receives
-  `{"type":"gap","source":"relay","fromId":…,"toId":…,"missed":…}`.
+  longer buffered, or doesn't fit its queue, it first receives a single
+  `{"type":"gap","source":"relay","fromId":…,"toId":…,"missed":…}`. The gap
+  runs exactly from the line after `Last-Event-ID` to the line before the first
+  one delivered, and it takes one queue slot. For example, with 20 lines,
+  `--buffer 10`, `--client-queue 4` and `Last-Event-ID: 0`, the browser gets a
+  gap of lines 1–17 (`missed` 17), then lines 18–20.
+- Socket writes are bounded by `--write-timeout-ms` (default 5000). A
+  connection that stops reading is closed when a write times out, even before
+  its queue fills, and its subscription is always removed. That includes a
+  failure while the response headers are being written.
 - Heartbeat comments every `--heartbeat-ms` keep disconnect detection prompt.
 - `--record FILE` appends every received line unchanged: a stored replay. The
   relay's own `relay-input-ended` status is streamed but not recorded.
-- `/status` reports the buffer bounds, open connections and how many slow
-  connections were dropped.
+- `/status` reports the buffer bounds and open connections. It also counts the
+  connections dropped for a full queue (`closedSlowConnections`) and for a
+  write timeout (`closedStalledConnections`).
 
 ### Viewer (`viewer/index.html`, `viewer/replay_view.js`)
 
@@ -112,6 +131,10 @@ build/debug/bin/event_tap_reader --tap /dev/shm/hft-tap/exchange.tap --follow --
   offline use the same model (`ReplayModel`), so a stored replay produces the
   same view as the stream that recorded it. **Save buffered history** writes
   that same format.
+- Each opened file is parsed into a fresh model. The model replaces the current
+  view only if the whole file parses; a bad file leaves the current session as
+  it was. Opening a file closes the live stream, so playback never mixes with
+  live events.
 - The viewer loads no external resources.
 
 ## Benchmarks
@@ -124,10 +147,10 @@ contains `EXCHANGE EVENT TAP`. The workload scripts never pass `--event-tap`.
 
 | Test | Label | What it shows |
 | --- | --- | --- |
-| `event_tap` | unit;replay | Fixture-named JSON for every message kind; write order; one exact gap after overwrites; a concurrent reader never returns a torn record and accounts for every sequence; invalid paths, capacities, non-tmpfs and foreign files are rejected; closed, exited (crashed child) and replaced states. |
+| `event_tap` | unit;replay | The reader tool drains a stopped 4,500-record ring (more than one 4,096-record batch) completely and in order before printing `closed`, both one-shot and with `--follow`; records and gaps carry the epoch. Fixture-named JSON for every message kind; write order; one exact gap after overwrites; a concurrent reader never returns a torn record and accounts for every sequence; invalid paths, capacities, non-tmpfs and foreign files are rejected; closed, exited (crashed child) and replaced states. |
 | `local_trading_options` | unit | `--event-tap` is exchange-only, absolute and off by default; capacity bounds; a capacity without a tap is an error. |
-| `replay_live_relay` | unit;replay | Resume without duplicates or losses; a relay gap when resuming past the buffer; a stalled browser is dropped without blocking others; the recording equals the stream; serves the viewer; refuses non-loopback. |
-| `replay_viewer_model` | unit;replay | Registered only when Node.js is found. Live, pause, rewind and return to live; bounded history; gap, break and duplicate accounting; disconnect, exit and restart warnings; a stored replay loads to the same state as the live stream. |
+| `replay_live_relay` | unit;replay | Resume without duplicates or losses; a relay gap when resuming past the buffer; one exact gap (1–17, then 18–20) when both the history and the queue truncate; a stalled connection is closed by the write timeout while another keeps receiving every line; a stalled browser is dropped without blocking others; the recording equals the stream; serves the viewer; refuses non-loopback. |
+| `replay_viewer_model` | unit;replay | Registered only when Node.js is found. A reconnect across an exchange restart is recognized from the epoch when the `open` status is missing, and epoch-less files still work; each file loads into a fresh model that replaces the previous one and closes the stream; a file that fails to parse leaves the session unchanged. Live, pause, rewind and return to live; bounded history; gap, break and duplicate accounting; disconnect, exit and restart warnings; a stored replay loads to the same state as the live stream. |
 | `event_tap_acceptance` | integration;replay | The real partial-fill-then-cancel run, read from the tap, matches the fixture's 3 commands and 5 replies in order, with resting counts 1, 1, 0 and a closed status. |
 | `event_tap_stalled-reader` | integration;replay | With the reader stopped for a whole workload on a 16-record tap, the exchange and trader finish with matching counts. The resumed reader accounts for every record exactly once. |
 | `event_tap_live-relay` | integration;replay | Two exchange runs on one path (restart, new epoch, `seq` from 1). SSE resume continues at the next id. The recording equals the stream and matches the fixture for both runs. A resume past the buffer reports a relay gap. After the relay is killed, a third run completes and the reader exits on the closed pipe. |

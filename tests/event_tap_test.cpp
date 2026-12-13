@@ -4,7 +4,9 @@
 
 #include <atomic>
 #include <chrono>
+#include <csignal>
 #include <cstdio>
+#include <cstdlib>
 #include <fcntl.h>
 #include <fstream>
 #include <linux/magic.h>
@@ -84,6 +86,7 @@ TEST(EventTap, RecordsUseFixtureNames) {
     ASSERT_EQ(records.size(), expected.size());
     for (std::size_t i = 0; i < records.size(); ++i)
         EXPECT_EQ(tap::to_json(i + 1, records[i]), expected[i]);
+    EXPECT_EQ(tap::to_json(1, records[0], 42).rfind(R"({"seq":1,"epoch":42,"timeNs":7,)", 0), 0U);
 }
 
 TEST(EventTap, ReaderSeesRecordsInWriteOrder) {
@@ -284,5 +287,95 @@ TEST(EventTap, ReaderReportsHowTheWriterStopped) {
     const auto results = read_all(orphan, cursor);
     ASSERT_EQ(results.size(), 1U) << "records written before the crash stay readable";
     EXPECT_EQ(results[0].record.words, numbered(1).words);
+}
+
+// Runs the event_tap_reader tool (path from CMake) and returns its output
+// lines. With `stop_after_terminal`, it is stopped with SIGTERM once it prints
+// a terminal status, as a following reader otherwise waits for a restart.
+std::vector<std::string> run_reader(const std::vector<std::string>& args,
+                                    bool stop_after_terminal) {
+    const char* tool = std::getenv("HFT_EVENT_TAP_READER");
+    int fds[2];
+    if (!tool || pipe(fds) != 0)
+        return {};
+    const pid_t child = fork();
+    if (child == 0) {
+        dup2(fds[1], STDOUT_FILENO);
+        close(fds[0]);
+        close(fds[1]);
+        std::vector<char*> argv{const_cast<char*>(tool)};
+        for (const auto& arg : args)
+            argv.push_back(const_cast<char*>(arg.c_str()));
+        argv.push_back(nullptr);
+        execv(tool, argv.data());
+        _exit(127);
+    }
+    close(fds[1]);
+    std::vector<std::string> lines;
+    FILE* out = fdopen(fds[0], "r");
+    char* buffer = nullptr;
+    std::size_t size = 0;
+    ssize_t length = 0;
+    while ((length = getline(&buffer, &size, out)) > 0) {
+        lines.emplace_back(buffer, static_cast<std::size_t>(length) - 1);
+        if (stop_after_terminal && lines.back().find(R"("type":"status")") != std::string::npos &&
+            lines.back().find(R"("state":"open")") == std::string::npos)
+            kill(child, SIGTERM);
+    }
+    std::free(buffer);
+    std::fclose(out);
+    int status = 0;
+    waitpid(child, &status, 0);
+    return lines;
+}
+
+// Regression: a stopped writer's ring holding more than one reader batch (4096)
+// is drained completely, in order, before the terminal status is printed.
+TEST(EventTap, ReaderToolDrainsTheWholeRingBeforeTheTerminalStatus) {
+    if (!std::getenv("HFT_EVENT_TAP_READER"))
+        GTEST_SKIP() << "HFT_EVENT_TAP_READER is not set (set by ctest)";
+    TapPath tap("drain");
+    // More than one batch, all retained. Kept modest: under ASan the reader's
+    // JSON formatting costs milliseconds per record.
+    constexpr std::uint64_t total = 4500;
+    auto writer = std::make_unique<Writer>(tap.path, 8192);
+    for (std::uint64_t n = 1; n <= total; ++n)
+        writer->write(numbered(n));
+    const auto epoch = Reader(tap.path).epoch();
+    writer.reset(); // clean close
+    for (const bool follow : {false, true}) {
+        SCOPED_TRACE(follow ? "--follow" : "one-shot");
+        std::vector<std::string> args{"--tap", tap.path, "--poll-ms", "1"};
+        if (follow)
+            args.push_back("--follow");
+        const auto lines = run_reader(args, follow);
+        ASSERT_EQ(lines.size(), total + 2) << (lines.empty() ? "" : lines.back());
+        EXPECT_NE(lines.front().find(R"("state":"open")"), std::string::npos);
+        for (std::uint64_t n = 1; n <= total; ++n) {
+            const auto prefix =
+                "{\"seq\":" + std::to_string(n) + ",\"epoch\":" + std::to_string(epoch) + ",";
+            ASSERT_EQ(lines[n].rfind(prefix, 0), 0U) << "line " << n << ": " << lines[n];
+        }
+        EXPECT_EQ(lines.back().rfind(R"({"type":"status","state":"closed")", 0), 0U)
+            << lines.back();
+        EXPECT_NE(lines.back().find("\"last\":" + std::to_string(total)), std::string::npos);
+    }
+}
+
+// Gaps carry the epoch too, so a consumer can place them without the open status.
+TEST(EventTap, ReaderToolGapsCarryTheEpoch) {
+    if (!std::getenv("HFT_EVENT_TAP_READER"))
+        GTEST_SKIP() << "HFT_EVENT_TAP_READER is not set (set by ctest)";
+    TapPath tap("gap-epoch");
+    auto writer = std::make_unique<Writer>(tap.path, 16);
+    for (std::uint64_t n = 1; n <= 40; ++n)
+        writer->write(numbered(n));
+    const auto epoch = Reader(tap.path).epoch();
+    writer.reset();
+    const auto lines = run_reader({"--tap", tap.path}, false);
+    ASSERT_EQ(lines.size(), 1U + 1U + 16U + 1U);
+    EXPECT_EQ(lines[1], R"({"type":"gap","epoch":)" + std::to_string(epoch) +
+                            R"(,"fromSeq":1,"toSeq":24,"missed":24})");
+    EXPECT_EQ(lines[2].rfind("{\"seq\":25,\"epoch\":" + std::to_string(epoch), 0), 0U);
 }
 } // namespace

@@ -10,6 +10,7 @@
 
 #include <array>
 #include <cstdint>
+#include <optional>
 #include <string>
 #include <sys/types.h>
 
@@ -61,8 +62,11 @@ Record command_record(const OrderCommand& command, std::uint32_t from, std::uint
 Record invalid_command_record(std::uint32_t from, std::uint64_t resting, std::uint64_t time_ns);
 Record event_record(const OrderEvent& event, std::uint32_t to, std::uint64_t time_ns);
 // One JSON object (no trailing newline) with fixture field names, for example
-// {"seq":1,"timeNs":..,"from":1,"msg":"NewOrder","clientId":1,...}.
-std::string to_json(std::uint64_t seq, const Record& record);
+// {"seq":1,"epoch":..,"timeNs":..,"from":1,"msg":"NewOrder","clientId":1,...}.
+// `epoch` (the writer's, Reader::epoch()) is included when given, so a consumer
+// can tell that `seq` restarted even if it missed the reader's "open" status.
+std::string to_json(std::uint64_t seq, const Record& record,
+                    std::optional<std::uint64_t> epoch = std::nullopt);
 Kind kind(const Record& record);
 
 std::uint64_t file_size(std::uint64_t capacity);

@@ -11,6 +11,8 @@ and serves the viewer and a Server-Sent Events stream on a loopback address.
   has a queue of at most --client-queue lines. A connection that falls behind
   is closed rather than allowed to block the relay; the browser reconnects with
   Last-Event-ID and is told exactly which lines it missed (a relay gap).
+  Socket writes are bounded too (--write-timeout-ms): a connection that stops
+  reading is closed even before its queue fills.
 * --record FILE appends every line it receives, unchanged: the stored replay
   file the viewer opens offline, in the same format the live stream carries.
 """
@@ -46,6 +48,7 @@ class Hub:
         self.subscribers = set()
         self.record = record
         self.closed_slow = 0
+        self.closed_stalled = 0
         self.input_done = False
 
     def publish(self, line, record=True):
@@ -67,32 +70,34 @@ class Hub:
 
     def subscribe(self, last_id):
         """Queue for a connection resuming after last_id, primed with the
-        retained history and a relay gap if some of it is gone."""
+        retained history. If anything after last_id can't be delivered,
+        because the history no longer has it or the queue can't hold the whole
+        backlog, one relay gap covers exactly the lines skipped: from
+        last_id + 1 to the line before the first one delivered."""
         subscriber = queue.Queue(maxsize=self.client_queue)
         subscriber.slow = False
         with self.lock:
-            oldest = self.history[0][0] if self.history else self.next_id
             backlog = [entry for entry in self.history if entry[0] > last_id]
-            if last_id + 1 < oldest:
-                missed = oldest - last_id - 1
+            first = backlog[0][0] if backlog else self.next_id
+            trimmed = first > last_id + 1
+            if trimmed or len(backlog) > self.client_queue:
+                # The gap takes one queue slot; keep the newest lines that fit.
+                keep = self.client_queue - 1
+                backlog = backlog[-keep:] if keep else []
+                to_id = backlog[0][0] - 1 if backlog else self.next_id - 1
                 gap = {"type": "gap", "source": "relay", "fromId": last_id + 1,
-                       "toId": oldest - 1, "missed": missed}
-                backlog.insert(0, (None, json.dumps(gap, separators=(",", ":"))))
-            if len(backlog) > self.client_queue:
-                # Even the retained history does not fit: report what is skipped.
-                skipped = len(backlog) - self.client_queue + 1
-                first, last = backlog[0][0], backlog[skipped - 1][0]
-                gap = {"type": "gap", "source": "relay", "fromId": first or last_id + 1,
-                       "toId": last, "missed": skipped}
-                backlog = [(None, json.dumps(gap, separators=(",", ":")))] + backlog[skipped:]
+                       "toId": to_id, "missed": to_id - last_id}
+                backlog = [(None, json.dumps(gap, separators=(",", ":")))] + backlog
             for entry in backlog:
                 subscriber.put_nowait(entry)
             self.subscribers.add(subscriber)
         return subscriber
 
-    def unsubscribe(self, subscriber):
+    def unsubscribe(self, subscriber, stalled=False):
         with self.lock:
             self.subscribers.discard(subscriber)
+            if stalled:
+                self.closed_stalled += 1
 
     def status(self):
         with self.lock:
@@ -103,13 +108,18 @@ class Hub:
                 "bufferCapacity": self.history.maxlen,
                 "connections": len(self.subscribers),
                 "closedSlowConnections": self.closed_slow,
+                "closedStalledConnections": self.closed_stalled,
                 "inputDone": self.input_done,
             }
 
 
-def handler_for(hub, heartbeat):
+def handler_for(hub, heartbeat, write_timeout):
     class Handler(http.server.BaseHTTPRequestHandler):
         protocol_version = "HTTP/1.1"
+        # Socket timeout for every read and write on the connection: a send to
+        # a client that stopped reading fails after this long instead of
+        # blocking its thread (and holding its subscription) forever.
+        timeout = write_timeout
 
         def log_message(self, *args):
             pass
@@ -140,13 +150,16 @@ def handler_for(hub, heartbeat):
             except ValueError:
                 last_id = 0
             subscriber = hub.subscribe(max(last_id, 0))
-            self.send_response(200)
-            self.send_header("Content-Type", "text/event-stream")
-            self.send_header("Cache-Control", "no-store")
-            self.send_header("Connection", "close")
-            self.end_headers()
             self.close_connection = True
+            stalled = False
             try:
+                # Header writes can fail or stall too, so they are inside the
+                # cleanup path: the subscription is always removed.
+                self.send_response(200)
+                self.send_header("Content-Type", "text/event-stream")
+                self.send_header("Cache-Control", "no-store")
+                self.send_header("Connection", "close")
+                self.end_headers()
                 self.wfile.write(b"retry: 1000\n\n")
                 self.wfile.flush()
                 while not subscriber.slow:
@@ -161,10 +174,12 @@ def handler_for(hub, heartbeat):
                     message = (f"id: {entry_id}\n" if entry_id is not None else "")
                     self.wfile.write((message + f"data: {line}\n\n").encode())
                     self.wfile.flush()
-            except (BrokenPipeError, ConnectionResetError, TimeoutError):
-                pass
+            except TimeoutError:
+                stalled = True  # a bounded write did not complete
+            except OSError:
+                pass  # disconnected
             finally:
-                hub.unsubscribe(subscriber)
+                hub.unsubscribe(subscriber, stalled=stalled)
 
     return Handler
 
@@ -191,17 +206,20 @@ def main():
     parser.add_argument("--client-queue", type=int, default=2000,
                         help="lines queued per connection before it is dropped")
     parser.add_argument("--heartbeat-ms", type=int, default=1000)
+    parser.add_argument("--write-timeout-ms", type=int, default=5000,
+                        help="close a connection whose socket write takes longer")
     parser.add_argument("--record", help="append every received line to this file")
     args = parser.parse_args()
     if not loopback(args.host):
         parser.error("--host must be a loopback address; the relay is local only")
-    for name in ("buffer", "client_queue", "heartbeat_ms"):
+    for name in ("buffer", "client_queue", "heartbeat_ms", "write_timeout_ms"):
         if getattr(args, name) < 1:
             parser.error(f"--{name.replace('_', '-')} must be positive")
 
     record = open(args.record, "a", encoding="utf-8") if args.record else None
     hub = Hub(args.buffer, args.client_queue, record)
-    server = Server((args.host, args.port), handler_for(hub, args.heartbeat_ms / 1000))
+    server = Server((args.host, args.port), handler_for(hub, args.heartbeat_ms / 1000,
+                                                       args.write_timeout_ms / 1000))
     threading.Thread(target=server.serve_forever, daemon=True).start()
     host, port = server.server_address[:2]
     print(f"RELAY READY url=http://{host}:{port}/", flush=True)

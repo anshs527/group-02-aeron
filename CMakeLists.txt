@@ -195,7 +195,8 @@ if(BUILD_TESTING)
   target_link_libraries(hft_event_tap_tests PRIVATE hft_event_tap GTest::gtest_main)
   hft_target(hft_event_tap_tests)
   add_test(NAME event_tap COMMAND hft_event_tap_tests)
-  set_tests_properties(event_tap PROPERTIES LABELS "unit;replay" TIMEOUT 30)
+  set_tests_properties(event_tap PROPERTIES LABELS "unit;replay" TIMEOUT 120
+    ENVIRONMENT "HFT_EVENT_TAP_READER=$<TARGET_FILE:event_tap_reader>")
   find_package(Python3 COMPONENTS Interpreter REQUIRED)
   add_test(NAME replay_live_relay
     COMMAND "${Python3_EXECUTABLE}" -I "${CMAKE_CURRENT_SOURCE_DIR}/tests/replay_live_test.py")
