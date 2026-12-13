@@ -367,7 +367,7 @@ if a file is stale or was edited by hand.
 | --- | --- |
 | `synthetic_partial_fill_then_cancel.jsonl` | The acceptance fixture `partial_fill_then_cancel.txt` as the exchange tap would see it: 3 commands, 5 replies, one trade with both execution reports, the maker order from acceptance through its fill to its cancel, and 3 checkpoints. The two execution reports share a `timeNs` on purpose, for same-time events. It is the base for most conformance cases and the development fixture for the viewer (#66–#69). |
 | `synthetic_replace_and_rejects.jsonl` | Every correlation path: a replace that keeps priority, a replace that ends the order (state `done`), a rejected new order, a rejected cancel linked to its target order and one linked to none, and an undecodable `InvalidCommand`. Replies follow the version 2 acceptance fixture. |
-| `synthetic_gateway_hops.jsonl` | How finer hops would appear (#67): gateway and matching-engine participants inside the exchange, one observer at each, explicit `hop`s, each message seen twice, and no header correlation. No producer emits this yet; the exchange tap sees the exchange as one participant. |
+| `synthetic_gateway_hops.jsonl` | How finer hops would appear (#67): gateway and matching-engine participants inside the exchange, one observer at each, explicit `hop`s, each message seen twice, and no header correlation. No producer emits this yet; the exchange tap sees the exchange as one participant. Also bundled with the viewer (`viewer/recordings/synthetic_gateway_hops.js`, **Load synthetic gateway hops**). |
 
 `tests/fixtures/replay/conformance.json` edits these fixtures with a few
 operations each (set or delete a field; replace, insert, remove, swap or copy

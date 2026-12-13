@@ -20,7 +20,8 @@ import replay_contract  # noqa: E402
 from replay_package import js_wrapper  # noqa: E402
 
 VIEWER_RECORDINGS = os.path.join(HERE, "..", "..", "..", "viewer", "recordings")
-BUNDLED = "synthetic_partial_fill_then_cancel"  # also bundled with the viewer
+# Also bundled with the viewer (demo buttons).
+BUNDLED = ["synthetic_partial_fill_then_cancel", "synthetic_gateway_hops"]
 
 EPOCH = 1
 FIRMS = [{"id": "client-1", "kind": "client", "route": 1, "clientId": 1, "name": "Firm A"},
@@ -199,8 +200,9 @@ def outputs():
     files = {}
     for name, build in FIXTURES.items():
         files[os.path.join(HERE, name)] = build()
-    bundled = files[os.path.join(HERE, BUNDLED + ".jsonl")]
-    files[os.path.normpath(os.path.join(VIEWER_RECORDINGS, BUNDLED + ".js"))] = js_wrapper(BUNDLED, bundled)
+    for name in BUNDLED:
+        bundled = files[os.path.join(HERE, name + ".jsonl")]
+        files[os.path.normpath(os.path.join(VIEWER_RECORDINGS, name + ".js"))] = js_wrapper(name, bundled)
     return files
 
 

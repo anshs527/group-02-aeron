@@ -24,6 +24,7 @@ import tempfile
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 FIXTURE = ROOT / "tests" / "fixtures" / "acceptance" / "partial_fill_then_cancel.txt"
 RECORDING = ROOT / "viewer" / "recordings" / "partial_fill_then_cancel.jsonl"
+FIXTURES = ROOT / "tests" / "fixtures" / "replay"
 CANDIDATES = ["google-chrome", "google-chrome-stable", "chromium", "chromium-browser", "chrome",
               "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
               "/Applications/Chromium.app/Contents/MacOS/Chromium"]
@@ -43,6 +44,12 @@ class Page(html.parser.HTMLParser):
     def __init__(self):
         super().__init__()
         self.flow = None
+        self.nodes = ""
+        self.edges = ""
+        self.finer = None
+        self.dot = None  # data-* of the message dot
+        self.active_edges = []
+        self.selected = None
         self.book_step = None
         self.book_pending = None
         self.levels = []
@@ -70,6 +77,19 @@ class Page(html.parser.HTMLParser):
         purpose = None
         if tag == "svg" and a.get("id") == "diagram":
             self.flow = a.get("data-flow", "")
+            self.nodes = a.get("data-nodes", "")
+            self.edges = a.get("data-edges", "")
+            self.finer = a.get("data-finer")
+        elif "dot" in classes and "data-index" in a:
+            self.dot = {k[5:]: v for k, v in a.items() if k.startswith("data-")}
+            self.dot["tag"] = tag
+            self.dot["selected"] = "selected" in classes
+            self.dot["kind-class"] = next((c for c in classes if c.startswith("kind-")), "")
+        elif tag == "path" and "edge" in classes:
+            if "active" in classes:
+                self.active_edges.append(a.get("data-edge"))
+        elif a.get("id") == "detail":
+            self.selected = a.get("data-selected")
         elif a.get("id") == "book":
             self.book_step = int(a["data-step"]) if "data-step" in a else None
             self.book_pending = a.get("data-pending")
@@ -168,9 +188,9 @@ def expected_views(body, fixture):
             trade = f"{item['tradeId']}:{item['fillQuantity']}@{item['fillPriceTicks']}:{len(reports[item['tradeId']])}"
         flow = ""
         if "from" in item:
-            flow = f"{item['from']}>exchange:{item['msg']}:{item['seq']}"
+            flow = f"client-{item['from']}>exchange:{item['msg']}:{item['seq']}"
         elif "to" in item:
-            flow = f"exchange>{item['to']}:{item['msg']}:{item['seq']}"
+            flow = f"exchange>client-{item['to']}:{item['msg']}:{item['seq']}"
         levels = []
         if book_step is not None:
             sums = {}
@@ -204,8 +224,8 @@ def main():
     # The fixture's messages, in order, as the diagram must show them.
     fixture_flows = []
     for step in fixture["steps"]:
-        fixture_flows.append(f"{step['cmd']['from']}>exchange:{step['cmd']['msg']}")
-        fixture_flows.extend(f"exchange>{e['to']}:{e['msg']}" for e in step["expects"])
+        fixture_flows.append(f"client-{step['cmd']['from']}>exchange:{step['cmd']['msg']}")
+        fixture_flows.extend(f"exchange>client-{e['to']}:{e['msg']}" for e in step["expects"])
     maker = [i for i, item in enumerate(body) if item.get("clientId") == 1 and
              (item.get("orderId") == 1 or item.get("clientOrderId") == 101 or item.get("origClientOrderId") == 101)]
 
@@ -222,6 +242,12 @@ def main():
                  (item.get("msg") or {"status": "STATUS", "checkpoint": "BOOK CHECK", "gap": "GAP"}[item["type"]]), page.current_cells[:3]),
                 ("diagram", page.flow == flow, page.flow),
                 ("diagram agrees with timeline", not flow or flow.split(":")[1] == page.current_cells[2], page.flow),
+                ("diagram nodes", page.nodes == "client-1,client-2,exchange" and page.finer == "false", (page.nodes, page.finer)),
+                ("dot", (page.dot is None) if not flow else (page.dot is not None and page.dot["index"] == str(index)
+                 and page.dot["edge"] == flow.split(":")[0] and page.active_edges == [flow.split(":")[0]]
+                 and page.dot["direction"] == ("command" if "from" in item else "reply")
+                 and page.dot["tag"] == ("circle" if "from" in item else "rect")
+                 and page.dot["kind-class"] == "kind-" + page.dot["kind"]), (page.dot, page.active_edges)),
                 ("book checkpoint", page.book_step == book_step, page.book_step),
                 ("book levels", sorted(page.levels) == levels and page.empty == (book_step is not None and not levels),
                  (page.levels, page.empty)),
@@ -282,13 +308,41 @@ def main():
                 failures.append(f"synthetic banner: {synthetic.recording[:80]!r}")
             if synthetic.recorded != recorded or synthetic.play_state != "paused":
                 failures.append(f"synthetic at {at}: recorded {synthetic.recorded!r}, state {synthetic.play_state}")
+        # Order flow (issue #67). A trace with gateway and matching-engine hops
+        # draws them inside the exchange; each event's dot is on its own hop.
+        hops = [json.loads(line) for line in (FIXTURES / "synthetic_gateway_hops.jsonl").read_text().splitlines()]
+        hop_body = hops[1:]
+        for at, item in enumerate(hop_body):
+            page = render(browser, profile, f"demo=synthetic_gateway_hops&at={at}")
+            if page.nodes != "client-1,client-2,gateway,matching-engine" or page.finer != "true":
+                failures.append(f"gateway hops at {at}: nodes {page.nodes!r} finer {page.finer!r}")
+            if "type" in item:
+                if page.dot is not None or page.flow:
+                    failures.append(f"gateway hops at {at}: a {item['type']} has a dot {page.dot!r}")
+                continue
+            route = f"client-{item.get('from', item.get('to'))}"
+            hop = item.get("hop") or ({"from": route, "to": "gateway"} if "from" in item else {"from": "gateway", "to": route})
+            want = f"{hop['from']}>{hop['to']}:{item['msg']}:{item['seq']}"
+            if page.flow != want or page.dot is None or page.dot["edge"] != want.split(":")[0]:
+                failures.append(f"gateway hops at {at}: flow {page.flow!r}, dot {page.dot!r}, expected {want!r}")
+        # Selecting a dot pauses playback and shows that event as the selection.
+        # A new position's dot animates once; re-rendering the same event leaves it at rest.
+        for how in ("dot", "dot-enter"):
+            clicked = render(browser, profile, f"demo=partial_fill_then_cancel&at=2&play=1&speed=1&click={how}")
+            if not (clicked.play_state == "paused" and clicked.selected == "2" and clicked.dot and clicked.dot["selected"]
+                    and clicked.current == 2 and clicked.dot["animated"] == "false"):
+                failures.append(f"select by {how}: state={clicked.play_state} selected={clicked.selected!r} dot={clicked.dot!r}")
+        unselected = render(browser, profile, "demo=partial_fill_then_cancel&at=2")
+        if unselected.selected != "" or not unselected.dot or unselected.dot["selected"] or unselected.dot["animated"] != "true":
+            failures.append(f"without a click: selected={unselected.selected!r} dot={unselected.dot!r}")
     if failures:
         print("BROWSER CHECK FAILED\n" + "\n".join(failures))
         sys.exit(1)
     version = subprocess.run([browser, "--version"], capture_output=True, text=True).stdout.strip()
     books = " -> ".join(",".join(v[2]) or "empty" for i, v in enumerate(expected) if body[i].get("type") == "checkpoint")
     print(f"BROWSER CHECK OK positions={len(expected)} seek_paths={len(paths)} messages={len(seen_flows)} trade={expected[-1][3]} "
-          f"book {books}; playback autoplay=end 1x=running synthetic=4; browser {version}")
+          f"book {books}; playback autoplay=end 1x=running synthetic=4; "
+          f"flow combined+gateway-hops={len(hop_body)} dot-click=selected; browser {version}")
 
 
 if __name__ == "__main__":
