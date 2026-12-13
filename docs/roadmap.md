@@ -72,4 +72,13 @@ recording (issue #23, workload.md section 8) are implemented. A controlled
 baseline on dedicated hardware has not been established; five uncontrolled Release trials passed the local baseline gates
 (see docs/measurement.md for results and reproduction).
 
+Task 11 status (issue #35): deterministic rule-based diagnosis is implemented
+in `scripts/diagnosis.py` and `scripts/diagnosis_rules.py`; see
+[diagnosis.md](diagnosis.md). Rules were calibrated on a training split, then
+frozen (`rulesSha256` recorded). On an uncontrolled WSL2 laptop, the held-out
+split scored 11/15 in each of two runs: the held-out burst scenario was missed
+3/3 both times. No proposal passed the #24 gate, and every rejected proposal
+was rolled back through #31. The Python controller tests and `diagnosis_smoke`
+now run under CTest. Results are not performance claims.
+
 Pending non-feature decision: team license selection before publication.

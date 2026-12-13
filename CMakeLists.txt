@@ -277,6 +277,26 @@ if(BUILD_TESTING)
 
   set_tests_properties(local_workload_overload PROPERTIES ENVIRONMENT "HFT_TEST_OVERLOAD_METRICS=1")
 
+  # Python experiment controller (#30-#32) and bottleneck diagnosis (#35).
+  # Pure logic runs as unit tests; anything that starts processes is integration.
+  foreach(suite IN ITEMS experiment experiment_search diagnosis)
+    add_test(NAME python_${suite}
+      COMMAND python3 "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_${suite}.py")
+    set_tests_properties(python_${suite} PROPERTIES LABELS "unit;experiment" TIMEOUT 30
+      ENVIRONMENT "PYTHONDONTWRITEBYTECODE=1")
+  endforeach()
+  add_test(NAME python_experiment_recovery
+    COMMAND python3 "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_experiment_recovery.py")
+  set_tests_properties(python_experiment_recovery PROPERTIES LABELS "integration;experiment"
+    TIMEOUT 30 ENVIRONMENT "PYTHONDONTWRITEBYTECODE=1")
+  # Three short real trials (control, spin reference, healthy case); checks the
+  # record format and cited evidence only. Never submits a proposal.
+  add_test(NAME diagnosis_smoke
+    COMMAND python3 "${CMAKE_CURRENT_SOURCE_DIR}/scripts/diagnosis.py" smoke
+      --build "${CMAKE_BINARY_DIR}")
+  set_tests_properties(diagnosis_smoke PROPERTIES LABELS "integration;experiment" TIMEOUT 120
+    ENVIRONMENT "PYTHONDONTWRITEBYTECODE=1")
+
   add_executable(hft_matching_exception_tests tests/order_book_exception_test.cpp)
   target_link_libraries(hft_matching_exception_tests PRIVATE hft_matching GTest::gtest_main)
   hft_target(hft_matching_exception_tests)

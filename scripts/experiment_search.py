@@ -13,13 +13,14 @@ GRID = (("spin", 32), ("yield", 32))
 CONFIRM_SEEDS = (25, 26, 27)
 
 
-def evaluate(build, directory, settings, seeds):
+def evaluate(build, directory, settings, seeds, **options):
+    """One locked comparison; options (workload, baseline) pass through to run()."""
     directory.mkdir()
     recovery = Recovery(directory)
     with (directory / "controller.lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         try:
-            run(build, directory, settings, recovery, seeds=seeds)
+            run(build, directory, settings, recovery, seeds=seeds, **options)
         except KeyboardInterrupt:
             restore(build, directory, recovery)
             raise
