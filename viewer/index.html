@@ -122,18 +122,22 @@ function describe(item) {
 }
 
 function renderRecording() {
-  const r = session.model.recording;
+  const h = session.model.header;
   const box = $("recording");
   box.className = "recording" + (loadError ? " bad" : "");
-  if (!r) { box.textContent = loadError; return; }
-  const v = r.verification || {};
-  const source = (r.provenance && r.provenance.source) || {};
-  const host = (r.provenance && r.provenance.host) || {};
+  if (!h) { box.textContent = loadError; return; }
+  const run = h.run || {};
+  const v = h.verification || {};
+  const source = (run.provenance && run.provenance.source) || {};
+  const host = (run.provenance && run.provenance.host) || {};
   const book = (v.bookAfterEachStep || []).map((b) => Object.entries(b).map(([side, levels]) => levels.map((l) => side + " " + l.quantity + "@" + l.priceTicks).join(" ")).join(" ") || "empty").join(" → ");
-  box.textContent = "Recording " + r.scenario + " (format " + r.formatVersion + "), captured " + r.capturedAt +
+  const origin = run.origin === "synthetic" ? "SYNTHETIC trace " : "Recording ";
+  const captured = run.capturedAt ? ", captured " + run.capturedAt +
     " from " + (source.commit ? source.commit.slice(0, 12) : "unknown commit") + (source.changedPaths && source.changedPaths.length ? " + local changes" : "") +
-    " on " + (host.os || host.system || "unknown host") + " " + (host.machine || "") + ". Verified at packaging: " + v.commands + " commands, " + v.replies + " replies, " +
-    (v.trades || []).map((t) => "trade " + t.tradeId + " " + t.quantity + "@" + t.priceTicks).join(", ") + "; book " + book + ".";
+    " on " + (host.os || host.system || "unknown host") + " " + (host.machine || "") : "";
+  const verified = v.commands !== undefined ? ". Verified at packaging: " + v.commands + " commands, " + v.replies + " replies, " +
+    (v.trades || []).map((t) => "trade " + t.tradeId + " " + t.quantity + "@" + t.priceTicks).join(", ") + "; book " + book : "";
+  box.textContent = origin + run.scenario + " (format " + h.format + " v" + h.formatVersion + ")" + captured + verified + ".";
 }
 
 function renderDiagram(index) {

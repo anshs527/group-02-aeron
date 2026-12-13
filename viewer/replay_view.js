@@ -25,9 +25,9 @@
     // One parsed replay line. Returns true if it was added to the history.
     add(item) {
       if (!item || typeof item !== "object") return false;
-      if (item.type === "recording") {
-        // Packaged-recording header (issue #70): provenance, not an event.
-        this.recording = item;
+      if (item.type === "header") {
+        // Trace header (docs/replay-format.md): run metadata, not an event.
+        this.header = item;
         return false;
       }
       const opening = item.type === "status" && item.state === "open";
@@ -135,7 +135,7 @@
 
     // Lines for a stored replay of what is buffered (records, gaps, statuses).
     toText() {
-      const items = this.recording ? [this.recording].concat(this.history) : this.history;
+      const items = this.header ? [this.header].concat(this.history) : this.history;
       return items.map((item) => JSON.stringify(item)).join("\n") + "\n";
     }
 
@@ -158,9 +158,9 @@
       return index === undefined ? this.position() : index;
     }
 
-    // Display name for a client route: the recording's participants, else "Client N".
+    // Display name for a client route: the header's client participant, else "Client N".
     participantName(route) {
-      const named = this.recording && (this.recording.participants || []).find((p) => p.route === route);
+      const named = this.header && (this.header.participants || []).find((p) => p.kind === "client" && p.route === route);
       return named ? named.name : "Client " + route;
     }
 
