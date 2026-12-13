@@ -1433,3 +1433,45 @@ Mutations to the packager, each restored afterwards, were all caught (9/9):
 
 No new dependencies; no commits, pushes or package installs.
 
+## Replay order book and trades, issue #68 — 2026-12-13
+
+Implemented in the working tree on a local branch (`keshav-issue-68-book-trades`)
+on top of the #70 branch (PR #76, which is stacked on PR #75); not committed.
+The playback-controls prerequisite (#66) is still open, so this builds on the
+shared position of the #70 viewer.
+
+- **Book:** only the exchange's confirmed checkpoints. Between checkpoints, the
+  later events are listed as not yet reflected.
+- **Trades:** a trades list with one row per trade, built from its paired
+  reports grouped by `tradeId`. Exactly repeated reports are counted once.
+- **Latest trade:** chosen by its newest report at or before the position.
+- **URL:** `?at=` accepts a list of positions, visited in order within one page.
+
+No market-data events are captured by the tap, so the book changes only at
+checkpoints.
+
+Environment: macOS host with Node 24.18.1 and Google Chrome 158.0.8127.108
+(headless, `file://`), plus the Docker `ubuntu:24.04` container.
+
+| Check | Result |
+| --- | --- |
+| `node tests/replay_viewer_test.js` | 22/22 passed (4 new for #68) |
+| `python3 -I tests/replay_browser_check.py` | `BROWSER CHECK OK positions=13 seek_paths=6 messages=8 trade=1:4@100:2 book Sell:100:10 -> Sell:100:6 -> empty` |
+| `python3 -I tests/replay_package_test.py` | 7/7 passed |
+| Container `ctest --preset debug -L replay` | 7/7 passed (build exit 0; no Node or browser in the container, so the two viewer checks are host-only) |
+
+Bundled-recording results (sell level 10, then 6, then empty; one trade of 4 @
+100) were checked at every position, and after each backward seek path.
+
+Mutations, each restored afterwards, were all caught (12/12):
+- 7 in the view model, caught by the Node test: unreflected events not listed,
+  asks sorted worst first, repeated reports not deduplicated, latest trade taken
+  as the first trade, trades read across runs, one trade per report, and the
+  book taken from the run's newest checkpoint instead of the position's.
+- 5 in the page, caught by the browser check: trades list ignoring the
+  position, only the first seek of a path applied, book or latest trade never
+  moving backward, and the pending note not exposed.
+
+Not covered: interactive clicking (the check reads the DOM rendered for each
+`at=` path), Firefox and Safari. No new dependencies; no commits, pushes or
+package installs.

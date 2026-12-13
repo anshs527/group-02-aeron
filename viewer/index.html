@@ -42,6 +42,9 @@
   #diagram .dot.reply { fill: var(--warn); }
   .book td, .book th { text-align: right; }
   .book .ask { color: var(--bad); } .book .bid { color: var(--ok); }
+  .book .order td { color: var(--muted); font-size: 11px; }
+  .trades td, .trades th { text-align: right; }
+  .trades tr.latest td { font-weight: 700; }
   .lifecycle { margin: 0; padding-left: 18px; font: 12px ui-monospace, monospace; }
   .lifecycle li { cursor: pointer; }
   .lifecycle li.current { font-weight: 700; }
@@ -83,6 +86,8 @@
     <div id="book" class="muted">No verified book yet.</div>
     <h2>Latest trade</h2>
     <div id="trade" class="muted">No trade yet.</div>
+    <h2>Trades</h2>
+    <table id="trades" class="trades"></table>
     <h2>Selected entry</h2>
     <pre id="detail" class="muted">Nothing yet.</pre>
     <h2>Order lifecycle</h2>
@@ -180,19 +185,27 @@ function renderDiagram(index) {
   svg.setAttribute("data-flow", flow ? flow.from + ">" + flow.to + ":" + flow.msg + ":" + flow.seq : "");
 }
 
+// Book panel (issue #68): only confirmed checkpoints, never a book derived
+// from the messages. Between checkpoints it shows the previous one and names
+// the events it does not reflect yet.
 function renderBook(index) {
   const box = $("book");
   const book = session.model.bookAt(index);
   if (!book) {
     box.className = "muted";
-    box.textContent = "No verified book yet.";
+    box.textContent = "No confirmed book yet. The book is shown only from exchange checkpoints; this run has none at or before this position.";
     box.removeAttribute("data-step");
+    box.removeAttribute("data-pending");
     return;
   }
   box.className = "";
   box.setAttribute("data-step", book.step);
-  const parts = [element("div", { class: "muted" }, "Confirmed by the exchange after step " + book.step + " (checkpoint after seq " + book.afterSeq + ")")];
-  if (book.pendingRecords > 0) parts.push(element("div", { class: "warn" }, book.pendingRecords + " later event(s) not yet confirmed by a checkpoint"));
+  box.setAttribute("data-pending", book.pending.map((p) => p.seq).join(","));
+  const parts = [element("div", { class: "muted" }, "Checkpoint: the exchange's book after step " + book.step + " (after seq " + book.afterSeq + ")" + (book.pending.length ? "" : ", current"))];
+  if (book.pending.length) {
+    parts.push(element("div", { class: "warn", "data-pending-note": "true" },
+      "Not yet reflected (no checkpoint since): " + book.pending.map((p) => "seq " + p.seq + " " + p.msg).join(", ")));
+  }
   if (!book.asks.length && !book.bids.length) {
     parts.push(element("div", { "data-empty": "true" }, "Book empty"));
   } else {
@@ -202,25 +215,52 @@ function renderBook(index) {
     table.appendChild(head);
     const row = (side, level) => {
       const tr = element("tr", { class: side === "Sell" ? "ask" : "bid", "data-level": side + ":" + level.priceTicks + ":" + level.quantity });
-      [side, level.priceTicks, level.quantity, level.orders].forEach((v) => cell(tr, v));
+      [side, level.priceTicks, level.quantity, level.orders.length].forEach((v) => cell(tr, v));
       table.appendChild(tr);
+      for (const order of level.orders) { // priority order within the level
+        const detail = element("tr", { class: "order", "data-order": order.orderId + ":" + order.leavesQuantity });
+        ["", "order " + order.orderId, order.leavesQuantity, session.model.participantName(order.clientId) + " #" + order.clientOrderId].forEach((v) => cell(detail, v));
+        table.appendChild(detail);
+      }
     };
-    [...book.asks].reverse().forEach((level) => row("Sell", level));
+    [...book.asks].reverse().forEach((level) => row("Sell", level)); // best ask nearest the bids
     book.bids.forEach((level) => row("Buy", level));
     parts.push(table);
   }
   box.replaceChildren(...parts);
 }
 
+function tradeSide(trade, role) {
+  const s = trade[role];
+  return s ? session.model.participantName(s.clientId) + " " + s.side + " (order " + s.orderId + ")" : "report not seen yet";
+}
+
+// Trade panels (issue #68): one entry per trade, built from its two execution
+// reports grouped by tradeId; repeated reports are counted once.
 function renderTrade(index) {
   const box = $("trade");
   const trade = session.model.tradeAt(index);
   if (!trade) { box.className = "muted"; box.textContent = "No trade yet."; box.removeAttribute("data-trade"); return; }
   box.className = trade.consistent ? "" : "bad";
   box.setAttribute("data-trade", trade.tradeId + ":" + trade.quantity + "@" + trade.priceTicks + ":" + trade.reports.length);
-  const sides = trade.reports.map((r) => session.model.participantName(r.clientId) + " " + r.side + " (" + r.liquidity + ", order " + r.orderId + ")").join(", ");
-  box.textContent = "Trade " + trade.tradeId + ": " + trade.quantity + " @ " + trade.priceTicks + " ticks. " + sides +
-    (trade.complete ? "" : ". " + trade.reports.length + " of 2 execution reports so far") + (trade.consistent ? "" : ". Reports disagree!");
+  box.textContent = "Trade " + trade.tradeId + ": " + trade.quantity + " @ " + trade.priceTicks + " ticks. Maker: " + tradeSide(trade, "maker") +
+    ". Taker: " + tradeSide(trade, "taker") + "." + (trade.complete ? "" : " " + trade.reports.length + " of 2 execution reports so far.") +
+    (trade.duplicates ? " " + trade.duplicates + " repeated report(s) ignored." : "") + (trade.consistent ? "" : " Reports disagree!");
+}
+
+function renderTrades(index) {
+  const table = $("trades");
+  const trades = session.model.tradesAt(index);
+  const latest = session.model.tradeAt(index);
+  const head = element("tr");
+  ["trade", "quantity", "price", "maker", "taker", "reports"].forEach((h) => head.appendChild(element("th", {}, h)));
+  const rows = trades.map((trade) => {
+    const tr = element("tr", { "data-trade-row": trade.tradeId + ":" + trade.quantity + "@" + trade.priceTicks + ":" + trade.reports.length,
+      class: (latest && latest.tradeId === trade.tradeId ? "latest" : "") + (trade.consistent ? "" : " bad") });
+    [trade.tradeId, trade.quantity, trade.priceTicks, tradeSide(trade, "maker"), tradeSide(trade, "taker"), trade.reports.length + "/2"].forEach((v) => cell(tr, v));
+    return tr;
+  });
+  table.replaceChildren(...(rows.length ? [head, ...rows] : []));
 }
 
 function renderLifecycle(index) {
@@ -257,6 +297,7 @@ function render() {
   renderDiagram(s.position);
   renderBook(s.position);
   renderTrade(s.position);
+  renderTrades(s.position);
   const related = renderLifecycle(s.position);
   const rows = $("rows");
   const first = Math.max(0, s.position - ROWS_BEFORE);
@@ -288,10 +329,17 @@ function schedule() { if (!pending) { pending = true; requestAnimationFrame(rend
 // Replaces the view with a stored recording, paused at `at` (default: start).
 // Loads into a fresh model that replaces the view only if it parses; this
 // also closes the live stream (ReplaySession.loadText). Throws on a bad file.
+// `at` is a position or a list of positions visited in order (each one
+// seeked and rendered), so a presentation or check can step back and forth
+// within one loaded recording.
 function showRecording(text, at) {
-  session.loadText(text).seek(Number.isInteger(at) ? at : 0);
+  const model = session.loadText(text);
   loadError = "";
-  render();
+  const path = Array.isArray(at) ? at : [Number.isInteger(at) ? at : 0];
+  for (const position of path) {
+    model.seek(position);
+    render();
+  }
 }
 
 // Bundled recordings are scripts (viewer/recordings/NAME.js) so they load from
@@ -342,7 +390,9 @@ $("save").onclick = () => {
 // browser check, tests/replay_browser_check.py).
 const params = new URLSearchParams(location.search);
 if (params.has("demo")) {
-  loadBundled(params.get("demo"), params.has("at") ? Number.parseInt(params.get("at"), 10) : 0);
+  // at=N, or at=N,M,... to seek through several positions in order.
+  const path = (params.get("at") || "0").split(",").map((v) => Number.parseInt(v, 10)).filter(Number.isInteger);
+  loadBundled(params.get("demo"), path.length ? path : [0]);
 } else if (location.protocol === "http:" || location.protocol === "https:") {
   const source = new EventSource("events"); // reconnects with Last-Event-ID
   session.attach(source);
