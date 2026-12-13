@@ -20,7 +20,7 @@
   /**
    * @typedef {{ label: string, value: string, field: string }} Field
    * @typedef {{ index: number, label: string, relation: string }} Link
-   * @typedef {{ index: number, kind: "event" | "gap" | "status" | "checkpoint" | "other", title: string,
+   * @typedef {{ index: number, kind: "event" | "gap" | "status" | "checkpoint" | "md" | "book" | "subscription" | "other", title: string,
    *   order: string | null, fields: Field[], links: Link[] }} Inspection
    */
 
@@ -52,6 +52,7 @@
     const item = model.history[index];
     if (!item) return "";
     if (item.type === "gap") return "gap: " + item.missed + " missed";
+    if (item.type === "md") return "seq " + item.seq + " " + item.msg + (item.sequence !== undefined ? " (md seq " + item.sequence + ")" : "");
     if (item.type) return item.type + (item.state ? " " + item.state : "");
     const hop = flow.hopOf(model.header, item);
     const route = hop ? nodeName(model, hop.from) + " → " + nodeName(model, hop.to) : "";
@@ -102,6 +103,49 @@
       add("Source", item.source, "source");
       add("Observer", item.observer, "observer");
       return { index, kind: "checkpoint", title: "Book checkpoint", order: null, fields, links: [] };
+    }
+    // Market data (format version 2, issue #71).
+    const levelsText = (levels) => (levels.length ? levels.map((l) => l.side + " " + l.quantity + "@" + l.priceTicks).join(", ") : "empty");
+    if (item.type === "md") {
+      const hop = flow.hopOf(model.header, item);
+      add("Message", item.msg, "msg");
+      if (hop) {
+        add("Source", nodeName(model, hop.from), "from");
+        add("Destination", nodeName(model, hop.to), "to");
+      }
+      add("Stream", item.stream, "stream");
+      add("Tap seq", item.seq, "seq");
+      add("Observer", item.observer, "observer");
+      add("Session", item.sessionId, "sessionId");
+      add("Symbol", item.symbolId, "symbolId");
+      add("Market-data sequence", item.sequence, "sequence");
+      add("Snapshot", item.snapshotId, "snapshotId");
+      if (item.updateCount !== undefined) add("Update", (item.updateIndex + 1) + " of " + item.updateCount, "updateIndex");
+      if (item.levelIndex !== undefined) add("Level", item.levelIndex, "levelIndex");
+      add("Levels", item.levelCount, "levelCount");
+      add("Side", item.side, "side");
+      add("Price (ticks)", item.priceTicks, "priceTicks");
+      add("Quantity", item.quantity === 0 ? "0 (level deleted)" : item.quantity, "quantity");
+      recorded();
+      return { index, kind: "md", title: item.msg, order: null, fields, links: [] };
+    }
+    if (item.type === "book") {
+      add("Held by", item.observer !== undefined ? item.observer : undefined, "observer");
+      add("State", item.state, "state");
+      add("Sequence", item.sequence, "sequence");
+      add("Book", Array.isArray(item.levels) ? levelsText(item.levels) : undefined, "levels");
+      add("Failure", item.failure, "failure");
+      add("Gaps", item.gaps, "gaps");
+      add("Recoveries", item.recoveries, "recoveries");
+      add("After tap seq", item.afterSeq, "afterSeq");
+      recorded();
+      return { index, kind: "book", title: item.state === "published" ? "Published book" : "Subscriber book", order: null, fields, links: [] };
+    }
+    if (item.type === "subscription") {
+      add("State", item.state, "state");
+      add("Observer", item.observer, "observer");
+      recorded();
+      return { index, kind: "subscription", title: "Subscription " + item.state, order: null, fields, links: [] };
     }
     if (item.type !== undefined || typeof item.msg !== "string") {
       return { index, kind: "other", title: String(item.type || "entry"), order: null, fields, links: [] };

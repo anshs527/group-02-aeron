@@ -104,7 +104,7 @@ test("every synthetic fixture is valid here too, including the Python-derived co
   // The fixtures' connections and correlation were written by the Python
   // derive(); accepting them means this validator derives the same facts.
   const names = fs.readdirSync(FIXTURES).filter((name) => name.endsWith(".jsonl")).sort();
-  assert.deepEqual(names, ["synthetic_gateway_hops.jsonl", "synthetic_partial_fill_then_cancel.jsonl", "synthetic_replace_and_rejects.jsonl"]);
+  assert.deepEqual(names, ["synthetic_gateway_hops.jsonl", "synthetic_md_gap_recovery.jsonl", "synthetic_partial_fill_then_cancel.jsonl", "synthetic_replace_and_rejects.jsonl"]);
   for (const name of names) {
     const result = validate(read(path.join(FIXTURES, name)));
     assert.ok(result.ok, name + ": " + (result.error && result.error.message));

@@ -55,6 +55,11 @@ class Page(html.parser.HTMLParser):
         self.links = []  # (relation, target)
         self.selected_rows = []
         self.detail_source = ""
+        self.md = None  # md-summary data-*
+        self.md_levels = {"md-subscriber": [], "md-exchange": []}
+        self.md_matches = None
+        self.md_panel_hidden = None
+        self.node_status = {}
         self.book_step = None
         self.book_pending = None
         self.levels = []
@@ -95,6 +100,20 @@ class Page(html.parser.HTMLParser):
                 self.active_edges.append(a.get("data-edge"))
         elif a.get("id") == "detail":
             self.selected = a.get("data-selected")
+        elif a.get("id") == "md-panel":
+            self.md_panel_hidden = "hidden" in a
+        elif a.get("id") == "md-summary":
+            self.md = {k[5:]: v for k, v in a.items() if k.startswith("data-")}
+        elif a.get("id") == "md-check":
+            self.md_matches = a.get("data-matches")
+        elif tag == "tr" and "data-md-level" in a:
+            table = next((p for _, p in reversed(self._in) if p in ("md-subscriber", "md-exchange")), None)
+            if table:
+                self.md_levels[table].append(a["data-md-level"])
+        elif a.get("id") in ("md-subscriber", "md-exchange"):
+            purpose = a["id"]
+        elif tag == "g" and "data-node" in a and "data-status" in a:
+            self.node_status[a["data-node"]] = a["data-status"]
         elif a.get("id") == "inspector":
             self.inspected = a.get("data-index")
         elif tag == "dd" and "data-field" in a:
@@ -401,6 +420,46 @@ def main():
                 failures.append(f"replace_and_rejects at {at}: empty or undefined fields {bad} {page.fields!r}")
             if item.get("msg") == "InvalidCommand" and set(page.fields) != {"msg", "from", "to", "seq", "epoch", "resting", "recorded", "timeNs"}:
                 failures.append(f"InvalidCommand fields: {sorted(page.fields)}")
+        # Market-data recovery (issue #71): at every position of the captured
+        # recording, the page's subscriber status, sequences, books and check
+        # equal what the recording says, computed here independently.
+        md_lines = [json.loads(line) for line in (ROOT / "viewer" / "recordings" / "md_gap_recovery.jsonl").read_text().splitlines()]
+        md_header, md_body = md_lines[0], md_lines[1:]
+        level = lambda l: f"{l['side']}:{l['priceTicks']}:{l['quantity']}"
+        published, book, previous, published_at, seen = None, None, None, {}, []
+        for at, item in enumerate(md_body):
+            if item.get("type") == "book" and item["observer"] == "exchange-publisher":
+                published = item
+                published_at[item["sequence"]] = item["levels"]
+            elif item.get("type") == "book":
+                previous, book = book, item
+            if book is None:
+                want_status = "recovering" if any(x.get("observer") == "subscriber-tap" for x in md_body[:at + 1]) else None
+            elif book["state"] != "synchronized":
+                want_status = book["state"]
+            elif published is None or published["sequence"] != book["sequence"]:
+                want_status = "behind"
+            else:
+                want_status = "recovered" if previous and previous["state"] != "synchronized" and book.get("gaps", 0) > 0 else "current"
+            page = render(browser, profile, f"demo=md_gap_recovery&at={at}")
+            want = (want_status or "", str(book["sequence"]) if book else ("0" if want_status else ""),
+                    str(published["sequence"]) if published else "",
+                    [level(l) for l in book["levels"]] if book else [], [level(l) for l in published["levels"]] if published else [],
+                    "" if not book or book["state"] != "synchronized" else str(published_at.get(book["sequence"]) == book["levels"]).lower())
+            got = (page.md.get("status") if page.md else None, page.md.get("sequence") if page.md else None,
+                   page.md.get("published") if page.md else None, page.md_levels["md-subscriber"], page.md_levels["md-exchange"], page.md_matches)
+            if page.md_panel_hidden or got != want or (want_status and page.node_status.get("subscriber-1") != want_status):
+                failures.append(f"md_gap_recovery at {at}: got {got!r} node {page.node_status!r}, expected {want!r}")
+            seen.append(want_status)
+        facts = md_header["verification"]
+        statuses = [s for i, s in enumerate(seen) if s and s != seen[i - 1]]
+        if statuses != ["recovering", "current", "behind", "current", "behind", "stale", "recovered", "behind", "current"]:
+            failures.append(f"md status sequence {statuses}")
+        recovered = render(browser, profile, f"demo=md_gap_recovery&at={seen.index('recovered')}")
+        if recovered.md_levels["md-subscriber"] != [level(l) for l in facts["recoveredBook"]]:
+            failures.append(f"recovered book {recovered.md_levels!r} is not the verified {facts['recoveredBook']}")
+        if not render(browser, profile, "demo=partial_fill_then_cancel&at=3").md_panel_hidden:
+            failures.append("the market-data panel shows for an exchange trace")
     if failures:
         print("BROWSER CHECK FAILED\n" + "\n".join(failures))
         sys.exit(1)
@@ -409,7 +468,8 @@ def main():
     print(f"BROWSER CHECK OK positions={len(expected)} seek_paths={len(paths)} messages={len(seen_flows)} trade={expected[-1][3]} "
           f"book {books}; playback autoplay=end 1x=running synthetic=4; "
           f"flow combined+gateway-hops={len(hop_body)} dot-click=selected; "
-          f"inspector row=dot×{len(events)} maker-steps={len(steps)} rejects={len(rejects)}; browser {version}")
+          f"inspector row=dot×{len(events)} maker-steps={len(steps)} rejects={len(rejects)}; "
+          f"md positions={len(md_body)} statuses={'>'.join(statuses)}; browser {version}")
 
 
 if __name__ == "__main__":

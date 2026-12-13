@@ -114,6 +114,71 @@ OrderAccepted, OrderExecuted (Maker), CancelOrder, OrderCancelled. From the
 fill, **Linked** goes to Firm B's taker report. `?demo=synthetic_replace_and_rejects`
 shows replaces, rejects and an undecodable command.
 
+### Market-data recovery (issue #71)
+
+The **Market-data recovery** button (or `?demo=md_gap_recovery`) loads
+`viewer/recordings/md_gap_recovery.jsonl`. It is a real capture over Aeron IPC
+by `md_recovery_capture`, which uses the project's own publisher, order book
+and `hft::md::Consumer`. It is a version 2 trace (docs/replay-format.md
+section 11).
+
+What happens in it:
+1. The subscriber synchronizes from the initial snapshot. Then it applies
+   seq 1.
+2. It leaves the feed, and seq 2 is published while it is away.
+3. It rejoins and receives seq 3. The consumer reports a gap ("sequence gap",
+   expected 2, received 3). Its book goes **stale**: the last good book is
+   kept and marked.
+4. A snapshot at 2 arrives, and the buffered 3 is applied. The book is
+   **recovered**: synchronized at 3, and equal to the exchange's book at 3.
+5. Seq 4 is applied, and the subscriber is **current**.
+
+What the page shows:
+- The diagram has a subscriber column. Feed frames are diamond dots: blue
+  for updates and purple for snapshot frames. The subscriber's box takes its
+  status colour.
+- The **Market data** panel shows, side by side, the subscriber's book and the
+  exchange's book published at the same sequence. It shows whether they
+  match, the gap and the counters.
+
+Statuses come only from the recorded `book` lines (`viewer/replay_md.js`):
+- **recovering**: no book yet;
+- **stale**: after a failure;
+- **recovered**: synchronized after being stale, at the latest published
+  sequence;
+- **current**: synchronized at the latest published sequence;
+- **behind**: synchronized, but the exchange has published more.
+
+The viewer never rebuilds a book from frames. The exchange-only panels are
+hidden for a market-data-only trace. `?demo=synthetic_md_gap_recovery` has the
+same shape with made-up times.
+
+To capture it again, on Linux with a release build:
+
+```sh
+python3 -I scripts/md_recovery_package.py capture --build build/release \
+  --out viewer/recordings/md_gap_recovery.jsonl --js viewer/recordings/md_gap_recovery.js
+python3 -I scripts/md_recovery_package.py verify viewer/recordings/md_gap_recovery.jsonl \
+  --js viewer/recordings/md_gap_recovery.js
+```
+
+`verify` prints `MD RECOVERY VERIFIED published=[0, 1, 2, 3, 4] missed=[2] gap
+expected 2 received 3; snapshot at 2; recovered at 3; final 4; 4 books match
+the exchange`. It checks all of the following from the recording alone:
+- the missed sequences were published while the subscriber was away, and
+  never received;
+- there is exactly one stale "sequence gap" book, with that gap;
+- a snapshot came between the gap and the recovery;
+- every synchronized book equals the published one;
+- the final book equals the last published one.
+
+**Timing note.** A new Aeron IPC subscription joins at the slowest existing
+subscriber's position, and the media driver updates that position on its
+duty cycle. The capture therefore drains a keeper subscription, and it waits
+200 ms before rejoining, so that the rejoin really skips seq 2. A slow
+machine could still deliver seq 2. If it does, the capture fails its "a gap
+happened" assertion. It never records a run without a gap.
+
 ### Playback (issue #66)
 
 | Control | Key | Does |
@@ -330,12 +395,15 @@ It also checks that an unsafe `demo` name is refused.
 | `replay_contract` | unit;replay | Issue #64. The producer's validator (`scripts/replay_contract.py`) on the shared conformance cases (`tests/fixtures/replay/conformance.json`): the expected code and line for each, every error code exercised. The synthetic fixture is labelled and valid, and the bundled capture satisfies the contract. `derive()` reproduces the header facts and still rejects other problems. The synthetic fixtures are fresh output of `make_synthetic.py`; replace and reject correlation and finer hops come out as specified. The command line reports OK, INVALID or usage. |
 | `replay_flow` | unit;replay | Issue #67; registered only when Node.js is found. A trace without finer hops draws Firm A, Firm B and one exchange. Edges are the header's observed connections with their counts, and a headerless stream derives the same edges. Gateway and matching engine are drawn, inside the exchange, only when observed. Every event's dot lies on a graph edge, with its kind and direction, and follows the event's own hop. Opposite directions get separate lanes, and lines end outside the boxes. The dot follows play, pause, step and seek. Selection exposes the event, and is dropped on a new file or when playback moves. |
 | `replay_inspect` | unit;replay | Issue #69; registered only when Node.js is found. The maker order is followed from acceptance through its fill to its cancel, from any step. Lifecycles equal the header correlation for all 6 orders. Client-scoped IDs: two clients' #101 stay apart, including a later cancel. An ID reused after a reject starts a new order. A cancel of an unknown order, and an InvalidCommand, stand alone. Two observers' copies make one lifecycle, and runs don't mix. The inspector's fields for a fill and a command are checked. No field of any entry in any trace is blank or `undefined`, and approximate capture times are marked. Fills link to the other side of their trade, from the same observer. Markers are described. A dot and the inspector describe the same event. Selecting by row or by dot gives the same object, and lifecycles grow with a live stream. |
+| `replay_md` | unit;replay | Issue #71; registered only when Node.js is found. The recording is a valid version 2 trace, and it loads whole. The subscriber's statuses, in both the recording and the synthetic trace, run recovering, current, behind, current, behind, stale, recovered, behind, current. At the stale book, the sequence, the gap (expected 2, received 3) and the kept old book come from the recording, and "not subscribed" is shown while the subscriber is away. The recovered and final books equal the header's verification facts, and every synchronized position matches the exchange. A mismatching book is reported. The diagram has the subscriber path, feed dots on it, and no overlapping boxes in any layout; the exchange-only layout is unchanged. The inspector describes frames, books and subscription changes, with no blank fields. |
+| `md_recovery_recording` | unit;replay;market-data | Issue #71. The bundled capture passes `verify`, as a captured version 2 trace with a 40-hex commit. These are rejected: a subscriber that received the missed update; a stale book for another failure; a recovered book that differs from the exchange's; a recovery without a snapshot; a subscriber that ends behind; edited header verification claims, an edited capture log, or a synthetic origin; a stale `.js`. The synthetic fixture has the recording's shape. Without `--capture`, the fresh-capture test is skipped. |
+| `md_recovery_capture` | integration;replay;market-data | Issue #71. Runs the same test file with `--capture`: a fresh IPC capture by `md_recovery_capture`, packaged and verified. It must equal the bundled recording under `compare`, which ignores timing. Here a skip counts as a failure. |
 | `replay_playback` | unit;replay | Issue #66; registered only when Node.js is found. One entry per step at each speed. The same elapsed time reaches the same position however it is split into ticks (down to 0.4 ms ticks). Pause, resume, end, play-at-end, restart, scrub, step and clamping. Speed changes keep the progress toward the next entry. Every path to every position (direct, played, stepped back, restarted and scrubbed) gives identical views, including the same-time execution reports. Playback ignores recorded timing, and recorded offsets stay within one clock domain. On a live stream, Play at the edge does nothing, and playback of the buffer returns to live. Invalid files are refused with their code, line and hint, leaving the view unchanged. Headerless streams load, and stored files are not trimmed. Every synthetic fixture loads whole, including two observers' own seq numbers. |
 | `replay_contract_viewer` | unit;replay | Issue #64; registered only when Node.js is found. The viewer's validator (`viewer/replay_contract.js`) on the same cases, with the same codes and lines. It leaves parsed lines unchanged, and its messages name the line, field and code. |
-| `replay_recording` | unit;replay | The bundled recording passes `verify`, as a version 1 trace,, and it names a 40-hex commit. Missing reports, gaps, a disagreeing fill, an `exited` end, wrong resting counts, string numbers, moved or altered checkpoints, edited header claims, unobserved connections, altered correlation, a synthetic trace, a changed fixture and a stale `.js` are rejected. Re-packaging the bundled run's capture reproduces it exactly. Packaging refuses logs that disagree with the capture. `compare` ignores timing but not content. |
+| `replay_recording` | unit;replay | The bundled recording passes `verify`, as a version 1 trace, and it names a 40-hex commit. Missing reports, gaps, a disagreeing fill, an `exited` end, wrong resting counts, string numbers, moved or altered checkpoints, edited header claims, unobserved connections, altered correlation, a synthetic trace, a changed fixture and a stale `.js` are rejected. Re-packaging the bundled run's capture reproduces it exactly. Packaging refuses logs that disagree with the capture. `compare` ignores timing but not content. |
 | `replay_viewer_model` | unit;replay | Registered only when Node.js is found. On the bundled recording: diagram flow order; book 10, 6, empty, using checkpoints only; the events a checkpoint doesn't reflect yet, and its orders; levels best price first and orders in priority order; one trade per pair of reports, with maker and taker; a repeated report counted once; seeking backward from the end restores each book and last trade, and matches a fresh model at every position; the paired trade 4@100 and the "1 of 2" state; the same views after seeking backward or forward as after stepping; the maker order's lifecycle; client-scoped IDs; runs that don't mix. |
 | `event_tap_capture` | integration;replay | A fresh real run is captured, packaged and verified, and it matches the bundled recording. |
-| `replay_browser` | integration;replay | Registered only when Chrome or Chromium is found; exit 77 counts as skipped. Runs the browser check above. It also checks, at every position: the trades list, the book's orders and the events not yet reflected. Six seek paths within one page (for example end → 6 and 0 → end → 8 → 4) must end in exactly the view of opening that position directly. Playback (#66): under Chrome's virtual time, `play=1&speed=8` plays to the end and stops there, paused, in the end's view. At 1× the same time leaves playback running mid-recording. The synthetic demo is labelled SYNTHETIC and shows each entry's recorded offset (the two execution reports both +1.200 µs). An unsafe demo name is refused on the page. Order flow (#67): at every position, the nodes are the combined exchange's, and the dot's event, edge, direction (circle or square) and kind class match the recording, with exactly one active edge. At each of the 16 entries of `synthetic_gateway_hops`, the gateway and matching engine are drawn and the dot is on that event's hop. `click=dot` and `click=dot-enter` pause 1× playback and select that event, and the dot rests instead of animating again. Without a click nothing is selected, and the dot animates. Inspector (#69): for each of the 8 events, clicking its timeline row (from the end) and clicking its dot give the same selection, position, inspector fields, lifecycle, links and selected row. The maker order is followed by clicking each lifecycle entry from its acceptance. The maker fill's inspector and its link to the taker report are checked. Every entry of `synthetic_replace_and_rejects` has no blank or `undefined` field, and the InvalidCommand shows only what it carries. |
+| `replay_browser` | integration;replay | Registered only when Chrome or Chromium is found; exit 77 counts as skipped. Runs the browser check above. It also checks, at every position: the trades list, the book's orders and the events not yet reflected. Six seek paths within one page (for example end → 6 and 0 → end → 8 → 4) must end in exactly the view of opening that position directly. Playback (#66): under Chrome's virtual time, `play=1&speed=8` plays to the end and stops there, paused, in the end's view. At 1× the same time leaves playback running mid-recording. The synthetic demo is labelled SYNTHETIC and shows each entry's recorded offset (the two execution reports both +1.200 µs). An unsafe demo name is refused on the page. Order flow (#67): at every position, the nodes are the combined exchange's, and the dot's event, edge, direction (circle or square) and kind class match the recording, with exactly one active edge. At each of the 16 entries of `synthetic_gateway_hops`, the gateway and matching engine are drawn and the dot is on that event's hop. `click=dot` and `click=dot-enter` pause 1× playback and select that event, and the dot rests instead of animating again. Without a click nothing is selected, and the dot animates. Inspector (#69): for each of the 8 events, clicking its timeline row (from the end) and clicking its dot give the same selection, position, inspector fields, lifecycle, links and selected row. The maker order is followed by clicking each lifecycle entry from its acceptance. The maker fill's inspector and its link to the taker report are checked. Every entry of `synthetic_replace_and_rejects` has no blank or `undefined` field, and the InvalidCommand shows only what it carries.. Market data (#71): at all 25 positions of the recovery recording, the subscriber status, its book and the exchange book, the match flag and the subscriber node status equal values computed independently from the trace. The statuses run recovering, current, behind, current, behind, stale, recovered, behind, current. The recovered book equals the recording's verification facts. The market-data panel is hidden for the exchange trace. |
 
 ## Provenance and verification of the bundled recording
 

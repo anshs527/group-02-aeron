@@ -34,5 +34,5 @@ for ((attempt=0; attempt<100; ++attempt)); do
 done
 [[ -s "$runtime/aeron/cnc.dat" ]] || { echo 'Driver readiness timeout' >&2; exit 1; }
 HFT_TEST_AERON_DIR="$runtime/aeron" timeout --kill-after=2s 60s \
-  "$build/bin/$tests_bin" >"$logs/tests.log" 2>&1 &
+  "$build/bin/$tests_bin" "${@:3}" >"$logs/tests.log" 2>&1 &
 wait "$!"

@@ -7,7 +7,9 @@
   "use strict";
 
   const FORMAT = "hft-exchange-replay";
-  const FORMAT_VERSION = 1;
+  const FORMAT_VERSION = 1; // exchange traces: what producers of order flow write
+  const MD_FORMAT_VERSION = 2; // adds market-data lines (section 11); a reader accepts both
+  const SUPPORTED_VERSIONS = [FORMAT_VERSION, MD_FORMAT_VERSION];
   const MAX_SAFE = Number.MAX_SAFE_INTEGER; // 2^53 - 1: identifiers, prices, quantities
   const MAX_U64 = 2 ** 64; // epoch and timeNs: 2^64 - 1 is not a double, so JS checks this bound approximately
   const ID32_MAX = 4294967294;
@@ -46,7 +48,22 @@
   };
   const RANGES = { id32: [1, ID32_MAX], id64: [1, MAX_SAFE], price: [1, MAX_SAFE], qty: [1, MAX_SAFE],
     qty0: [0, MAX_SAFE], u64: [0, MAX_U64] };
-  const PARTICIPANT_KINDS = ["client", "exchange", "gateway", "matching-engine"];
+  const PARTICIPANT_KINDS = ["client", "exchange", "gateway", "matching-engine", "subscriber"];
+  const V2_KINDS = ["subscriber"];
+  // Version 2: market-data frames (schemas/market_data.xml) as a subscriber received them.
+  const MD_MESSAGES = {
+    LevelUpdate: ["incremental", [["sessionId", "id64"], ["symbolId", "id32"], ["sequence", "id64"],
+      ["updateIndex", "qty0"], ["updateCount", "qty"], ["side", "Side"], ["priceTicks", "price"], ["quantity", "qty0"]]],
+    SnapshotBegin: ["snapshot", [["sessionId", "id64"], ["symbolId", "id32"], ["snapshotId", "id64"],
+      ["sequence", "qty0"], ["levelCount", "qty0"]]],
+    SnapshotLevel: ["snapshot", [["sessionId", "id64"], ["symbolId", "id32"], ["snapshotId", "id64"],
+      ["levelIndex", "qty0"], ["side", "Side"], ["priceTicks", "price"], ["quantity", "qty"]]],
+    SnapshotEnd: ["snapshot", [["sessionId", "id64"], ["symbolId", "id32"], ["snapshotId", "id64"],
+      ["sequence", "qty0"], ["levelCount", "qty0"]]],
+  };
+  const BOOK_STATES = ["published", "synchronized", "stale", "recovering"];
+  const SUBSCRIPTION_STATES = ["joined", "left"];
+  const V2_LINE_TYPES = ["md", "book", "subscription"];
   const RUN_ORIGINS = ["captured", "synthetic"];
   const STATUS_STATES = ["open", "closed", "exited", "replaced", "waiting", "relay-input-ended"];
   const ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9:._-]*$/;
@@ -143,7 +160,8 @@
   function checkHeader(h, line) {
     if (h.format !== FORMAT) fail("unsupported-format", line, "format is " + show(h.format) + ", expected " + show(FORMAT));
     if (typeof h.formatVersion !== "number" || !Number.isInteger(h.formatVersion)) fail("wrong-type", line, "formatVersion must be an integer");
-    if (h.formatVersion !== FORMAT_VERSION) fail("unsupported-version", line, "formatVersion " + h.formatVersion + " is not supported; this reader supports " + FORMAT_VERSION);
+    const version = h.formatVersion;
+    if (!SUPPORTED_VERSIONS.includes(version)) fail("unsupported-version", line, "formatVersion " + version + " is not supported; this reader supports " + SUPPORTED_VERSIONS.join(" and "));
     field(h, "run", "object", line, "header");
     field(h.run, "scenario", "string", line, "run");
     field(h.run, "origin", "string", line, "run");
@@ -161,6 +179,7 @@
       const at = "participants[" + i + "]";
       field(p, "kind", "string", line, at);
       oneOf(p.kind, PARTICIPANT_KINDS, line, at + ".kind");
+      if (V2_KINDS.includes(p.kind) && version < MD_FORMAT_VERSION) fail("unknown-value", line, at + ".kind " + show(p.kind) + " needs formatVersion " + MD_FORMAT_VERSION);
       field(p, "name", "string", line, at);
       if (p.kind === "exchange") exchanges++;
       if (p.kind === "client") {
@@ -201,7 +220,7 @@
       if (!isObject(c)) fail("wrong-type", line, "connections[" + i + "] must be an object");
     });
     if (h.correlation !== undefined) field(h, "correlation", "object", line, "header");
-    return { participants, routes, clocks, observers };
+    return { participants, routes, clocks, observers, version };
   }
 
   // ---- Body lines ---------------------------------------------------------
@@ -248,6 +267,87 @@
     if (hasFrom && hop.to !== observer.at) fail("direction", line, where + " is a command observed at " + observer.at + ", so its hop must arrive there");
     if (hasTo && hop.from !== observer.at) fail("direction", line, where + " is a reply observed at " + observer.at + ", so its hop must leave there");
     return { observer: observer.id, hop };
+  }
+
+  // Checks one market-data frame line (version 2): {observer, hop, observedAs}.
+  function checkMd(item, line, context) {
+    integer(item.seq, "id64", line, "md.seq");
+    if (typeof item.msg !== "string") fail("missing-field", line, "md is missing msg");
+    const spec = Object.prototype.hasOwnProperty.call(MD_MESSAGES, item.msg) ? MD_MESSAGES[item.msg] : undefined;
+    if (!spec) fail("unknown-message", line, "md msg " + show(item.msg) + " is not a market-data message");
+    const msg = item.msg;
+    const [stream, fields] = spec;
+    field(item, "stream", "string", line, msg);
+    if (item.stream !== stream) fail("unknown-value", line, msg + ".stream must be " + show(stream));
+    for (const [name, type] of fields) field(item, name, type, line, msg);
+    if (msg === "LevelUpdate" && item.updateIndex >= item.updateCount) fail("out-of-range", line, "LevelUpdate.updateIndex must be below updateCount");
+    for (const key of ["epoch", "timeNs"]) if (item[key] !== undefined) integer(item[key], "u64", line, msg + "." + key);
+    const header = context.header;
+    field(item, "hop", "object", line, msg);
+    const source = reference(header.participants, item.hop.from, line, msg + ".hop.from");
+    const target = reference(header.participants, item.hop.to, line, msg + ".hop.to");
+    if (source.kind !== "exchange" || target.kind !== "subscriber") fail("direction", line, msg + ".hop must go from the exchange to a subscriber");
+    const observer = observerOf(item, line, context, msg);
+    if (observer.at !== source.id && observer.at !== target.id) fail("direction", line, msg + " is observed at " + observer.at + ", which is neither end of its hop");
+    return { observer: observer.id, hop: { from: source.id, to: target.id }, observedAs: observer.at === target.id ? "received" : "sent" };
+  }
+
+  // An aggregate book: bids best (highest) first, then asks best (lowest) first, uncrossed.
+  function checkLevels(levels, line, where) {
+    let bestBid;
+    let previous;
+    levels.forEach((level, i) => {
+      const at = where + ".levels[" + i + "]";
+      if (!isObject(level)) fail("wrong-type", line, at + " must be an object");
+      field(level, "side", "Side", line, at);
+      field(level, "priceTicks", "price", line, at);
+      field(level, "quantity", "qty", line, at);
+      if (previous) {
+        if (previous.side === "Sell" && level.side === "Buy") fail("book", line, where + ": bids come before asks");
+        if (previous.side === level.side) {
+          const better = level.side === "Buy" ? level.priceTicks < previous.priceTicks : level.priceTicks > previous.priceTicks;
+          if (!better) fail("book", line, where + ": " + level.side + " levels must be best price first, each price once");
+        }
+      }
+      if (level.side === "Buy") {
+        if (bestBid === undefined) bestBid = level.priceTicks;
+      } else if (bestBid !== undefined && previous.side === "Buy" && level.priceTicks <= bestBid) {
+        fail("book", line, where + ": the book is crossed (" + bestBid + " bid, " + level.priceTicks + " ask)");
+      }
+      previous = level;
+    });
+  }
+
+  // A book as an observer held it (version 2).
+  function checkBook(item, line, context, previousMd) {
+    const observer = observerOf(item, line, context, "book");
+    const place = context.header.participants.get(observer.at);
+    field(item, "state", "string", line, "book");
+    oneOf(item.state, BOOK_STATES, line, "book.state");
+    if ((item.state === "published") !== (place.kind === "exchange")) {
+      fail("book", line, "a published book is recorded at the exchange; a subscriber's is synchronized, stale or recovering");
+    }
+    if (place.kind !== "exchange" && place.kind !== "subscriber") fail("book", line, "book observer " + observer.id + " is at a " + place.kind);
+    field(item, "sequence", "qty0", line, "book");
+    field(item, "levels", "array", line, "book");
+    checkLevels(item.levels, line, "book");
+    if (item.state === "recovering" && item.levels.length) fail("book", line, "a recovering subscriber has no book yet; with an older book it is stale");
+    for (const key of ["gaps", "recoveries", "timeNs"]) if (item[key] !== undefined) integer(item[key], "u64", line, "book." + key);
+    if (item.failure !== undefined) field(item, "failure", "string", line, "book");
+    if (item.afterSeq !== undefined) {
+      field(item, "afterSeq", "id64", line, "book");
+      if (!previousMd || previousMd.seq !== item.afterSeq || previousMd.observer !== observer.id) {
+        fail("book", line, "book afterSeq " + item.afterSeq + " must directly follow the md line with that seq, from the same observer");
+      }
+    }
+  }
+
+  function checkSubscription(item, line, context) {
+    const observer = observerOf(item, line, context, "subscription");
+    if (context.header.participants.get(observer.at).kind !== "subscriber") fail("direction", line, "subscription is recorded at a subscriber");
+    field(item, "state", "string", line, "subscription");
+    oneOf(item.state, SUBSCRIPTION_STATES, line, "subscription.state");
+    if (item.timeNs !== undefined) integer(item.timeNs, "u64", line, "subscription.timeNs");
   }
 
   function observerOf(item, line, context, where) {
@@ -347,11 +447,11 @@
   function connections(events) {
     const out = [];
     const index = new Map();
-    for (const { item, observer, hop } of events) {
+    for (const { item, observer, hop, observedAs } of events) {
       const key = hop.from + ">" + hop.to + "@" + observer;
       let c = index.get(key);
       if (!c) {
-        c = { from: hop.from, to: hop.to, observer, observedAs: item.from !== undefined ? "received" : "sent", count: 0, messages: {} };
+        c = { from: hop.from, to: hop.to, observer, observedAs, count: 0, messages: {} };
         index.set(key, c);
         out.push(c);
       }
@@ -463,6 +563,7 @@
     const runs = [];
     let run;
     let eventBefore; // {seq, observer} of the event on the previous line, for checkpoint placement
+    let mdBefore; // the same for md lines, for book placement
     const enter = (epoch, opens) => {
       const differs = epoch !== undefined && run && run.epoch !== undefined && epoch !== run.epoch;
       if (!run || opens || differs) {
@@ -483,6 +584,8 @@
       items.push(item);
       const previousEvent = eventBefore;
       eventBefore = undefined;
+      const previousMd = mdBefore;
+      mdBefore = undefined;
       if (item.type === "recording") {
         fail("unsupported-version", line, "this is a provisional recording (formatVersion " + show(item.formatVersion) + "); re-export it with scripts/replay_package.py");
       }
@@ -504,7 +607,7 @@
         }
         run.lastSeq.set(seen.observer, item.seq);
         correlate(item, line, run.view(seen.observer));
-        run.events.push({ item, observer: seen.observer, hop: seen.hop });
+        run.events.push({ item, observer: seen.observer, hop: seen.hop, observedAs: item.from !== undefined ? "received" : "sent" });
         eventBefore = { seq: item.seq, observer: seen.observer };
       } else if (item.type === "gap" && item.source === "relay") {
         for (const key of ["fromId", "toId", "missed"]) field(item, key, "id64", line, "relay gap");
@@ -542,8 +645,24 @@
         if (!previousEvent || previousEvent.seq !== item.afterSeq || previousEvent.observer !== observer) {
           fail("checkpoint", line, "checkpoint afterSeq " + item.afterSeq + " must directly follow the event with that seq, from the same observer");
         }
+      } else if (V2_LINE_TYPES.includes(item.type) && context.header && context.header.version >= MD_FORMAT_VERSION) {
+        if (item.type === "md") {
+          const seen = checkMd(item, line, context);
+          enter(item.epoch, false);
+          const last = run.lastSeq.get(seen.observer);
+          if (last !== undefined && item.seq !== last + 1) fail("sequence", line, "seq " + item.seq + " does not follow seq " + last);
+          run.lastSeq.set(seen.observer, item.seq);
+          run.events.push({ item, observer: seen.observer, hop: seen.hop, observedAs: seen.observedAs });
+          mdBefore = { seq: item.seq, observer: seen.observer };
+        } else if (item.type === "book") {
+          checkBook(item, line, context, previousMd);
+        } else {
+          checkSubscription(item, line, context);
+        }
       } else {
-        fail("unknown-line-type", line, "line type " + show(item.type) + " is not part of format version " + FORMAT_VERSION);
+        const version = context.header ? context.header.version : FORMAT_VERSION;
+        const needs = V2_LINE_TYPES.includes(item.type) ? "; it needs formatVersion " + MD_FORMAT_VERSION + " and a header" : "";
+        fail("unknown-line-type", line, "line type " + show(item.type) + " is not part of format version " + version + needs);
       }
     }
     if (!items.length) fail("missing-header", 0, "the file is empty");
@@ -558,14 +677,14 @@
       if (header.correlation !== undefined) {
         if (runs.length !== 1) fail("correlation", headerLine, "header correlation needs exactly one run, found " + runs.length);
         if (context.header.observers.size !== 1) fail("correlation", headerLine, "header correlation needs exactly one observer, found " + context.header.observers.size);
-        const expected = correlation(runs[0].events.map((e) => e.item));
+        const expected = correlation(runs[0].events.map((e) => e.item).filter((item) => item.type === undefined));
         if (!same(header.correlation, expected)) fail("derived-mismatch", headerLine, "header correlation differs from the events; expected " + JSON.stringify(expected));
       }
     }
     return { ok: true, header, items, runs: runs.length, events: events.length };
   }
 
-  const api = { FORMAT, FORMAT_VERSION, validate };
+  const api = { FORMAT, FORMAT_VERSION, MD_FORMAT_VERSION, validate };
   root.ReplayContract = api;
   if (typeof module !== "undefined" && module.exports) module.exports = api;
 

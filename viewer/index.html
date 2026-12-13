@@ -52,6 +52,15 @@
   #diagram .edge.active[class*="kind-"] { stroke: var(--kind); }
   #diagram .edge.active.kind-rejected, #diagram .edge.active.kind-invalid { stroke-dasharray: 6 3; }
   #diagram .dot[class*="kind-"] { fill: var(--kind); }
+  .kind-md-update { --kind: #1e88e5; } .kind-md-snapshot { --kind: #8e24aa; }
+  #diagram .node.status-stale rect, .md-status.stale { stroke: var(--bad); }
+  #diagram .node.status-recovering rect, #diagram .node.status-behind rect { stroke: var(--warn); }
+  #diagram .node.status-recovered rect, #diagram .node.status-current rect { stroke: var(--ok); stroke-width: 2; }
+  #diagram .node.away rect { stroke-dasharray: 4 3; }
+  .md-status { font-weight: 700; text-transform: uppercase; }
+  .md-status.stale { color: var(--bad); } .md-status.recovering, .md-status.behind { color: var(--warn); }
+  .md-status.recovered, .md-status.current { color: var(--ok); }
+  .md-books { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
   .legend { display: flex; flex-wrap: wrap; gap: 4px 12px; font-size: 12px; margin: 4px 0; }
   .legend span::before { content: ""; display: inline-block; width: 10px; height: 10px; margin-right: 4px; background: var(--kind); vertical-align: -1px; }
   .legend .shape::before { background: none; width: auto; height: auto; margin: 0; }
@@ -102,6 +111,7 @@
   <button id="demo" type="button" title="viewer/recordings/partial_fill_then_cancel.jsonl">Load bundled demo</button>
   <button id="synthetic" type="button" title="tests/fixtures/replay/synthetic_partial_fill_then_cancel.jsonl">Load synthetic example</button>
   <button id="synthetic-hops" type="button" title="tests/fixtures/replay/synthetic_gateway_hops.jsonl">Load synthetic gateway hops</button>
+  <button id="md-demo" type="button" title="viewer/recordings/md_gap_recovery.jsonl (captured, issue #71)">Load market-data recovery</button>
   <button id="save" type="button">Save buffered history</button>
   <span class="muted"><kbd>Space</kbd> play/pause, <kbd>&larr;</kbd> <kbd>&rarr;</kbd> step, <kbd>Home</kbd> restart</span>
 </div>
@@ -117,12 +127,23 @@
     </table></div>
   </section>
   <section>
+    <div id="md-panel" hidden>
+      <h2>Market data (#71)</h2>
+      <div id="md-summary"></div>
+      <div class="md-books">
+        <div><h3>Subscriber's book</h3><table id="md-subscriber" class="trades"></table></div>
+        <div><h3>Exchange published</h3><table id="md-exchange" class="trades"></table></div>
+      </div>
+      <p id="md-check" class="muted"></p>
+    </div>
+    <div id="exchange-panels">
     <h2>Book</h2>
     <div id="book" class="muted">No verified book yet.</div>
     <h2>Latest trade</h2>
     <div id="trade" class="muted">No trade yet.</div>
     <h2>Trades</h2>
     <table id="trades" class="trades"></table>
+    </div>
     <h2>Selected entry <span id="detail-source" class="muted"></span></h2>
     <div id="inspector" class="inspector">
       <p id="inspect-title" class="muted">Nothing yet.</p>
@@ -140,6 +161,7 @@
 <script src="replay_playback.js"></script>
 <script src="replay_flow.js"></script>
 <script src="replay_inspect.js"></script>
+<script src="replay_md.js"></script>
 <script>
 "use strict";
 const session = new ReplaySession({ capacity: 5000 });
@@ -163,6 +185,19 @@ function describe(item) {
   if (item.type === "gap") return ["", "", "GAP", "", (item.source || "tap") + " missed " + item.missed];
   if (item.type === "status") return ["", "", "STATUS", "", item.state];
   if (item.type === "checkpoint") return ["", "", "BOOK CHECK", "", "after step " + item.step + " (seq " + item.afterSeq + "): " + item.resting.length + " resting"];
+  // Market data (format version 2, issue #71).
+  const levels = (list) => (list.length ? list.map((l) => l.side + " " + l.quantity + "@" + l.priceTicks).join(", ") : "empty");
+  if (item.type === "md") {
+    const what = item.msg === "LevelUpdate" ? "md seq " + item.sequence + " " + item.side + " " + item.quantity + "@" + item.priceTicks
+      : item.msg === "SnapshotLevel" ? "snapshot " + item.snapshotId + " level " + item.levelIndex + ": " + item.side + " " + item.quantity + "@" + item.priceTicks
+      : "snapshot " + item.snapshotId + " at md seq " + item.sequence + ", " + item.levelCount + " levels";
+    return [item.seq, "feed", item.msg, "", what];
+  }
+  if (item.type === "book") {
+    return ["", "", item.state === "published" ? "PUBLISHED" : "SUBSCRIBER " + item.state.toUpperCase(), "",
+      "md seq " + item.sequence + ": " + levels(item.levels) + (item.failure && item.state !== "synchronized" ? " (" + item.failure + ")" : "")];
+  }
+  if (item.type === "subscription") return ["", "", "SUBSCRIPTION", "", "subscriber " + item.state];
   const route = item.from !== undefined ? "from " + item.from : item.to !== undefined ? "to " + item.to : "";
   const ids = [item.clientOrderId, item.cancelClientOrderId, item.replaceClientOrderId, item.origClientOrderId && "orig " + item.origClientOrderId, item.orderId && "order " + item.orderId, item.tradeId && "trade " + item.tradeId].filter(Boolean).join(" ");
   return [item.seq, route, item.msg, item.clientId, ids];
@@ -229,16 +264,21 @@ function renderDiagram(index) {
     parts.push(path);
     if (active) { activeId = id; activeLine = line; }
   });
+  // A subscriber's box shows its book's status at this position (issue #71).
+  const feed = ReplayMarketData.hasMarketData(session.model) ? ReplayMarketData.marketDataAt(session.model, index) : null;
   for (const node of graph.nodes) {
-    const g = element("svg:g", { class: "node", "data-node": node.id });
+    const sub = feed && feed.subscribers.find((x) => x.at === node.id);
+    const g = element("svg:g", { class: "node" + (sub ? " status-" + sub.status + (sub.subscribed ? "" : " away") : ""), "data-node": node.id,
+      ...(sub ? { "data-status": sub.status } : {}) });
     g.appendChild(element("svg:rect", { x: node.x - node.w / 2, y: node.y - node.h / 2, width: node.w, height: node.h, rx: 6 }));
-    g.appendChild(element("svg:text", { x: node.x, y: node.y + 4 }, node.name + (node.kind === "client" ? " (client " + node.route + ")" : "")));
+    g.appendChild(element("svg:text", { x: node.x, y: node.y + 4 }, node.name + (node.kind === "client" ? " (client " + node.route + ")" : sub ? " (" + sub.status + ")" : "")));
     parts.push(g);
   }
   if (dot && activeId) {
     const reply = dot.direction === "reply";
     const isSelected = selected && selected.index === dot.index;
-    const marker = reply ? element("svg:rect", { x: -6, y: -6, width: 12, height: 12 }) : element("svg:circle", { r: 7 });
+    const marker = reply ? element("svg:rect", { x: -6, y: -6, width: 12, height: 12 })
+      : dot.direction === "feed" ? element("svg:path", { d: "M0,-8 L8,0 L0,8 L-8,0 z" }) : element("svg:circle", { r: 7 });
     marker.setAttribute("class", "dot kind-" + dot.kind + " " + dot.direction + (isSelected ? " selected" : ""));
     for (const [key, value] of Object.entries({ index: dot.index, edge: dot.from + ">" + dot.to, kind: dot.kind, direction: dot.direction, msg: dot.msg })) {
       marker.setAttribute("data-" + key, String(value));
@@ -296,7 +336,7 @@ function renderDiagram(index) {
   // Legend: the kinds this trace contains, and the two shapes.
   const kinds = [...new Set(graph.edges.flatMap((e) => Object.keys(e.messages)))];
   $("legend").replaceChildren(...kinds.map((msg) => element("span", { class: "kind-" + (ReplayFlow.KINDS[msg] || "other") }, msg)),
-    element("span", { class: "shape muted" }, "● command (to the exchange)  ■ reply (from it)"));
+    element("span", { class: "shape muted" }, "● command (to the exchange)  ■ reply (from it)" + (feed ? "  ◆ market data (to a subscriber)" : "")));
 }
 
 // Book panel (issue #68): only confirmed checkpoints, never a book derived
@@ -419,6 +459,59 @@ function renderInspector(index, selected) {
   $("detail").textContent = current ? JSON.stringify(current, null, 2) : "Nothing yet.";
 }
 
+// Market-data recovery (issue #71): each subscriber's book status at this
+// position, from the captured consumer states (replay_md.js), beside the book
+// the exchange had published. Shown only for traces with market data.
+function renderMarketData(index) {
+  const panel = $("md-panel");
+  const shown = ReplayMarketData.hasMarketData(session.model);
+  panel.hidden = !shown;
+  // A market-data-only trace has no orders: the order book and trade panels would only say so.
+  $("exchange-panels").hidden = shown && !session.model.history.some((item) => item.type === undefined && typeof item.msg === "string");
+  if (!shown) return;
+  const view = ReplayMarketData.marketDataAt(session.model, index);
+  const sub = view.subscribers[0];
+  const levelRows = (levels) => {
+    const head = element("tr");
+    ["side", "price", "quantity"].forEach((h) => head.appendChild(element("th", {}, h)));
+    return levels.length ? [head, ...levels.map((l) => {
+      const tr = element("tr", { "data-md-level": l.side + ":" + l.priceTicks + ":" + l.quantity });
+      [l.side, l.priceTicks, l.quantity].forEach((v) => cell(tr, v));
+      return tr;
+    })] : [element("tr", {}, "empty")];
+  };
+  $("md-exchange").replaceChildren(...(view.published ? levelRows(view.published.levels) : []));
+  const summary = $("md-summary");
+  summary.setAttribute("data-status", sub ? sub.status : "");
+  summary.setAttribute("data-sequence", sub ? String(sub.sequence) : "");
+  summary.setAttribute("data-published", view.published ? String(view.published.sequence) : "");
+  if (!sub) {
+    summary.textContent = "No subscriber evidence yet.";
+    $("md-subscriber").replaceChildren();
+    $("md-check").textContent = "";
+    $("md-check").setAttribute("data-matches", "");
+    return;
+  }
+  const explain = {
+    recovering: "no book yet: waiting for a usable snapshot",
+    stale: sub.gap ? "sequence gap: expected md seq " + sub.gap.expected + ", received " + sub.gap.received + "; the old book is kept for display only"
+      : "the book is kept for display only (" + (sub.failure || "not synchronized") + ")",
+    recovered: "synchronized again from the snapshot and the buffered updates",
+    current: "synchronized at the exchange's latest sequence",
+    behind: "synchronized; the exchange has published newer sequences",
+  };
+  summary.replaceChildren(element("span", { class: "md-status " + sub.status }, sub.status), " " + sub.name + " at md seq " + sub.sequence +
+    (view.published ? ", exchange published md seq " + view.published.sequence : "") + ". " + explain[sub.status] +
+    (sub.subscribed ? "" : " The subscriber has left the feed."));
+  $("md-subscriber").replaceChildren(...(sub.index >= 0 ? levelRows(sub.levels) : []));
+  const check = $("md-check");
+  check.setAttribute("data-matches", sub.matches === null ? "" : String(sub.matches));
+  check.textContent = sub.matches === true ? "Verified: equals the book the exchange published at md seq " + sub.sequence + "."
+    : sub.matches === false ? "MISMATCH: differs from the book the exchange published at md seq " + sub.sequence + "."
+    : sub.state === "stale" ? "Not verified: a stale book is not compared." : "";
+  check.className = sub.matches === false ? "bad" : "muted";
+}
+
 function renderLifecycle(index) {
   const list = $("lifecycle");
   const members = session.model.related(index);
@@ -456,6 +549,7 @@ function render() {
   renderBook(s.position);
   renderTrade(s.position);
   renderTrades(s.position);
+  renderMarketData(s.position);
   const selected = session.selected();
   const related = renderLifecycle(s.position);
   const rows = $("rows");
@@ -589,6 +683,7 @@ document.addEventListener("keydown", (event) => {
 $("demo").onclick = () => loadBundled("partial_fill_then_cancel", 0);
 $("synthetic").onclick = () => loadBundled("synthetic_partial_fill_then_cancel", 0);
 $("synthetic-hops").onclick = () => loadBundled("synthetic_gateway_hops", 0);
+$("md-demo").onclick = () => loadBundled("md_gap_recovery", 0);
 $("file").onchange = async (event) => {
   const file = event.target.files[0];
   if (!file) return;

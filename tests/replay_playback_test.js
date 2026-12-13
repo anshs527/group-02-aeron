@@ -229,7 +229,7 @@ test("a file that breaks the contract is refused with its line, code and a hint"
   const cases = [
     ["not json\n", "not-json", 1, /one JSON object per line/],
     [SYNTHETIC.replace('"fillQuantity":4,', ""), "missing-field", 8, /breaks the replay trace contract/],
-    [SYNTHETIC.replace('"formatVersion":1', '"formatVersion":2'), "unsupported-version", 1, /re-export|Re-export/],
+    [SYNTHETIC.replace('"formatVersion":1', '"formatVersion":3'), "unsupported-version", 1, /re-export|Re-export/],
     ['{"type":"recording","format":"hft-exchange-replay-jsonl","formatVersion":"0.1-provisional"}\n', "unsupported-version", 1,
       /provisional recording.*Re-export it with scripts\/replay_package.py/],
     ["\n\n", "missing-header", 0, /The file is empty/],

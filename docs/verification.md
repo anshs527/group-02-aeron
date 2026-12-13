@@ -1740,3 +1740,75 @@ Not covered:
 - `tsc`.
 
 No new dependencies; no pushes or package installs.
+
+## Replay market-data recovery, issue #71 — 2026-12-13
+
+Implemented on the local branch `keshav-replay-viewer-issues`, on top of #69
+(`eb3803c`). Not pushed.
+
+What it adds:
+- **Format version 2** (docs/replay-format.md section 11):
+  - `md`, `book` and `subscription` lines;
+  - the `subscriber` participant kind;
+  - the `book` error code.
+
+  Both validators accept versions 1 and 2. Version 1 traces, and the exchange
+  tap's output, are unchanged. The "unsupported version" conformance case is
+  now 3. 20 new conformance cases are built on the version 2 fixture.
+- **`md_recovery_capture`** (`cpp/tools/md_recovery_capture`). It drives the
+  real publisher, order book and `hft::md::Consumer` over Aeron IPC through a
+  gap and a snapshot recovery. It asserts every step, and it writes the trace
+  body. `scripts/market_data_ipc.sh` now passes extra arguments to the binary.
+- **`scripts/md_recovery_package.py`**: `capture`, `package` and `verify`. It
+  checks the recovery facts from the recording alone.
+- **The recording** `viewer/recordings/md_gap_recovery.jsonl` and `.js`.
+  - Captured 2026-12-13T06:39:14Z in the `hft-issue22` container (Ubuntu
+    24.04.5, aarch64), from `eb3803c` plus this issue's uncommitted changes.
+    The header records the changed paths.
+  - The synthetic `synthetic_md_gap_recovery` has the same shape.
+- **Viewer:**
+  - `viewer/replay_md.js` derives statuses from the recorded book lines;
+  - a subscriber column and diamond feed dots in the diagram;
+  - the Market data panel, which compares the subscriber's book with the
+    exchange's;
+  - inspector and timeline support;
+  - the Market-data recovery demo button.
+
+| Check | Result |
+| --- | --- |
+| `node tests/replay_md_test.js` | 7/7 passed |
+| `node tests/replay_flow_test.js`, `replay_inspect_test.js`, `replay_viewer_test.js`, `replay_playback_test.js`, `replay_contract_test.js` | 14/14, 15/15, 22/22, 15/15, 7/7 passed |
+| `python3 -I tests/replay_contract_test.py`, `replay_package_test.py`, `replay_live_test.py` | OK, OK, OK |
+| `python3 -I tests/md_recovery_test.py` (host, offline) | OK (skipped=1: the capture test, which needs a driver) |
+| `python3 tests/fixtures/replay/make_synthetic.py --check` | exit 0 |
+| `python3 -I scripts/md_recovery_package.py verify viewer/recordings/md_gap_recovery.jsonl --js viewer/recordings/md_gap_recovery.js` | `MD RECOVERY VERIFIED published=[0, 1, 2, 3, 4] missed=[2] gap expected 2 received 3; snapshot at 2; recovered at 3; final 4; 4 books match the exchange` |
+| `python3 -I tests/replay_browser_check.py` | `BROWSER CHECK OK … md positions=25 statuses=recovering>current>behind>current>behind>stale>recovered>behind>current; browser Google Chrome 158.0.8127.108` |
+| Container `ctest --test-dir build/release -L "replay\|market-data"` | 16/16 passed, including `md_recovery_recording`, `md_recovery_capture` (0.76 s) and the existing `market_data_*` IPC tests. This was a clean clone of `eb3803c` with this issue's files copied in. |
+| `md_recovery_capture` repeated | Passed in 10/10 standalone captures, and in 5/5 runs of the CTest. After `clang-format`, it passed 3/3 more. |
+| `clang-format --dry-run --Werror` on the new C++ file | Clean with Apple clang-format 21.0.0 (Xcode), after formatting it. The container has no clang-format. This version also flags 4 of the first 40 committed C++ files, so it doesn't exactly match whatever formatted them. |
+
+**Mutations.** 25 mutations were made and each was restored. 24 were caught
+in the first round. The survivor kept the exchange box at x 470 when a
+subscriber column was present, so the boxes overlapped. A box-overlap test
+across layouts was added, and a manual re-mutation confirmed that it catches
+this. The full mutation script was not re-run after that.
+
+**Timing dependence.** A new Aeron IPC subscription joins at the slowest
+existing subscriber's position, and the driver recomputes that position on its
+duty cycle. So the capture drains a keeper subscription, and it sleeps 200 ms
+before rejoining. If a slow machine still delivers the missed update, the
+capture fails its gap assertions. It never records a run without a gap.
+
+Not covered:
+- **Node-only tests in the container.** The container has no Node.js, so
+  `replay_md` and the other Node-only tests are not registered there. They
+  ran on the host.
+- **CMake on the host.** The host has no CMake, so the C++ tool was built and
+  run only in the container.
+- **The capture tool's own checks.** Its internal `require` checks were not
+  mutation-tested. The packaged recording is checked independently by
+  `verify`.
+- Real pointer and keyboard input; Firefox and Safari; `tsc`.
+
+No new dependencies; no pushes or package installs.
+

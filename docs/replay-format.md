@@ -1,4 +1,4 @@
-# Exchange replay trace format, version 1 (issue #64)
+# Exchange replay trace format, versions 1 and 2 (issues #64 and #71)
 
 This is the contract between whatever records exchange activity (the producer)
 and the browser replay (the viewer). A trace written to this contract can be
@@ -12,6 +12,7 @@ validated, played back and compared without the exchange, the network or GCP.
 | Synthetic development fixtures, and their generator | `tests/fixtures/replay/synthetic_*.jsonl`, `make_synthetic.py` (section 10) |
 | Conformance cases, run against both validators | `tests/fixtures/replay/conformance.json` |
 | Real captured trace | `viewer/recordings/partial_fill_then_cancel.jsonl` (docs/replay-demo.md) |
+| Real captured market-data recovery (version 2) | `viewer/recordings/md_gap_recovery.jsonl` (section 11) |
 
 The two validators are independent implementations of the same rules. Both
 report the **first** problem as `{code, line, message}`. For every conformance
@@ -30,7 +31,8 @@ unchanged: they are exactly what `event_tap_reader` prints
   Lines end with LF or CRLF. Blank lines are ignored.
 - **Line 1 is the header** (section 4), and no other line is a header.
 - Every other line is one of: an **event** (no `type`), a `gap`, a `status`
-  or a `checkpoint` (section 5). Any other `type` is rejected.
+  or a `checkpoint` (section 5). A version 2 trace may also have `md`, `book`
+  and `subscription` lines (section 11). Any other `type` is rejected.
 - **File order is playback order.** A viewer plays lines in the order they
   appear and never reorders them, by time or otherwise (section 6).
 
@@ -43,9 +45,14 @@ references, and the derived header facts.
 
 ## 2. Versioning and compatibility
 
-- `format` is `"hft-exchange-replay"` and `formatVersion` is the integer `1`.
-  A reader rejects any other format (`unsupported-format`) or version
-  (`unsupported-version`). A provisional `0.1` recording (first line
+- `format` is `"hft-exchange-replay"`. `formatVersion` is the integer `1`, or
+  `2` for a trace with market data (section 11). A reader rejects any other
+  format (`unsupported-format`) or version (`unsupported-version`).
+- **Version 2 is a superset of version 1.** Every version 1 rule applies to it,
+  and every version 1 trace is still valid and still written as version 1.
+  The exchange tap and its packager keep writing version 1. Version 2 lines
+  and the `subscriber` participant kind are rejected in a version 1 trace
+  (`unknown-line-type` and `unknown-value`) and in a headerless stream. A provisional `0.1` recording (first line
   `{"type":"recording",…}`) is rejected as `unsupported-version`, with a hint
   to re-export it with `scripts/replay_package.py`.
 - **Unknown fields are ignored**, at every level. Within version 1, a
@@ -343,6 +350,7 @@ browser, `ReplayContract.validate(text)` returns the same result object.
 | `checkpoint` | Not directly after its `afterSeq` event; a resting order listed twice; orders not in priority order. |
 | `correlation` | A rule in section 8 is broken. |
 | `derived-mismatch` | Header `connections` or `correlation` differ from what the events show. |
+| `book` | Version 2: a book line whose levels are out of order, repeated or crossed; a state that doesn't fit where it was recorded; levels while recovering; not directly after its `afterSeq` md line. |
 
 `scripts/replay_package.py` validates every recording it writes and every
 recording it verifies against this contract. It then checks it against the
@@ -368,6 +376,7 @@ if a file is stale or was edited by hand.
 | `synthetic_partial_fill_then_cancel.jsonl` | The acceptance fixture `partial_fill_then_cancel.txt` as the exchange tap would see it: 3 commands, 5 replies, one trade with both execution reports, the maker order from acceptance through its fill to its cancel, and 3 checkpoints. The two execution reports share a `timeNs` on purpose, for same-time events. It is the base for most conformance cases and the development fixture for the viewer (#66–#69). |
 | `synthetic_replace_and_rejects.jsonl` | Every correlation path: a replace that keeps priority, a replace that ends the order (state `done`), a rejected new order, a rejected cancel linked to its target order and one linked to none, and an undecodable `InvalidCommand`. Replies follow the version 2 acceptance fixture. Bundled with the viewer as `?demo=synthetic_replace_and_rejects` (#69). |
 | `synthetic_gateway_hops.jsonl` | How finer hops would appear (#67): gateway and matching-engine participants inside the exchange, one observer at each, explicit `hop`s, each message seen twice, and no header correlation. No producer emits this yet; the exchange tap sees the exchange as one participant. Also bundled with the viewer (`viewer/recordings/synthetic_gateway_hops.js`, **Load synthetic gateway hops**). |
+| `synthetic_md_gap_recovery.jsonl` | Version 2 (section 11): a subscriber synchronizes, misses md seq 2 while away from the feed, sees 3 (stale, "sequence gap"), and recovers from a snapshot at 2 plus the buffered 3, then applies 4. It has the shape of the captured `viewer/recordings/md_gap_recovery.jsonl`, with made-up times, and is the base for the version 2 conformance cases. |
 
 `tests/fixtures/replay/conformance.json` edits these fixtures with a few
 operations each (set or delete a field; replace, insert, remove, swap or copy
@@ -382,3 +391,50 @@ cases:
 - a half-reported trade after a gap;
 - a restart;
 - one message seen by two observers.
+
+## 11. Version 2: market data (issue #71)
+
+Version 2 adds what a market-data subscriber received, and what its book was,
+so a replay can show a sequence gap and its recovery (docs/market-data.md).
+It uses the version 1 header, with two additions:
+- **`subscriber`**, a participant kind: a process that reads the market-data
+  feed. It has no route.
+- **Market-data connections.** The derived `connections` (section 8) also count
+  `md` lines, by their `hop`. The observer at the subscriber records them as
+  `received`.
+
+Body lines added:
+
+| Line | Fields |
+| --- | --- |
+| `md` | One feed frame as an observer recorded it. `seq` (the observer's own order, shared with any events it records), `observer`, `hop` (`{"from": the exchange, "to": a subscriber}`, required), `stream` (`incremental` for `LevelUpdate`, `snapshot` for the others), `msg`, the message's fields below, and optional `epoch` and `timeNs`. |
+| `book` | An aggregate book as an observer held it. `observer`, `state`, `sequence` (`qty0`: the market-data sequence it is coherent at, or the last one for a stale book), `levels` (`[{side, priceTicks, quantity}]`, bids best first then asks best first, each price once, uncrossed). Optional: `failure` (the consumer's last failure, a string), `gaps` and `recoveries` (counters), `afterSeq` (the md line it follows, which must be the line directly before it, from the same observer), `timeNs`. |
+| `subscription` | `observer` (at a subscriber), `state`: `joined` or `left` the feed. Optional `timeNs`. |
+
+| Message | Fields (types as in section 3) |
+| --- | --- |
+| `LevelUpdate` | `sessionId` id64, `symbolId` id32, `sequence` id64, `updateIndex` qty0 (below `updateCount`), `updateCount` qty, `side`, `priceTicks` price, `quantity` qty0 (0 deletes the level) |
+| `SnapshotBegin`, `SnapshotEnd` | `sessionId`, `symbolId`, `snapshotId` id64, `sequence` qty0, `levelCount` qty0 |
+| `SnapshotLevel` | `sessionId`, `symbolId`, `snapshotId`, `levelIndex` qty0, `side`, `priceTicks`, `quantity` qty |
+
+The field names are `schemas/market_data.xml`'s. Session IDs above 2^53 − 1
+cannot be written exactly, as for every id64.
+
+Book states:
+- At the exchange, `published`: the book the exchange published at
+  `sequence`.
+- At a subscriber, the consumer's own state (`hft::md::Consumer`):
+  - `synchronized`;
+  - `stale`: an older book kept for display after a failure;
+  - `recovering`: no book yet, so `levels` is empty.
+
+A viewer derives "recovered", "current" and "behind" by comparing these lines.
+It never derives them from the frames (docs/replay-demo.md).
+
+The validators check every line on its own. They do not check that a
+subscriber's book follows from its frames, or that it equals the published
+one. That is the recovery verifier's job: `scripts/md_recovery_package.py
+verify`, for the captured recording. `synthetic_md_gap_recovery.jsonl` has
+the capture's shape with made-up times. It is the base for the version 2
+conformance cases, and the viewer bundles it too.
+
