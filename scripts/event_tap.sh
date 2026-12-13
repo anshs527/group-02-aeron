@@ -12,6 +12,11 @@
 #                   duplicates, a resume past the bounded buffer reports a relay
 #                   gap, the recording equals the stream and the fixture; then
 #                   the relay is killed and a third run still completes.
+#   capture [OUT]   issue #70 (docs/replay-demo.md): the acceptance run packaged
+#                   as a verified recording (scripts/replay_package.py), OUT.jsonl
+#                   plus OUT.js for the viewer; default under the log directory.
+#                   Without OUT, also checks that it shows the same run as the
+#                   bundled viewer/recordings/partial_fill_then_cancel.jsonl.
 set -euo pipefail
 if [[ ${1:-} != --bounded ]]; then
   exec timeout --kill-after=3s 80s bash "$0" --bounded "$@"
@@ -20,7 +25,8 @@ shift
 root=$(cd "$(dirname "$0")/.." && pwd)
 build=$(realpath "${1:-$root/build/debug}")
 scenario=${2:-acceptance}
-case "$scenario" in acceptance|stalled-reader|live-relay) ;; *) echo "Unknown scenario: $scenario" >&2; exit 2 ;; esac
+out=${3:-}
+case "$scenario" in acceptance|stalled-reader|live-relay|capture) ;; *) echo "Unknown scenario: $scenario" >&2; exit 2 ;; esac
 check=(python3 -I "$root/tests/replay_live_check.py")
 fixture="$root/tests/fixtures/acceptance/partial_fill_then_cancel.txt"
 mkdir -p "$build/logs"
@@ -102,6 +108,20 @@ acceptance)
   # Read the finished run from the file: the stored-replay path.
   "$build/bin/event_tap_reader" --tap "$tap" >"$logs/capture.jsonl"
   "${check[@]}" acceptance "$fixture" "$logs/capture.jsonl"
+  ;;
+capture)
+  acceptance_run run
+  "$build/bin/event_tap_reader" --tap "$tap" >"$logs/capture.jsonl"
+  bundled="$root/viewer/recordings/partial_fill_then_cancel.jsonl"
+  recording=${out:-$logs/partial_fill_then_cancel.jsonl}
+  [[ $recording == *.jsonl ]] || { echo "capture output must end in .jsonl: $recording" >&2; exit 2; }
+  package=(python3 -I "$root/scripts/replay_package.py")
+  "${package[@]}" package --fixture "$fixture" --capture "$logs/capture.jsonl" \
+    --exchange-log "$logs/run-exchange.log" --trader-log "$logs/run-trader.log" \
+    --out "$recording" --js "${recording%.jsonl}.js" --source-root "$root" --build "$build" \
+    --command "scripts/event_tap.sh ${build#"$root"/} capture${out:+ ${out#"$root"/}}"
+  "${package[@]}" verify "$recording" --fixture "$fixture" --js "${recording%.jsonl}.js"
+  if [[ -z $out ]]; then "${package[@]}" compare "$bundled" "$recording"; fi
   ;;
 stalled-reader)
   "$build/bin/event_tap_reader" --tap "$tap" --follow --open-timeout-ms 20000 \

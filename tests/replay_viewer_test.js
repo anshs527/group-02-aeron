@@ -190,6 +190,126 @@ test("a parse failure leaves the current session intact", () => {
   assert.deepEqual(session.model.history.map((i) => i.seq), [5]);
 });
 
+// ---- Issue #70: the presentation views over the bundled verified recording.
+const fs = require("node:fs");
+const bundled = () => {
+  const m = new ReplayModel({});
+  m.loadText(fs.readFileSync(path.join(__dirname, "..", "viewer", "recordings", "partial_fill_then_cancel.jsonl"), "utf8"));
+  return m;
+};
+const indexOf = (m, predicate) => m.history.findIndex(predicate);
+const levels = (book) => book && { asks: book.asks.map((l) => [l.priceTicks, l.quantity]), bids: book.bids.map((l) => [l.priceTicks, l.quantity]) };
+
+test("the bundled recording loads as one closed run with its header kept aside", () => {
+  const m = bundled();
+  assert.equal(m.recording.scenario, "partial_fill_then_cancel");
+  assert.equal(m.history.length, 13, "open + 8 records + 3 checkpoints + closed");
+  assert.equal(m.history.filter((i) => typeof i.seq === "number").length, 8);
+  assert.deepEqual(m.warnings(), ["Exchange closed the tap"]);
+  assert.deepEqual(m.participants(0), [{ route: 1, name: "Firm A" }, { route: 2, name: "Firm B" }]);
+  // Saving keeps the header, so a saved copy is still a packaged recording.
+  const again = new ReplayModel({});
+  again.loadText(m.toText());
+  assert.deepEqual(again.recording, m.recording);
+  assert.deepEqual(again.history, m.history);
+});
+
+test("diagram flow follows the fixture: commands in, replies out, in order", () => {
+  const m = bundled();
+  const flows = m.history.map((_, i) => m.flow(i)).filter(Boolean).map((f) => f.from + ">" + f.to + ":" + f.msg);
+  assert.deepEqual(flows, [
+    "1>exchange:NewOrder", "exchange>1:OrderAccepted",
+    "2>exchange:NewOrder", "exchange>2:OrderAccepted", "exchange>1:OrderExecuted", "exchange>2:OrderExecuted",
+    "1>exchange:CancelOrder", "exchange>1:OrderCancelled",
+  ]);
+  assert.equal(m.flow(indexOf(m, (i) => i.type === "checkpoint")), null, "a checkpoint is not a message");
+});
+
+test("book shows only confirmed checkpoints: 10, then 6, then empty", () => {
+  const m = bundled();
+  assert.equal(m.bookAt(indexOf(m, (i) => i.seq === 2)), null, "no verified book before the first checkpoint");
+  const at = (n) => m.bookAt(indexOf(m, (i) => i.type === "checkpoint" && i.step === n));
+  assert.deepEqual(levels(at(1)), { asks: [[100, 10]], bids: [] });
+  assert.deepEqual(levels(at(2)), { asks: [[100, 6]], bids: [] });
+  assert.deepEqual(levels(at(3)), { asks: [], bids: [] });
+  // Between checkpoints the previous one is shown, with the unconfirmed events counted.
+  const midTrade = m.bookAt(indexOf(m, (i) => i.seq === 5));
+  assert.deepEqual(levels(midTrade), { asks: [[100, 10]], bids: [] });
+  assert.equal(midTrade.step, 1);
+  assert.equal(midTrade.pendingRecords, 3, "seq 3, 4 and 5 are not yet reflected");
+  assert.equal(at(2).pendingRecords, 0);
+});
+
+test("paired execution reports form one trade of 4 at 100", () => {
+  const m = bundled();
+  assert.equal(m.tradeAt(indexOf(m, (i) => i.seq === 4)), null);
+  const half = m.tradeAt(indexOf(m, (i) => i.seq === 5));
+  assert.equal(half.complete, false, "only the maker's report so far");
+  const trade = m.tradeAt(indexOf(m, (i) => i.seq === 6));
+  assert.deepEqual([trade.tradeId, trade.quantity, trade.priceTicks, trade.complete, trade.consistent], [1, 4, 100, true, true]);
+  assert.deepEqual(trade.reports.map((r) => [r.clientId, r.side, r.liquidity]), [[1, "Sell", "Maker"], [2, "Buy", "Taker"]]);
+  assert.deepEqual(m.tradeAt(m.history.length - 1), trade, "still the latest trade at the end");
+});
+
+test("seeking backward and forward gives the same views as stepping", () => {
+  const m = bundled();
+  const views = (i) => JSON.stringify([m.flow(i), m.bookAt(i), m.tradeAt(i), m.related(i)]);
+  const stepped = [];
+  m.seek(0);
+  for (let i = 0; i < m.history.length; i++) {
+    stepped.push(views(m.position()));
+    m.step(1);
+  }
+  for (const i of [12, 3, 9, 0, 6, 11, 1]) {
+    m.seek(i);
+    assert.equal(views(m.position()), stepped[i], "position " + i);
+  }
+});
+
+test("the maker order is followed from acceptance through execution and cancel", () => {
+  const m = bundled();
+  const seqs = (i) => m.related(i).map((j) => m.history[j].seq);
+  const maker = [1, 2, 5, 7, 8]; // NewOrder, OrderAccepted, OrderExecuted (Maker), CancelOrder, OrderCancelled
+  for (const seq of maker) assert.deepEqual(seqs(indexOf(m, (i) => i.seq === seq)), maker, "from seq " + seq);
+  assert.deepEqual(seqs(indexOf(m, (i) => i.seq === 3)), [3, 4, 6], "the taker's order is separate");
+  assert.deepEqual(m.related(indexOf(m, (i) => i.type === "checkpoint")), []);
+});
+
+test("a trade groups only its own two reports", () => {
+  const m = new ReplayModel({});
+  const fill = (seq, to, tradeId, quantity, liquidity) => ({ seq, to, msg: "OrderExecuted", clientId: to, orderId: to, tradeId, fillPriceTicks: 100, fillQuantity: quantity, liquidity });
+  [fill(1, 1, 1, 4, "Maker"), fill(2, 2, 1, 4, "Taker"), fill(3, 1, 2, 3, "Maker"), fill(4, 3, 2, 3, "Taker")].forEach((l) => m.add(l));
+  const first = m.tradeAt(1);
+  assert.deepEqual([first.tradeId, first.quantity, first.reports.length, first.complete], [1, 4, 2, true]);
+  const partial = m.tradeAt(2);
+  assert.deepEqual([partial.tradeId, partial.quantity, partial.reports.length, partial.complete], [2, 3, 1, false], "trade 1's reports are not counted");
+  assert.deepEqual(m.tradeAt(3).reports.map((r) => r.seq), [3, 4]);
+  m.add({ seq: 5, to: 1, msg: "OrderExecuted", clientId: 1, orderId: 1, tradeId: 3, fillPriceTicks: 100, fillQuantity: 1 });
+  m.add({ seq: 6, to: 4, msg: "OrderExecuted", clientId: 4, orderId: 4, tradeId: 3, fillPriceTicks: 101, fillQuantity: 1 });
+  assert.equal(m.tradeAt(5).consistent, false, "reports that disagree are flagged");
+});
+
+test("client order IDs are client-scoped and runs do not mix", () => {
+  const m = new ReplayModel({});
+  const lines = [
+    { type: "status", state: "open", epoch: 1 },
+    { seq: 1, from: 1, msg: "NewOrder", clientId: 1, clientOrderId: 7 },
+    { seq: 2, from: 2, msg: "NewOrder", clientId: 2, clientOrderId: 7 },
+    { seq: 3, to: 1, msg: "OrderAccepted", clientId: 1, clientOrderId: 7, orderId: 1 },
+    { seq: 4, to: 1, msg: "OrderExecuted", clientId: 1, clientOrderId: 7, orderId: 1, tradeId: 1, fillPriceTicks: 5, fillQuantity: 2 },
+    { type: "status", state: "closed", epoch: 1 },
+    { type: "status", state: "open", epoch: 2 },
+    { seq: 1, from: 1, msg: "NewOrder", clientId: 1, clientOrderId: 7 },
+  ];
+  lines.forEach((l) => m.add(l));
+  assert.deepEqual(m.related(1), [1, 3, 4], "client 2's order 7 is another order");
+  assert.deepEqual(m.related(7), [7], "the next run's IDs start again");
+  assert.equal(m.tradeAt(7), null, "no trade yet in the new run");
+  assert.equal(m.bookAt(4), null, "no checkpoint, so no book is invented");
+  assert.equal(m.tradeAt(4).complete, false);
+  assert.equal(m.participantName(3), "Client 3", "unnamed routes get a generic name");
+});
+
 let failed = 0;
 for (const [name, body] of tests) {
   try {

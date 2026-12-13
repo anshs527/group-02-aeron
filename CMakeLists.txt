@@ -208,7 +208,20 @@ if(BUILD_TESTING)
       COMMAND "${HFT_NODE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/replay_viewer_test.js")
     set_tests_properties(replay_viewer_model PROPERTIES LABELS "unit;replay" TIMEOUT 20)
   endif()
-  foreach(scenario IN ITEMS acceptance stalled-reader live-relay)
+  # Issue #70: the bundled verified recording, checked offline (no exchange).
+  add_test(NAME replay_recording
+    COMMAND "${Python3_EXECUTABLE}" -I "${CMAKE_CURRENT_SOURCE_DIR}/tests/replay_package_test.py")
+  set_tests_properties(replay_recording PROPERTIES LABELS "unit;replay" TIMEOUT 60)
+  # Real-browser check of the bundled demo; optional because no browser is a
+  # project dependency. Exit 77 (no browser) is reported as skipped.
+  find_program(HFT_CHROME NAMES google-chrome google-chrome-stable chromium chromium-browser "Google Chrome"
+    PATHS "/Applications/Google Chrome.app/Contents/MacOS" NO_CACHE)
+  if(HFT_CHROME)
+    add_test(NAME replay_browser
+      COMMAND "${Python3_EXECUTABLE}" -I "${CMAKE_CURRENT_SOURCE_DIR}/tests/replay_browser_check.py" --chrome "${HFT_CHROME}")
+    set_tests_properties(replay_browser PROPERTIES LABELS "integration;replay" TIMEOUT 120 SKIP_RETURN_CODE 77)
+  endif()
+  foreach(scenario IN ITEMS acceptance stalled-reader live-relay capture)
     add_test(NAME event_tap_${scenario}
       COMMAND bash "${CMAKE_CURRENT_SOURCE_DIR}/scripts/event_tap.sh" "${CMAKE_BINARY_DIR}" "${scenario}")
     set_tests_properties(event_tap_${scenario} PROPERTIES LABELS "integration;replay" TIMEOUT 90)

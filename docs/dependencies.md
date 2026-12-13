@@ -29,6 +29,14 @@ renders it. Its model test (`replay_viewer_model`) runs only when Node.js is
 installed, uses only Node built-ins, and was run with Node 24.18.1. Node.js is
 not required or installed by `requirements-ubuntu.txt`.
 
+The packaged replay demo (issue #70, [replay-demo.md](replay-demo.md)) adds no
+pinned dependency either. `scripts/replay_package.py` and its test use only the
+Python 3 standard library. The optional real-browser check,
+`tests/replay_browser_check.py` (`replay_browser`), runs only when CMake finds
+an existing Chrome or Chromium; it was run with Google Chrome 158.0.8127.108 on
+macOS. No browser is installed, pinned or required by this project, and
+presenting the bundled recording needs only a browser.
+
 ## Platform setup
 
 ### Linux

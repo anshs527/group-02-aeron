@@ -25,6 +25,11 @@
     // One parsed replay line. Returns true if it was added to the history.
     add(item) {
       if (!item || typeof item !== "object") return false;
+      if (item.type === "recording") {
+        // Packaged-recording header (issue #70): provenance, not an event.
+        this.recording = item;
+        return false;
+      }
       const opening = item.type === "status" && item.state === "open";
       if (!opening && item.epoch !== undefined && this.epoch !== undefined && item.epoch !== this.epoch) {
         // Records, tap gaps and statuses carry the writer epoch. A new one means
@@ -130,7 +135,165 @@
 
     // Lines for a stored replay of what is buffered (records, gaps, statuses).
     toText() {
-      return this.history.map((item) => JSON.stringify(item)).join("\n") + "\n";
+      const items = this.recording ? [this.recording].concat(this.history) : this.history;
+      return items.map((item) => JSON.stringify(item)).join("\n") + "\n";
+    }
+
+    // ---- Presentation views (issue #70, docs/replay-demo.md). Each takes a
+    // history index (default: the current position). flow, bookAt and tradeAt
+    // look only at entries up to it, so seeking backward or forward gives the
+    // same answer as stepping there; participants and related deliberately
+    // scan the whole run. Lookups stay within one exchange run (from its
+    // "open" status), because order and trade IDs restart with each run.
+
+    runStart(index) {
+      for (let i = index; i >= 0; i--) {
+        const item = this.history[i];
+        if (item && item.type === "status" && item.state === "open") return i;
+      }
+      return 0;
+    }
+
+    at(index) {
+      return index === undefined ? this.position() : index;
+    }
+
+    // Display name for a client route: the recording's participants, else "Client N".
+    participantName(route) {
+      const named = this.recording && (this.recording.participants || []).find((p) => p.route === route);
+      return named ? named.name : "Client " + route;
+    }
+
+    // Client routes observed in the current run, in order of first appearance.
+    participants(index) {
+      const end = this.at(index);
+      const start = this.runStart(Math.max(end, 0));
+      const seen = [];
+      const note = (route) => {
+        if (typeof route === "number" && !seen.includes(route)) seen.push(route);
+      };
+      // Whole run, not just up to the position, so the diagram does not jump.
+      for (let i = start; i < this.history.length; i++) {
+        const item = this.history[i];
+        if (i > start && item.type === "status" && item.state === "open") break;
+        note(item.from);
+        note(item.to);
+      }
+      return seen.map((route) => ({ route, name: this.participantName(route) }));
+    }
+
+    // The hop shown on the diagram: a command into the exchange or a reply out.
+    flow(index) {
+      const item = this.history[this.at(index)];
+      if (!item || item.type) return null;
+      if (typeof item.from === "number") return { from: item.from, to: "exchange", msg: item.msg, seq: item.seq };
+      if (typeof item.to === "number") return { from: "exchange", to: item.to, msg: item.msg, seq: item.seq };
+      return null;
+    }
+
+    // Book from the newest verified checkpoint at or before the position. No
+    // intermediate state is derived: records after the checkpoint are counted
+    // as not yet reflected. null when the run has no checkpoint yet.
+    bookAt(index) {
+      const end = this.at(index);
+      const start = this.runStart(Math.max(end, 0));
+      let since = 0;
+      for (let i = end; i >= start; i--) {
+        const item = this.history[i];
+        if (item.type === "checkpoint") {
+          const levels = { Buy: new Map(), Sell: new Map() };
+          for (const order of item.resting) {
+            const side = levels[order.side];
+            const level = side.get(order.priceTicks) || { priceTicks: order.priceTicks, quantity: 0, orders: 0 };
+            level.quantity += order.leavesQuantity;
+            level.orders += 1;
+            side.set(order.priceTicks, level);
+          }
+          return {
+            step: item.step,
+            afterSeq: item.afterSeq,
+            source: item.source,
+            pendingRecords: since,
+            bids: [...levels.Buy.values()].sort((a, b) => b.priceTicks - a.priceTicks),
+            asks: [...levels.Sell.values()].sort((a, b) => a.priceTicks - b.priceTicks),
+            orders: item.resting,
+          };
+        }
+        if (typeof item.seq === "number") since++;
+      }
+      return null;
+    }
+
+    // The newest trade at or before the position, with its execution reports
+    // grouped by tradeId (one per side). null before the first fill.
+    tradeAt(index) {
+      const end = this.at(index);
+      const start = this.runStart(Math.max(end, 0));
+      let tradeId;
+      for (let i = end; i >= start && tradeId === undefined; i--) {
+        if (this.history[i].msg === "OrderExecuted") tradeId = this.history[i].tradeId;
+      }
+      if (tradeId === undefined) return null;
+      const reports = [];
+      for (let i = start; i <= end; i++) {
+        const item = this.history[i];
+        if (item.msg === "OrderExecuted" && item.tradeId === tradeId) reports.push(item);
+      }
+      const prices = new Set(reports.map((r) => r.fillPriceTicks));
+      const quantities = new Set(reports.map((r) => r.fillQuantity));
+      return {
+        tradeId,
+        priceTicks: reports[0].fillPriceTicks,
+        quantity: reports[0].fillQuantity,
+        reports: reports.map((r) => ({ seq: r.seq, clientId: r.clientId, orderId: r.orderId, side: r.side, liquidity: r.liquidity })),
+        complete: reports.length === 2,
+        consistent: prices.size === 1 && quantities.size === 1,
+      };
+    }
+
+    // History indices in the selected order's lifecycle: its command, replies,
+    // fills and cancel. Client order IDs are client-scoped, so keys carry the
+    // clientId; exchange orderIds are global within a run. Searches the whole
+    // run so a presenter can see where the order goes next.
+    related(index) {
+      const at = this.at(index);
+      const selected = this.history[at];
+      if (!selected || selected.type) return [];
+      const start = this.runStart(at);
+      let stop = this.history.length;
+      for (let i = start + 1; i < this.history.length; i++) {
+        const item = this.history[i];
+        if (item.type === "status" && item.state === "open") {
+          stop = i;
+          break;
+        }
+      }
+      const keysOf = (item) => {
+        if (item.type) return [];
+        const client = item.clientId;
+        const keys = [];
+        for (const field of ["clientOrderId", "origClientOrderId", "cancelClientOrderId", "replaceClientOrderId"]) {
+          if (item[field] !== undefined) keys.push("c" + client + ":" + item[field]);
+        }
+        if (item.orderId !== undefined) keys.push("o" + item.orderId);
+        return keys;
+      };
+      const linked = new Set(keysOf(selected));
+      const members = new Set([at]);
+      let grew = true;
+      while (grew) {
+        grew = false;
+        for (let i = start; i < stop; i++) {
+          if (members.has(i)) continue;
+          const keys = keysOf(this.history[i]);
+          if (keys.some((key) => linked.has(key))) {
+            members.add(i);
+            keys.forEach((key) => linked.add(key));
+            grew = true;
+          }
+        }
+      }
+      return [...members].sort((a, b) => a - b);
     }
 
     // Problems a viewer must show rather than hide.

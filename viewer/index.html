@@ -5,7 +5,9 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Exchange replay viewer</title>
 <!-- Issue #72 (docs/live-replay.md): local live viewing plus offline stored
-     replays, one view model (replay_view.js). No external resources. -->
+     replays, one view model (replay_view.js). Issue #70 (docs/replay-demo.md):
+     diagram, book and trade, order lifecycle, and the bundled verified
+     recording (?demo=partial_fill_then_cancel[&at=N]). No external resources. -->
 <style>
   :root { color-scheme: light dark; --ok: #2e7d32; --warn: #b26a00; --bad: #c62828; --muted: #777; }
   body { font: 14px/1.4 system-ui, sans-serif; margin: 0; }
@@ -25,6 +27,24 @@
   tr.marker td { color: var(--bad); }
   tbody tr { cursor: pointer; }
   pre { font: 12px ui-monospace, monospace; white-space: pre-wrap; margin: 0; }
+  tr.related td { font-weight: 700; }
+  tr.future td { opacity: .45; }
+  .recording { padding: 4px 16px; font-size: 12px; border-bottom: 1px solid #8884; }
+  .recording:empty { display: none; }
+  h2 { font-size: 14px; margin: 12px 0 4px; }
+  #diagram { width: 100%; max-width: 640px; height: auto; display: block; }
+  #diagram .node rect { fill: #8881; stroke: currentColor; }
+  #diagram .node text, #diagram .label { fill: currentColor; font: 12px system-ui, sans-serif; text-anchor: middle; }
+  #diagram .path { stroke: #8886; stroke-width: 2; fill: none; }
+  #diagram .path.active { stroke: var(--ok); stroke-width: 3; }
+  #diagram .path.active.reply { stroke: var(--warn); }
+  #diagram .dot { fill: var(--ok); cursor: pointer; }
+  #diagram .dot.reply { fill: var(--warn); }
+  .book td, .book th { text-align: right; }
+  .book .ask { color: var(--bad); } .book .bid { color: var(--ok); }
+  .lifecycle { margin: 0; padding-left: 18px; font: 12px ui-monospace, monospace; }
+  .lifecycle li { cursor: pointer; }
+  .lifecycle li.current { font-weight: 700; }
 </style>
 </head>
 <body>
@@ -35,6 +55,7 @@
   <span id="writer" class="badge muted">writer: unknown</span>
   <span id="counts" class="muted"></span>
 </header>
+<div id="recording" class="recording"></div>
 <ul id="warnings" class="warnings" aria-live="polite"></ul>
 <div class="controls">
   <button id="pause" type="button">Pause</button>
@@ -42,19 +63,30 @@
   <button id="forward" type="button" title="Forward one entry">Step &#9654;</button>
   <button id="live" type="button">Return to live</button>
   <input id="scrub" type="range" min="0" max="0" value="0" aria-label="Position in buffered history">
+  <span id="position" class="muted"></span>
   <label>Open replay file <input id="file" type="file" accept=".jsonl,.json,.txt"></label>
+  <button id="demo" type="button" title="viewer/recordings/partial_fill_then_cancel.jsonl">Load bundled demo</button>
   <button id="save" type="button">Save buffered history</button>
 </div>
 <main>
   <section>
+    <h2>Order flow</h2>
+    <svg id="diagram" viewBox="0 0 640 200" role="img" aria-label="Messages between participants and the exchange"></svg>
+    <h2>Timeline</h2>
     <table>
       <thead><tr><th>seq</th><th>route</th><th>msg</th><th>client</th><th>ids</th><th>side</th><th>price</th><th>qty</th><th>leaves</th><th>resting</th></tr></thead>
       <tbody id="rows"></tbody>
     </table>
   </section>
   <section>
-    <h2 style="font-size:14px;margin:0 0 4px">Selected entry</h2>
+    <h2>Book</h2>
+    <div id="book" class="muted">No verified book yet.</div>
+    <h2>Latest trade</h2>
+    <div id="trade" class="muted">No trade yet.</div>
+    <h2>Selected entry</h2>
     <pre id="detail" class="muted">Nothing yet.</pre>
+    <h2>Order lifecycle</h2>
+    <ol id="lifecycle" class="lifecycle"></ol>
   </section>
 </main>
 <script src="replay_view.js"></script>
@@ -62,17 +94,146 @@
 "use strict";
 const session = new ReplaySession({ capacity: 5000 });
 const $ = (id) => document.getElementById(id);
-const VISIBLE_ROWS = 200;
+const SVG = "http://www.w3.org/2000/svg";
+const ROWS_BEFORE = 150, ROWS_AFTER = 50;
 let pending = false;
+let loadError = ""; // shown in place of the recording banner until a recording loads
 
 function cell(row, text) { const td = document.createElement("td"); td.textContent = text === undefined ? "" : String(text); row.appendChild(td); }
+function element(tag, attrs, text) {
+  const node = tag.startsWith("svg:") ? document.createElementNS(SVG, tag.slice(4)) : document.createElement(tag);
+  for (const [key, value] of Object.entries(attrs || {})) node.setAttribute(key, String(value));
+  if (text !== undefined) node.textContent = text;
+  return node;
+}
 
 function describe(item) {
   if (item.type === "gap") return ["", "", "GAP", "", (item.source || "tap") + " missed " + item.missed];
   if (item.type === "status") return ["", "", "STATUS", "", item.state];
+  if (item.type === "checkpoint") return ["", "", "BOOK CHECK", "", "after step " + item.step + " (seq " + item.afterSeq + "): " + item.resting.length + " resting"];
   const route = item.from !== undefined ? "from " + item.from : item.to !== undefined ? "to " + item.to : "";
   const ids = [item.clientOrderId, item.cancelClientOrderId, item.replaceClientOrderId, item.origClientOrderId && "orig " + item.origClientOrderId, item.orderId && "order " + item.orderId, item.tradeId && "trade " + item.tradeId].filter(Boolean).join(" ");
   return [item.seq, route, item.msg, item.clientId, ids];
+}
+
+function renderRecording() {
+  const r = session.model.recording;
+  const box = $("recording");
+  box.className = "recording" + (loadError ? " bad" : "");
+  if (!r) { box.textContent = loadError; return; }
+  const v = r.verification || {};
+  const source = (r.provenance && r.provenance.source) || {};
+  const host = (r.provenance && r.provenance.host) || {};
+  const book = (v.bookAfterEachStep || []).map((b) => Object.entries(b).map(([side, levels]) => levels.map((l) => side + " " + l.quantity + "@" + l.priceTicks).join(" ")).join(" ") || "empty").join(" → ");
+  box.textContent = "Recording " + r.scenario + " (format " + r.formatVersion + "), captured " + r.capturedAt +
+    " from " + (source.commit ? source.commit.slice(0, 12) : "unknown commit") + (source.changedPaths && source.changedPaths.length ? " + local changes" : "") +
+    " on " + (host.os || host.system || "unknown host") + " " + (host.machine || "") + ". Verified at packaging: " + v.commands + " commands, " + v.replies + " replies, " +
+    (v.trades || []).map((t) => "trade " + t.tradeId + " " + t.quantity + "@" + t.priceTicks).join(", ") + "; book " + book + ".";
+}
+
+function renderDiagram(index) {
+  const svg = $("diagram");
+  const participants = session.model.participants(index);
+  const flow = session.model.flow(index);
+  const exchange = { x: 320, y: 100 };
+  const places = new Map();
+  participants.forEach((p, i) => {
+    const column = i % 2 === 0 ? 64 : 576;
+    const row = Math.floor(i / 2), rows = Math.ceil(participants.length / 2) || 1;
+    places.set(p.route, { x: column, y: 200 * (row + 1) / (rows + 1), name: p.name });
+  });
+  const parts = [];
+  const defs = element("svg:defs");
+  const marker = element("svg:marker", { id: "arrow", viewBox: "0 0 10 10", refX: 10, refY: 5, markerWidth: 8, markerHeight: 8, orient: "auto-start-reverse" });
+  marker.appendChild(element("svg:path", { d: "M0,0 L10,5 L0,10 z", fill: "currentColor" }));
+  defs.appendChild(marker);
+  parts.push(defs);
+  for (const [route, place] of places) {
+    const active = flow && (flow.from === route || flow.to === route);
+    const reply = active && flow.from === "exchange";
+    const fromPoint = reply ? exchange : place, toPoint = reply ? place : exchange;
+    const inset = (a, b, d) => { const len = Math.hypot(b.x - a.x, b.y - a.y); return { x: a.x + (b.x - a.x) * d / len, y: a.y + (b.y - a.y) * d / len }; };
+    const a = inset(fromPoint, toPoint, 64), b = inset(toPoint, fromPoint, 64);
+    const id = "path-" + route;
+    const attrs = { id, d: "M" + a.x + "," + a.y + " L" + b.x + "," + b.y, class: "path" + (active ? " active" + (reply ? " reply" : "") : ""), "data-route": route };
+    if (active) attrs["marker-end"] = "url(#arrow)";
+    parts.push(element("svg:path", attrs));
+    if (active) {
+      const dot = element("svg:circle", { r: 6, class: "dot" + (reply ? " reply" : ""), "data-index": index });
+      const motion = element("svg:animateMotion", { dur: "0.6s", fill: "freeze", repeatCount: "1" });
+      motion.appendChild(element("svg:mpath", { href: "#" + id }));
+      dot.appendChild(motion);
+      dot.addEventListener("click", () => { session.model.seek(index); schedule(); });
+      parts.push(dot);
+      parts.push(element("svg:text", { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 - 14, class: "label" }, flow.msg + " (seq " + flow.seq + ")"));
+    }
+    const node = element("svg:g", { class: "node", "data-route": route });
+    node.appendChild(element("svg:rect", { x: place.x - 58, y: place.y - 18, width: 116, height: 36, rx: 6 }));
+    node.appendChild(element("svg:text", { x: place.x, y: place.y + 4 }, place.name + " (client " + route + ")"));
+    parts.push(node);
+  }
+  const node = element("svg:g", { class: "node", "data-route": "exchange" });
+  node.appendChild(element("svg:rect", { x: exchange.x - 58, y: exchange.y - 22, width: 116, height: 44, rx: 6 }));
+  node.appendChild(element("svg:text", { x: exchange.x, y: exchange.y + 4 }, "Exchange"));
+  parts.push(node);
+  svg.replaceChildren(...parts);
+  svg.setAttribute("data-flow", flow ? flow.from + ">" + flow.to + ":" + flow.msg + ":" + flow.seq : "");
+}
+
+function renderBook(index) {
+  const box = $("book");
+  const book = session.model.bookAt(index);
+  if (!book) {
+    box.className = "muted";
+    box.textContent = "No verified book yet.";
+    box.removeAttribute("data-step");
+    return;
+  }
+  box.className = "";
+  box.setAttribute("data-step", book.step);
+  const parts = [element("div", { class: "muted" }, "Confirmed by the exchange after step " + book.step + " (checkpoint after seq " + book.afterSeq + ")")];
+  if (book.pendingRecords > 0) parts.push(element("div", { class: "warn" }, book.pendingRecords + " later event(s) not yet confirmed by a checkpoint"));
+  if (!book.asks.length && !book.bids.length) {
+    parts.push(element("div", { "data-empty": "true" }, "Book empty"));
+  } else {
+    const table = element("table", { class: "book" });
+    const head = element("tr");
+    ["side", "price", "quantity", "orders"].forEach((h) => head.appendChild(element("th", {}, h)));
+    table.appendChild(head);
+    const row = (side, level) => {
+      const tr = element("tr", { class: side === "Sell" ? "ask" : "bid", "data-level": side + ":" + level.priceTicks + ":" + level.quantity });
+      [side, level.priceTicks, level.quantity, level.orders].forEach((v) => cell(tr, v));
+      table.appendChild(tr);
+    };
+    [...book.asks].reverse().forEach((level) => row("Sell", level));
+    book.bids.forEach((level) => row("Buy", level));
+    parts.push(table);
+  }
+  box.replaceChildren(...parts);
+}
+
+function renderTrade(index) {
+  const box = $("trade");
+  const trade = session.model.tradeAt(index);
+  if (!trade) { box.className = "muted"; box.textContent = "No trade yet."; box.removeAttribute("data-trade"); return; }
+  box.className = trade.consistent ? "" : "bad";
+  box.setAttribute("data-trade", trade.tradeId + ":" + trade.quantity + "@" + trade.priceTicks + ":" + trade.reports.length);
+  const sides = trade.reports.map((r) => session.model.participantName(r.clientId) + " " + r.side + " (" + r.liquidity + ", order " + r.orderId + ")").join(", ");
+  box.textContent = "Trade " + trade.tradeId + ": " + trade.quantity + " @ " + trade.priceTicks + " ticks. " + sides +
+    (trade.complete ? "" : ". " + trade.reports.length + " of 2 execution reports so far") + (trade.consistent ? "" : ". Reports disagree!");
+}
+
+function renderLifecycle(index) {
+  const list = $("lifecycle");
+  const members = session.model.related(index);
+  list.replaceChildren(...members.map((i) => {
+    const item = session.model.history[i];
+    const li = element("li", { "data-index": i, class: i === index ? "current" : "" },
+      "seq " + item.seq + " " + item.msg + " " + (item.from !== undefined ? "from " : "to ") + session.model.participantName(item.from ?? item.to) + (i > index ? " (later)" : ""));
+    li.addEventListener("click", () => { session.model.seek(i); schedule(); });
+    return li;
+  }));
+  return new Set(members);
 }
 
 function render() {
@@ -86,43 +247,82 @@ function render() {
   $("writer").textContent = "writer: " + s.writer;
   $("writer").className = "badge " + (s.writer === "live" ? "ok" : s.writer === "exited" ? "bad" : "muted");
   $("counts").textContent = s.entries + " buffered, " + s.missed + " missed, " + s.trimmed + " trimmed";
+  $("position").textContent = s.entries ? (s.position + 1) + " / " + s.entries : "";
+  renderRecording();
   const warnings = $("warnings");
   warnings.replaceChildren(...session.model.warnings().map((text) => { const li = document.createElement("li"); li.textContent = text; return li; }));
   const scrub = $("scrub");
   scrub.max = String(Math.max(0, s.entries - 1));
   scrub.value = String(Math.max(0, s.position));
+  renderDiagram(s.position);
+  renderBook(s.position);
+  renderTrade(s.position);
+  const related = renderLifecycle(s.position);
   const rows = $("rows");
-  const visible = session.model.visible(VISIBLE_ROWS);
-  const offset = s.position + 1 - visible.length;
+  const first = Math.max(0, s.position - ROWS_BEFORE);
+  const last = session.model.live ? s.position : Math.min(s.entries - 1, s.position + ROWS_AFTER);
   const fragment = document.createDocumentFragment();
-  visible.forEach((item, i) => {
+  for (let index = first; index <= last; index++) {
+    const item = session.model.history[index];
     const row = document.createElement("tr");
     const [seq, route, msg, client, ids] = describe(item);
-    [seq, route, msg, client, ids, item.side, item.priceTicks ?? item.fillPriceTicks, item.quantity ?? item.fillQuantity ?? item.cancelledQuantity, item.leavesQuantity, item.resting].forEach((v) => cell(row, v));
-    if (item.type) row.className = "marker";
-    if (offset + i === s.position) row.className += " current";
-    row.addEventListener("click", () => { session.model.seek(offset + i); schedule(); });
+    [seq, route, msg, client, ids, item.side, item.priceTicks ?? item.fillPriceTicks, item.quantity ?? item.fillQuantity ?? item.cancelledQuantity, item.leavesQuantity, typeof item.resting === "number" ? item.resting : ""].forEach((v) => cell(row, v));
+    const classes = [];
+    if (item.type) classes.push("marker");
+    if (index === s.position) classes.push("current");
+    if (index > s.position) classes.push("future");
+    if (related.has(index) && index !== s.position) classes.push("related");
+    row.className = classes.join(" ");
+    row.setAttribute("data-index", index);
+    row.addEventListener("click", () => { session.model.seek(index); schedule(); });
     fragment.appendChild(row);
-  });
+  }
   rows.replaceChildren(fragment);
   const current = session.model.current();
   $("detail").textContent = current ? JSON.stringify(current, null, 2) : "Nothing yet.";
-  if (session.model.live && rows.lastElementChild) rows.lastElementChild.scrollIntoView({ block: "nearest" });
+  const currentRow = rows.querySelector("tr.current");
+  if (currentRow) currentRow.scrollIntoView({ block: "nearest" });
 }
 function schedule() { if (!pending) { pending = true; requestAnimationFrame(render); } }
+
+// Replaces the view with a stored recording, paused at `at` (default: start).
+// Loads into a fresh model that replaces the view only if it parses; this
+// also closes the live stream (ReplaySession.loadText). Throws on a bad file.
+function showRecording(text, at) {
+  session.loadText(text).seek(Number.isInteger(at) ? at : 0);
+  loadError = "";
+  render();
+}
+
+// Bundled recordings are scripts (viewer/recordings/NAME.js) so they load from
+// file:// without fetch. The name is restricted to keep the path local.
+function loadBundled(name, at) {
+  const fail = (why) => { loadError = "Cannot load bundled recording " + name + ": " + why; render(); };
+  if (!/^[a-z0-9_]+$/.test(name)) return fail("invalid name");
+  const ready = () => {
+    const text = window.HFT_RECORDINGS && window.HFT_RECORDINGS[name];
+    if (typeof text !== "string") return fail("not found");
+    try { showRecording(text, at); } catch (error) { fail(error.message); }
+  };
+  if (window.HFT_RECORDINGS && window.HFT_RECORDINGS[name]) return ready();
+  const script = document.createElement("script");
+  script.src = "recordings/" + name + ".js";
+  script.onload = ready;
+  script.onerror = () => fail("recordings/" + name + ".js is not available here; open viewer/index.html from disk");
+  document.head.appendChild(script);
+}
 
 $("pause").onclick = () => { session.model.pause(); schedule(); };
 $("live").onclick = () => { session.model.goLive(); schedule(); };
 $("back").onclick = () => { session.model.step(-1); schedule(); };
-$("forward").onclick = () => { session.model.step(1); if (session.model.cursor >= session.model.history.length - 1) session.model.goLive(); schedule(); };
+$("forward").onclick = () => { session.model.step(1); if (session.model.connection !== "offline" && session.model.cursor >= session.model.history.length - 1) session.model.goLive(); schedule(); };
 $("scrub").oninput = (event) => { session.model.seek(Number(event.target.value)); schedule(); };
+$("demo").onclick = () => loadBundled("partial_fill_then_cancel", 0);
 $("file").onchange = async (event) => {
   const file = event.target.files[0];
   if (!file) return;
   try {
-    // A fresh model per file, committed only if it parses; this also leaves
-    // live viewing (the stream is closed), so playback is not mixed with it.
-    session.loadText(await file.text());
+    showRecording(await file.text(), 0);
   } catch (error) {
     alert("Cannot load " + file.name + ": " + error.message + ". The current view is unchanged.");
   }
@@ -138,7 +338,12 @@ $("save").onclick = () => {
 };
 
 // Live only when served by scripts/replay_live.py; from file:// it is offline.
-if (location.protocol === "http:" || location.protocol === "https:") {
+// ?demo=NAME[&at=N] opens a bundled recording instead (presentation and the
+// browser check, tests/replay_browser_check.py).
+const params = new URLSearchParams(location.search);
+if (params.has("demo")) {
+  loadBundled(params.get("demo"), params.has("at") ? Number.parseInt(params.get("at"), 10) : 0);
+} else if (location.protocol === "http:" || location.protocol === "https:") {
   const source = new EventSource("events"); // reconnects with Last-Event-ID
   session.attach(source);
   // Ignore anything from a stream the session has closed (offline playback).
@@ -151,7 +356,7 @@ if (location.protocol === "http:" || location.protocol === "https:") {
     schedule();
   };
 }
-schedule();
+render();
 </script>
 </body>
 </html>

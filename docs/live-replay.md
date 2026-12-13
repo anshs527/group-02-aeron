@@ -8,8 +8,9 @@ The prerequisite replay issues (#64 trace format, #65 capture, #66–#69 viewer,
 #70 packaged demo) were not merged when this was implemented. So the line format
 below is **provisional**. It reuses the acceptance-fixture vocabulary
 (`tests/fixtures/acceptance/README.md`) so that it can be aligned with #64 when
-that lands. The viewer is a minimal one that only supports live viewing; the
-order book, animation and timeline views belong to #66–#69.
+that lands. The packaged demo (#70, [replay-demo.md](replay-demo.md)) adds
+minimal order-flow, book, trade and order-lifecycle panels to the same viewer,
+plus a verified bundled recording; the full #66–#69 views remain open.
 
 ## Pieces
 

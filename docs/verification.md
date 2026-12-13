@@ -1280,3 +1280,89 @@ mutations were caught in each of 3 repeats.
 Not covered: rendering and interaction in a real browser; Ubuntu 24.04 x86-64;
 the cost of the tap when enabled, which was not measured. No commits, pushes,
 package installs or provisioned resources.
+
+## Exchange replay demo, issue #70 — 2026-12-12
+
+Implemented on top of the #72 branch (`keshav-issue-72-live-replay`, PR #75).
+It was rebased onto the PR #75 review fixes (`8ecdb83`). The flow and checks
+are in [replay-demo.md](replay-demo.md). The prerequisites (#64–#69) were
+still open, so the format is provisional (`0-provisional`), and the diagram,
+book and timeline are minimal versions of the #67–#69 views.
+
+Bundled recording `viewer/recordings/partial_fill_then_cancel.jsonl`:
+
+- **Capture:** captured 2026-12-13T01:28:01Z by
+  `scripts/event_tap.sh build/release capture viewer/recordings/partial_fill_then_cancel.jsonl`
+  in Docker `ubuntu:24.04` (Linux aarch64, GCC 13.3.0, CMake 3.31.6,
+  Python 3.12.3).
+- **Source:** a `git clone` checked out at `8ecdb83`, with the #70 files copied
+  in. The header lists those changed paths, and none is under `cpp/` or
+  `schemas/`.
+- **Build:** the clone's release build directory was first configured and built
+  from scratch at `5caae33`, with all pinned dependencies fetched fresh. It was
+  rebuilt incrementally at `8ecdb83` for this capture.
+- **Format:** records carry the writer `epoch` (added in `8ecdb83`). The first
+  bundle, captured at `5caae33`, had no `epoch` on records. `compare` ignores
+  `epoch`, and `verify` checks that it matches the run.
+- **Logs:** `EXCHANGE STOP commands=3 events=5 resting=0`,
+  `EXCHANGE BOOK OK steps=3` and `TRADER OK commands=3 events=5`.
+- **Packaging result:** 3 commands and 5 replies (2 OrderAccepted, 2
+  OrderExecuted, 1 OrderCancelled), in fixture order, with resting counts
+  1, 1, 0. Trade 1 has two reports, maker and taker, each 4 @ 100. The
+  checkpoints are Sell 10@100, then Sell 6@100, then empty. There were no gaps,
+  and the writer closed.
+
+| Check | Result |
+| --- | --- |
+| Clean clone at `5caae33`: `cmake --preset release`, `cmake --build --preset release` | exit 0 |
+| Clone at `8ecdb83` + #70 files: `bash scripts/event_tap.sh build/release capture` (the documented check, after the recapture) | `REPLAY VERIFIED …`, `REPLAY SAME lines=13`, `EVENT TAP OK scenario=capture`; `git status` unchanged by the check |
+| `python3 -I scripts/replay_package.py verify … --js …` (macOS host, no build or exchange) | `REPLAY VERIFIED partial_fill_then_cancel commands=3 replies=5 trade 1 4@100; book Sell 10@100 -> Sell 6@100 -> empty` |
+| `python3 -I tests/replay_package_test.py` (host) | 7/7 passed |
+| `node tests/replay_viewer_test.js` (host, Node 24.18.1) | 18/18 passed (10 from #72 and its review fixes, 8 new) |
+| `python3 -I tests/replay_browser_check.py` (host, Google Chrome 158.0.8127.108 headless, `file://`) | `BROWSER CHECK OK positions=13 messages=8 trade=1:4@100:2 book Sell:100:10 -> Sell:100:6 -> empty` |
+
+After the rebase onto `8ecdb83` and the recapture:
+- `format.sh --check` passed.
+- `ctest -L replay` passed 7/7 in debug, release and asan: `event_tap`,
+  `replay_live_relay`, `replay_recording`, and `event_tap_{acceptance,stalled-reader,live-relay,capture}`.
+- The full matrix below was not rerun; it is from before the rebase.
+
+Full matrix in the same container (`/ci/check.sh`, synced working tree):
+
+| Preset | Format | Unit | Integration |
+| --- | --- | --- | --- |
+| debug | exit 0 | 17/17 | 45/45 |
+| release | exit 0 | 17/17 | 45/45 |
+| asan | exit 0 | 16/17 | 44/45 |
+
+`replay_recording` and `event_tap_capture` passed in all three presets. The two
+ASan failures are the known container-only ones recorded for #72; this change
+doesn't touch either:
+- `market_data_consumer` timed out at 60 s.
+- `local_workload_overload` failed with `response.all percentiles not ordered:
+  none none none none`, because every measured reply timed out under ASan.
+
+The container has no Node.js or browser, so `replay_viewer_model` and
+`replay_browser` were not registered there. They ran on the host (above).
+
+Mutations, each restored afterwards, were all caught (20/20):
+- 6 in the view model, caught by the Node test. The one that removed grouping by
+  `tradeId` survived at first, and a two-trade test was added for it.
+- 5 in the page, caught by the browser check: book one entry behind, diagram
+  one entry ahead, `at=` ignored, unsafe demo names allowed, lifecycle missing.
+- 9 in the packager, caught by `replay_package_test.py`: gaps accepted,
+  checkpoint position unchecked, header claims unchecked, trader log unchecked,
+  an exited run accepted, integer types unchecked, a stale `.js` accepted,
+  checkpoints placed before the reply, fixture hash unchecked.
+
+Not covered:
+- Interactive use (clicking, the slider and the dot animation) was only seen in
+  a headless screenshot. The browser check reads the DOM rendered for each
+  `?at=` position.
+- Firefox and Safari were not tried.
+- Ubuntu 24.04 x86-64 was not tried.
+- The final demonstration documentation (#36) does not exist yet. The workflow
+  is linked from `README.md` and `live-replay.md`, and #36 should link
+  `replay-demo.md`.
+
+No commits, pushes, package installs or provisioned resources.
