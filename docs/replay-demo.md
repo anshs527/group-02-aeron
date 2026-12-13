@@ -34,11 +34,58 @@ Or open this URL directly:
 file:///<checkout>/viewer/index.html?demo=partial_fill_then_cancel
 ```
 
-Use **Step ▶** / **◀ Step**, the slider, or click a timeline row. Add
-`&at=N` (0-based) to the URL to open at a given position, or
-`&at=N,M,…` to seek through several positions in order within the one loaded
-page (for example `&at=12,6` ends at 6 after visiting the end). The view is paused
-at the start; nothing plays by itself.
+The view opens paused at the start. Use the playback bar (below), the slider,
+or click a timeline row. Add `&at=N` (0-based) to the URL to open at a given
+position, or `&at=N,M,…` to seek through several positions in order within the
+one loaded page (for example `&at=12,6` ends at 6 after visiting the end). Add
+`&play=1` to start playing from there, and `&speed=X` (0.25, 0.5, 1, 2, 4 or 8)
+to set the speed.
+
+**Load synthetic example** (or `?demo=synthetic_partial_fill_then_cancel`) opens
+the synthetic development fixture from issue #64. Its banner says **SYNTHETIC
+trace**: it is hand-written, not a recording.
+
+### Playback (issue #66)
+
+| Control | Key | Does |
+| --- | --- | --- |
+| **Restart** | <kbd>Home</kbd> | Back to the first entry. Keeps playing if it was. |
+| **◀ Step** / **Step ▶** | <kbd>←</kbd> / <kbd>→</kbd> | One entry back or forward. Always pauses. |
+| **Play** / **Pause** | <kbd>Space</kbd> | Plays from the position, one entry per second at 1×. At the end it stops. Play at the end starts again from the beginning. On a live stream, Pause freezes the view and Play replays the buffer, then returns to live; at the newest entry, Play just returns to live. |
+| **Speed** | | 0.25× to 8×. Changing it keeps the progress toward the next entry. |
+| Slider, timeline row, diagram dot | <kbd>End</kbd> jumps to the end | Jumps to that entry. Keeps playing if it was. |
+
+**One shared position.** Every panel reads the same playback position: the
+diagram, timeline, book, trades, selected entry and lifecycle. So pausing,
+restarting, stepping or seeking in either direction always shows exactly the
+state of opening that position directly. Events recorded at the same time are
+still separate entries, in file order. Seeking backward recomputes everything
+from the recording, and carries nothing over from where you were.
+
+**Playback time is not recorded time.** Playback runs on the viewer's own
+clock: each entry takes one step, whatever its `timeNs`. The recorded time is
+shown beside the position as `recorded +X µs (clock)`, the offset from the
+run's first event on the **same clock**. It is never compared across clocks or
+runs, and it never paces or reorders playback (docs/replay-format.md section 6).
+Capture timestamps exceed 2^53, so a browser holds their offsets only to within
+256 ns; the viewer marks those offsets with `≈`.
+
+`viewer/replay_playback.js` keeps the controller free of timers. The page
+feeds it measured elapsed time, in integer microseconds, so the same elapsed
+time always reaches the same entry, however it is split into ticks.
+
+**Opening a file.** Every file is checked against the replay trace contract
+(`viewer/replay_contract.js`, docs/replay-format.md) before it replaces the
+view:
+- A file whose first line is a header is checked as a trace.
+- A file without one is checked as a stream. A relay `--record` file has no
+  header.
+
+A file that fails stays out of the view. The page shows the first problem, with
+its line, its code and what to do, and the previous replay stays on screen. For
+example, a provisional 0.1 recording says to re-export it with
+`scripts/replay_package.py`. A stored file is shown whole: the live view's
+5,000-entry history cap does not trim it.
 
 | Panel | Shows |
 | --- | --- |
@@ -211,11 +258,12 @@ It also checks that an unsafe `demo` name is refused.
 | Test | Label | What it shows |
 | --- | --- | --- |
 | `replay_contract` | unit;replay | Issue #64. The producer's validator (`scripts/replay_contract.py`) on the shared conformance cases (`tests/fixtures/replay/conformance.json`): the expected code and line for each, every error code exercised. The synthetic fixture is labelled and valid, and the bundled capture satisfies the contract. `derive()` reproduces the header facts and still rejects other problems. The synthetic fixtures are fresh output of `make_synthetic.py`; replace and reject correlation and finer hops come out as specified. The command line reports OK, INVALID or usage. |
+| `replay_playback` | unit;replay | Issue #66; registered only when Node.js is found. One entry per step at each speed. The same elapsed time reaches the same position however it is split into ticks (down to 0.4 ms ticks). Pause, resume, end, play-at-end, restart, scrub, step and clamping. Speed changes keep the progress toward the next entry. Every path to every position (direct, played, stepped back, restarted and scrubbed) gives identical views, including the same-time execution reports. Playback ignores recorded timing, and recorded offsets stay within one clock domain. On a live stream, Play at the edge does nothing, and playback of the buffer returns to live. Invalid files are refused with their code, line and hint, leaving the view unchanged. Headerless streams load, and stored files are not trimmed. Every synthetic fixture loads whole, including two observers' own seq numbers. |
 | `replay_contract_viewer` | unit;replay | Issue #64; registered only when Node.js is found. The viewer's validator (`viewer/replay_contract.js`) on the same cases, with the same codes and lines. It leaves parsed lines unchanged, and its messages name the line, field and code. |
 | `replay_recording` | unit;replay | The bundled recording passes `verify`, as a version 1 trace,, and it names a 40-hex commit. Missing reports, gaps, a disagreeing fill, an `exited` end, wrong resting counts, string numbers, moved or altered checkpoints, edited header claims, unobserved connections, altered correlation, a synthetic trace, a changed fixture and a stale `.js` are rejected. Re-packaging the bundled run's capture reproduces it exactly. Packaging refuses logs that disagree with the capture. `compare` ignores timing but not content. |
 | `replay_viewer_model` | unit;replay | Registered only when Node.js is found. On the bundled recording: diagram flow order; book 10, 6, empty, using checkpoints only; the events a checkpoint doesn't reflect yet, and its orders; levels best price first and orders in priority order; one trade per pair of reports, with maker and taker; a repeated report counted once; seeking backward from the end restores each book and last trade, and matches a fresh model at every position; the paired trade 4@100 and the "1 of 2" state; the same views after seeking backward or forward as after stepping; the maker order's lifecycle; client-scoped IDs; runs that don't mix. |
 | `event_tap_capture` | integration;replay | A fresh real run is captured, packaged and verified, and it matches the bundled recording. |
-| `replay_browser` | integration;replay | Registered only when Chrome or Chromium is found; exit 77 counts as skipped. Runs the browser check above. It also checks, at every position: the trades list, the book's orders and the events not yet reflected. Six seek paths within one page (for example end → 6 and 0 → end → 8 → 4) must end in exactly the view of opening that position directly. |
+| `replay_browser` | integration;replay | Registered only when Chrome or Chromium is found; exit 77 counts as skipped. Runs the browser check above. It also checks, at every position: the trades list, the book's orders and the events not yet reflected. Six seek paths within one page (for example end → 6 and 0 → end → 8 → 4) must end in exactly the view of opening that position directly. Playback (#66): under Chrome's virtual time, `play=1&speed=8` plays to the end and stops there, paused, in the end's view. At 1× the same time leaves playback running mid-recording. The synthetic demo is labelled SYNTHETIC and shows each entry's recorded offset (the two execution reports both +1.200 µs). An unsafe demo name is refused on the page. |
 
 ## Provenance and verification of the bundled recording
 

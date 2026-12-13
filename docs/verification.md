@@ -1547,3 +1547,69 @@ Not covered:
 Found but not changed: `scripts/event_tap.sh` is mode 100644 in git, so it
 must be run with `bash`, as CTest does. No new dependencies; no pushes or
 package installs.
+
+## Replay playback controls, issue #66 — 2026-12-13
+
+Implemented on the local branch `keshav-replay-viewer-issues`, on top of #64
+(`57e334a`). Not pushed.
+
+What it adds:
+- **Playback bar:** Restart, ◀ Step, Play/Pause, Step ▶, speed (0.25× to 8×),
+  scrubbing, keyboard shortcuts, and `?play=1&speed=X`.
+- **One shared position** that every panel reads.
+- **Controller** (`viewer/replay_playback.js`): plays one entry per step in
+  integer microseconds of viewer time. Recorded `timeNs` is displayed per clock
+  domain and never paces playback.
+- **Validated loading:** every opened file is checked against the #64 contract
+  first. The page shows the error's line, code and a hint, and keeps the
+  previous view.
+- **Fix:** the model now counts `seq` per observer. Before, a valid
+  two-observer trace silently lost events as "duplicates".
+
+**TypeScript.** The issue asks for a TypeScript viewer. No TypeScript compiler
+is installed, and adding one would be a new pinned dependency. Its output
+would also be generated code, which belongs in the build tree, and the #70
+demo must open from `file://` with no build. So the new module is plain
+JavaScript with JSDoc types under `// @ts-check`. It is checkable by
+`tsc --checkJs`, but **that check was not run**.
+
+Environment: as for #64 (macOS host with Node 24.18.1 and Chrome
+158.0.8127.108; Docker `ubuntu:24.04` aarch64 container).
+
+| Check | Result |
+| --- | --- |
+| `node tests/replay_playback_test.js` | 15/15 passed |
+| `node tests/replay_viewer_test.js` | 22/22 passed (two session tests now use contract-valid lines) |
+| `node tests/replay_contract_test.js`, `python3 -I tests/replay_contract_test.py` | 7/7, 10/10 passed; synthetic fixtures (and the new bundled synthetic `.js`) fresh |
+| `python3 -I tests/replay_live_test.py` | passed; the relay serves every script `index.html` loads |
+| `python3 -I tests/replay_package_test.py` | 11/11 passed |
+| `python3 -I tests/replay_browser_check.py` | `BROWSER CHECK OK … playback autoplay=end 1x=running synthetic=4` |
+| Container `ctest --test-dir build/release -L replay` | 8/8 passed (clean clone at `57e334a` plus the #66 files) |
+
+Mutations, each restored afterwards (18, all caught in the end):
+- in the controller:
+  - millisecond rounding;
+  - progress never consumed;
+  - the live-edge and catch-up rules;
+  - stepping that keeps playing;
+  - recorded offsets across clocks or runs;
+- in the session and model:
+  - trimming stored files;
+  - one seq counter for all observers;
+- in the page:
+  - the tick never rescheduled;
+  - elapsed time not reset;
+  - autoplay before the bundled script loads;
+  - the load-error banner always hidden or always shown.
+
+Three survived the first round, and tests now catch them: offsets across
+runs, per-observer duplicates, and banner visibility. A fourth was equivalent:
+first-line header sniffing changed nothing. That code was removed.
+
+Not covered:
+- interactive clicking and key presses (the browser check uses URL
+  parameters and virtual time);
+- Firefox and Safari;
+- `tsc`.
+
+No new dependencies; no pushes or package installs.

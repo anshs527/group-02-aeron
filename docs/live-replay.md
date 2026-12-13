@@ -121,8 +121,12 @@ build/debug/bin/event_tap_reader --tap /dev/shm/hft-tap/exchange.tap --follow --
 ### Viewer (`viewer/index.html`, `viewer/replay_view.js`)
 
 - Served by the relay, it follows the stream live. Pause, the step buttons and
-  the slider move through the buffered history (rewind and forward). **Return to
-  live** follows the stream again.
+  the slider move through the buffered history (rewind and forward). Play
+  replays the buffer from the position and returns to live when it catches up.
+  **Return to live** follows the stream again. The controls are described in
+  [replay-demo.md](replay-demo.md) ("Playback", issue #66).
+- Duplicate and break accounting is per observer, because each observer
+  numbers its own events (replay-format.md).
 - The browser's history is bounded (5000 entries). Trimming is counted and shown.
 - Warnings show and never hide: disconnected (with automatic retry),
   overwritten events (tap gaps), relay gaps, unexplained sequence breaks,
