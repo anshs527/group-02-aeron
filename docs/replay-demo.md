@@ -33,7 +33,9 @@ file:///<checkout>/viewer/index.html?demo=partial_fill_then_cancel
 ```
 
 Use **Step ▶** / **◀ Step**, the slider, or click a timeline row. Add
-`&at=N` (0-based) to the URL to open at a given position. The view is paused
+`&at=N` (0-based) to the URL to open at a given position, or
+`&at=N,M,…` to seek through several positions in order within the one loaded
+page (for example `&at=12,6` ends at 6 after visiting the end). The view is paused
 at the start; nothing plays by itself.
 
 | Panel | Shows |
@@ -41,8 +43,16 @@ at the start; nothing plays by itself.
 | Header line | The recording's scenario, capture time, commit and host, and what was verified when it was packaged. |
 | Order flow | Firm A, the exchange and Firm B. Only participants seen in the recording are drawn. The current message is an arrow with a moving dot: into the exchange for a command, out of it for a reply. |
 | Timeline | Every entry in order: commands, replies, book checks and tap status. The current row is highlighted. Rows in the selected order's lifecycle are bold, and later rows are dimmed. |
-| Book | The newest **confirmed** book at or before the current position: price levels with total quantity and order count. Between checkpoints it says how many later events aren't reflected yet. It never derives an intermediate book from the messages. |
-| Latest trade | The newest trade, built from its two execution reports grouped by `tradeId` (maker and taker). It shows "1 of 2" until both reports have arrived. |
+| Book (#68) | The newest **confirmed** book at or before the current position: the best ask and best bid nearest each other, each price level with its total quantity and its orders in priority order (order, leaves quantity, owner). Between checkpoints it shows the previous checkpoint and lists every later event it doesn't reflect yet, by `seq` and message. It never derives an intermediate book from the messages, and before the first checkpoint it says there is no confirmed book. |
+| Latest trade (#68) | The trade whose newest execution report is at or before the position. Its maker and taker come from the two reports grouped by `tradeId`. It shows "1 of 2" until both reports have arrived. |
+| Trades (#68) | Every trade in the run up to the position, one row per trade, not one per report. A report repeated exactly (same recipient, order and trade) is counted once and noted. |
+
+**Book evidence.** The recording's only book evidence is the checkpoints:
+the exchange's own book, confirmed after each fixture step. The tap records no
+market-data events, so the book changes only at checkpoints. Seeking to any
+position, backward or forward, recomputes the book and trades from the
+recording up to that position. Nothing is carried over from where you came
+from.
 | Selected entry / Order lifecycle | The raw line, and the order it belongs to. Following A's order gives NewOrder, OrderAccepted, OrderExecuted (Maker), CancelOrder, then OrderCancelled. Client order IDs are matched per client. |
 
 The bundled files are:
@@ -148,9 +158,9 @@ It also checks that an unsafe `demo` name is refused.
 | Test | Label | What it shows |
 | --- | --- | --- |
 | `replay_recording` | unit;replay | The bundled recording passes `verify`, and it names a 40-hex commit. Missing reports, gaps, a disagreeing fill, an `exited` end, wrong resting counts, string numbers, moved or altered checkpoints, edited header claims, a changed fixture and a stale `.js` are rejected. Re-packaging the bundled run's capture reproduces it exactly. Packaging refuses logs that disagree with the capture. `compare` ignores timing but not content. |
-| `replay_viewer_model` | unit;replay | Registered only when Node.js is found. On the bundled recording: diagram flow order; book 10, 6, empty, using checkpoints only; the paired trade 4@100 and the "1 of 2" state; the same views after seeking backward or forward as after stepping; the maker order's lifecycle; client-scoped IDs; runs that don't mix. |
+| `replay_viewer_model` | unit;replay | Registered only when Node.js is found. On the bundled recording: diagram flow order; book 10, 6, empty, using checkpoints only; the events a checkpoint doesn't reflect yet, and its orders; levels best price first and orders in priority order; one trade per pair of reports, with maker and taker; a repeated report counted once; seeking backward from the end restores each book and last trade, and matches a fresh model at every position; the paired trade 4@100 and the "1 of 2" state; the same views after seeking backward or forward as after stepping; the maker order's lifecycle; client-scoped IDs; runs that don't mix. |
 | `event_tap_capture` | integration;replay | A fresh real run is captured, packaged and verified, and it matches the bundled recording. |
-| `replay_browser` | integration;replay | Registered only when Chrome or Chromium is found; exit 77 counts as skipped. Runs the browser check above. |
+| `replay_browser` | integration;replay | Registered only when Chrome or Chromium is found; exit 77 counts as skipped. Runs the browser check above. It also checks, at every position: the trades list, the book's orders and the events not yet reflected. Six seek paths within one page (for example end → 6 and 0 → end → 8 → 4) must end in exactly the view of opening that position directly. |
 
 ## Provenance and verification of the bundled recording
 

@@ -44,7 +44,10 @@ class Page(html.parser.HTMLParser):
         super().__init__()
         self.flow = None
         self.book_step = None
+        self.book_pending = None
         self.levels = []
+        self.orders = []
+        self.trades = []
         self.empty = False
         self.trade = None
         self.current = None
@@ -63,8 +66,13 @@ class Page(html.parser.HTMLParser):
             self.flow = a.get("data-flow", "")
         elif a.get("id") == "book":
             self.book_step = int(a["data-step"]) if "data-step" in a else None
+            self.book_pending = a.get("data-pending")
         elif tag == "tr" and "data-level" in a:
             self.levels.append(a["data-level"])
+        elif tag == "tr" and "data-order" in a:
+            self.orders.append(a["data-order"])
+        elif tag == "tr" and "data-trade-row" in a:
+            self.trades.append(a["data-trade-row"])
         elif a.get("data-empty") == "true":
             self.empty = True
         elif a.get("id") == "trade":
@@ -127,13 +135,13 @@ def load_package_module():
 
 def expected_views(body, fixture):
     """Per position: (flow, book step, levels, trade, lifecycle) computed independently of the viewer."""
-    views, book_step, trade = [], None, None
+    views, book_step, trade, checkpoint_at = [], None, None, None
     reports = {}
     for index, item in enumerate(body):
         if item.get("type") == "status" and item["state"] == "open":
-            book_step, trade, reports = None, None, {}
+            book_step, trade, reports, checkpoint_at = None, None, {}, None
         if item.get("type") == "checkpoint":
-            book_step = item["step"]
+            book_step, checkpoint_at = item["step"], index
         if item.get("msg") == "OrderExecuted":
             reports.setdefault(item["tradeId"], []).append(item)
             trade = f"{item['tradeId']}:{item['fillQuantity']}@{item['fillPriceTicks']}:{len(reports[item['tradeId']])}"
@@ -149,7 +157,12 @@ def expected_views(body, fixture):
                 key = (order["side"], order["priceTicks"])
                 sums[key] = sums.get(key, 0) + order["leavesQuantity"]
             levels = sorted(f"{side}:{price}:{quantity}" for (side, price), quantity in sums.items())
-        views.append((flow, book_step, levels, trade))
+        pending = None if book_step is None else ",".join(
+            str(r["seq"]) for r in body[checkpoint_at + 1:index + 1] if "seq" in r)
+        orders = [] if book_step is None else sorted(
+            f"{o['orderId']}:{o['leavesQuantity']}" for o in fixture["steps"][book_step - 1]["resting"])
+        trades = [f"{tid}:{rs[0]['fillQuantity']}@{rs[0]['fillPriceTicks']}:{len(rs)}" for tid, rs in reports.items()]
+        views.append((flow, book_step, levels, trade, pending, orders, trades))
     return views
 
 
@@ -177,7 +190,7 @@ def main():
 
     seen_flows, failures = [], []
     with tempfile.TemporaryDirectory(prefix="hft-browser-check-") as profile:
-        for index, (flow, book_step, levels, trade) in enumerate(expected):
+        for index, (flow, book_step, levels, trade, pending, orders, trades) in enumerate(expected):
             page = render(browser, profile, f"demo=partial_fill_then_cancel&at={index}")
             where = f"position {index} ({body[index].get('msg') or body[index].get('type')})"
             item = body[index]
@@ -192,6 +205,9 @@ def main():
                 ("book levels", sorted(page.levels) == levels and page.empty == (book_step is not None and not levels),
                  (page.levels, page.empty)),
                 ("trade", page.trade == trade, page.trade),
+                ("trades list", page.trades == trades, page.trades),
+                ("book pending events", page.book_pending == pending, page.book_pending),
+                ("book orders", sorted(page.orders) == orders, page.orders),
                 ("warnings", page.warnings == ["Exchange closed the tap"], page.warnings),
             ]
             if index in maker:
@@ -204,6 +220,18 @@ def main():
                 seen_flows.append(":".join(flow.split(":")[:2]))
         if seen_flows != fixture_flows:
             failures.append(f"diagram sequence {seen_flows} differs from the fixture {fixture_flows}")
+        # Seeking within one loaded page, including backward, ends in the same
+        # book, trades and timeline as opening that position directly.
+        last = len(expected) - 1
+        paths = [[last, 6], [last, 3], [last, 0], [6, 2], [3, last, 5], [0, last, 8, 4]]
+        for path in paths:
+            page = render(browser, profile, "demo=partial_fill_then_cancel&at=" + ",".join(map(str, path)))
+            flow, book_step, levels, trade, pending, orders, trades = expected[path[-1]]
+            got = (page.current, page.flow, page.book_step, sorted(page.levels), page.trade, page.book_pending,
+                   sorted(page.orders), page.trades)
+            want = (path[-1], flow, book_step, levels, trade, pending, orders, trades)
+            if got != want:
+                failures.append(f"seek path {path}: got {got!r}, expected {want!r}")
         bad = render(browser, profile, "demo=..%2Fsecret")
         if "invalid name" not in bad.recording:
             failures.append(f"an unsafe demo name was not refused: {bad.recording!r}")
@@ -212,7 +240,7 @@ def main():
         sys.exit(1)
     version = subprocess.run([browser, "--version"], capture_output=True, text=True).stdout.strip()
     books = " -> ".join(",".join(v[2]) or "empty" for i, v in enumerate(expected) if body[i].get("type") == "checkpoint")
-    print(f"BROWSER CHECK OK positions={len(expected)} messages={len(seen_flows)} trade={expected[-1][3]} "
+    print(f"BROWSER CHECK OK positions={len(expected)} seek_paths={len(paths)} messages={len(seen_flows)} trade={expected[-1][3]} "
           f"book {books}; browser {version}")
 
 
