@@ -171,11 +171,22 @@
     // "open" status), because order and trade IDs restart with each run.
 
     runStart(index) {
-      for (let i = index; i >= 0; i--) {
-        const item = this.history[i];
-        if (item && item.type === "status" && item.state === "open") return i;
+      // One pass per history change, shared by every lookup until the next
+      // change: the timeline asks for each visible row on every redraw.
+      const stamp = this.history.length + ":" + this.trimmed;
+      if (!this.runStarts || this.runStarts.stamp !== stamp) {
+        const starts = new Array(this.history.length);
+        let start = 0;
+        let epoch;
+        this.history.forEach((item, i) => {
+          if ((item.type === "status" && item.state === "open") ||
+            (item.epoch !== undefined && epoch !== undefined && item.epoch !== epoch)) start = i;
+          if (item.epoch !== undefined) epoch = item.epoch;
+          starts[i] = start;
+        });
+        this.runStarts = { stamp, starts };
       }
-      return 0;
+      return index >= 0 && index < this.history.length ? this.runStarts.starts[index] : 0;
     }
 
     at(index) {
@@ -199,7 +210,7 @@
       // Whole run, not just up to the position, so the diagram does not jump.
       for (let i = start; i < this.history.length; i++) {
         const item = this.history[i];
-        if (i > start && item.type === "status" && item.state === "open") break;
+        if (this.runStart(i) !== start) break;
         note(item.from);
         note(item.to);
       }
@@ -314,48 +325,86 @@
     }
 
     // History indices in the selected order's lifecycle: its command, replies,
-    // fills and cancel. Client order IDs are client-scoped, so keys carry the
-    // clientId; exchange orderIds are global within a run. Searches the whole
-    // run so a presenter can see where the order goes next.
+    // fills, and the cancels and replaces aimed at it (with their rejects),
+    // following the contract's linking (docs/replay-format.md section 8).
+    // Searches the whole run so a presenter can see where the order goes next.
     related(index) {
       const at = this.at(index);
       const selected = this.history[at];
       if (!selected || selected.type) return [];
-      const start = this.runStart(at);
-      let stop = this.history.length;
-      for (let i = start + 1; i < this.history.length; i++) {
+      const { lives } = this.lifecycles(at);
+      const life = lives.get(at);
+      const members = [];
+      for (const [i, other] of lives) if (other === life) members.push(i);
+      return members.sort((a, b) => a - b);
+    }
+
+    // Lifecycles of the run holding `index`: {lives: Map(history index ->
+    // lifecycle id)}. Assigned in order, per observer, because client order
+    // IDs are client-scoped and may be reused after a reject:
+    // - a NewOrder starts a new lifecycle for (clientId, clientOrderId);
+    // - a cancel or replace joins its target (origClientOrderId), and its own
+    //   ID then names that lifecycle too;
+    // - replies join by orderId, else by the client order ID they name;
+    // - an InvalidCommand has no IDs and stands alone.
+    // Observers see the same messages, so lifecycles sharing an exchange
+    // orderId (unique within a run) are one order.
+    lifecycles(index) {
+      const stamp = this.history.length + ":" + this.trimmed;
+      if (!this.lifeCache || this.lifeCache.stamp !== stamp) this.lifeCache = { stamp, runs: new Map() };
+      const start = this.runStart(index);
+      if (this.lifeCache.runs.has(start)) return this.lifeCache.runs.get(start);
+      const parent = [];
+      const find = (x) => (parent[x] === x ? x : (parent[x] = find(parent[x])));
+      const union = (a, b) => { parent[find(a)] = find(b); };
+      const fresh = () => { parent.push(parent.length); return parent.length - 1; };
+      const perObserver = new Map(); // observer -> {keys: Map("c:k" -> life), orders: Map(orderId -> life)}
+      const byOrder = new Map(); // orderId -> life, across observers
+      const lives = new Map();
+      for (let i = start; i < this.history.length; i++) {
         const item = this.history[i];
-        if (item.type === "status" && item.state === "open") {
-          stop = i;
-          break;
+        if (this.runStart(i) !== start) break;
+        if (item.type || typeof item.msg !== "string") continue;
+        const observer = item.observer === undefined ? "" : String(item.observer);
+        if (!perObserver.has(observer)) perObserver.set(observer, { keys: new Map(), orders: new Map() });
+        const { keys, orders } = perObserver.get(observer);
+        const key = (id) => (id === undefined ? undefined : item.clientId + ":" + id);
+        const known = (id) => (id === undefined ? undefined : keys.get(key(id)));
+        let life;
+        switch (item.msg) {
+          case "NewOrder":
+            life = fresh();
+            break;
+          case "CancelOrder":
+          case "ReplaceOrder":
+            life = known(item.origClientOrderId);
+            if (life === undefined) life = fresh(); // a target never seen: its own lifecycle
+            break;
+          case "InvalidCommand":
+            life = fresh();
+            break;
+          default: // replies
+            life = item.orderId !== undefined ? orders.get(item.orderId) : undefined;
+            for (const id of [item.clientOrderId, item.cancelClientOrderId, item.replaceClientOrderId, item.origClientOrderId]) {
+              if (life === undefined) life = known(id);
+            }
+            if (life === undefined) life = fresh();
         }
+        // Its client order ID now names its lifecycle: a cancel's or replace's
+        // own ID too, so the reject of that request finds it. (Replies naming
+        // cancelClientOrderId or replaceClientOrderId always carry an orderId.)
+        if (item.clientOrderId !== undefined) keys.set(key(item.clientOrderId), life);
+        if (item.orderId !== undefined) {
+          orders.set(item.orderId, life);
+          if (byOrder.has(item.orderId)) union(life, byOrder.get(item.orderId));
+          else byOrder.set(item.orderId, life);
+        }
+        lives.set(i, life);
       }
-      const keysOf = (item) => {
-        if (item.type) return [];
-        const client = item.clientId;
-        const keys = [];
-        for (const field of ["clientOrderId", "origClientOrderId", "cancelClientOrderId", "replaceClientOrderId"]) {
-          if (item[field] !== undefined) keys.push("c" + client + ":" + item[field]);
-        }
-        if (item.orderId !== undefined) keys.push("o" + item.orderId);
-        return keys;
-      };
-      const linked = new Set(keysOf(selected));
-      const members = new Set([at]);
-      let grew = true;
-      while (grew) {
-        grew = false;
-        for (let i = start; i < stop; i++) {
-          if (members.has(i)) continue;
-          const keys = keysOf(this.history[i]);
-          if (keys.some((key) => linked.has(key))) {
-            members.add(i);
-            keys.forEach((key) => linked.add(key));
-            grew = true;
-          }
-        }
-      }
-      return [...members].sort((a, b) => a - b);
+      for (const [i, life] of lives) lives.set(i, find(life));
+      const result = { lives };
+      this.lifeCache.runs.set(start, result);
+      return result;
     }
 
     // Problems a viewer must show rather than hide.

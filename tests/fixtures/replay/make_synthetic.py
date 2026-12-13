@@ -21,7 +21,7 @@ from replay_package import js_wrapper  # noqa: E402
 
 VIEWER_RECORDINGS = os.path.join(HERE, "..", "..", "..", "viewer", "recordings")
 # Also bundled with the viewer (demo buttons).
-BUNDLED = ["synthetic_partial_fill_then_cancel", "synthetic_gateway_hops"]
+BUNDLED = ["synthetic_partial_fill_then_cancel", "synthetic_gateway_hops", "synthetic_replace_and_rejects"]
 
 EPOCH = 1
 FIRMS = [{"id": "client-1", "kind": "client", "route": 1, "clientId": 1, "name": "Firm A"},

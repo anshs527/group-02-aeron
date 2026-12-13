@@ -1676,3 +1676,67 @@ Not covered:
 - a recorded trace with finer hops, because no producer emits one yet.
 
 No new dependencies; no pushes or package installs.
+
+## Replay event timeline and inspector, issue #69 — 2026-12-13
+
+Implemented on the local branch `keshav-replay-viewer-issues`, on top of #67
+(`24b9d7c`). Not pushed.
+
+What it adds:
+- **`viewer/replay_inspect.js`** (`// @ts-check`). `inspect(model, index)`
+  returns:
+  - the entry's available fields, with client order IDs always named with
+    their client;
+  - source and destination, by the diagram's hop rule;
+  - recorded time, marked `≈` above 2^53;
+  - links: the lifecycle, and the other report of a fill's trade.
+
+  Missing optional fields are left out. Gaps, statuses and checkpoints are
+  described too.
+- **Lifecycles (`ReplayModel.related` / `lifecycles`).** These are assigned in
+  order, per observer, by the contract's linking, and merged across observers
+  by `orderId`. They never cross runs and are cached per history state.
+  - **Fix:** the old transitive matching merged an order whose client order ID
+    was reused after a reject into the earlier, rejected order.
+  - For every order in the bundled and synthetic traces, the lifecycle equals
+    the header's `correlation.orders[].seqs`.
+- **Page.** A timeline row, a diagram dot, a lifecycle entry and a linked
+  entry all select through one `chooseEvent` (pause, seek, select). The
+  selected row is outlined. The timeline shows recorded offsets and scrolls
+  horizontally. The inspector panel shows fields, lifecycle, Linked and the
+  raw line.
+- **Other changes:**
+  - `runStart` is memoised: one pass per history change, instead of a
+    backward scan per row. 20 redraws of 200 rows over a full 5,000-entry
+    buffer take about 4 ms in Node.
+  - `synthetic_replace_and_rejects` is bundled (`?demo=`).
+  - The relay serves `/replay_inspect.js`.
+  - Test hooks: `click=row:N`, `click=life:N` and `click=link:N`.
+
+| Check | Result |
+| --- | --- |
+| `node tests/replay_inspect_test.js` | 15/15 passed |
+| `node tests/replay_flow_test.js`, `replay_viewer_test.js`, `replay_playback_test.js`, `replay_contract_test.js` | 14/14, 22/22, 15/15, 7/7 passed |
+| `python3 -I tests/replay_contract_test.py`, `replay_package_test.py`, `replay_live_test.py` | OK, OK, OK |
+| `python3 tests/fixtures/replay/make_synthetic.py --check` | exit 0 |
+| `python3 -I tests/replay_browser_check.py` | `BROWSER CHECK OK … inspector row=dot×8 maker-steps=5 rejects=23; browser Google Chrome 158.0.8127.108` |
+| Container `ctest --test-dir build/release -L replay` | 8/8 passed (clean checkout of the #69 commit). `replay_inspect` is Node-only, so it is not registered there. |
+
+Mutations, each restored afterwards (20). All but three were caught in the
+first round:
+- **Client scope in lifecycle keys:** a test now has a later cancel by the
+  other client.
+- **Run boundaries:** a two-run test was added.
+- **Registering cancel and replace request IDs:** this was redundant, because
+  those replies always carry `orderId`, so the code was simplified.
+
+**Harness finding.** A headless `--dump-dom` page may not run
+`requestAnimationFrame`, so a click hook now redraws synchronously. Real
+browsers run animation frames, so the page itself is unaffected.
+
+Not covered:
+- real pointer and keyboard input (the checks dispatch events);
+- Firefox and Safari;
+- `tsc`.
+
+No new dependencies; no pushes or package installs.
