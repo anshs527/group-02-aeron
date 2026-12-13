@@ -71,6 +71,49 @@ trace**: it is hand-written, not a recording.
   "Selected entry" then says "(selected in the order flow)". The selection
   ends when playback moves off that event.
 
+### Timeline and inspector (issue #69)
+
+- **The timeline** lists every entry in order, with its recorded offset. It
+  follows playback: the current row is highlighted and later rows are dimmed.
+- **Selecting an event.** A row, a diagram dot, and an entry in the inspector's
+  lifecycle or Linked list all select an event the same way: playback pauses
+  on that event and it becomes the shared selection. So clicking an event's
+  row and clicking its dot give the same selection and the same inspector.
+  "Selected entry" says where the selection came from.
+- **The inspector** (`viewer/replay_inspect.js`) shows what the entry
+  carries:
+  - the message;
+  - source and destination, by the same rule as the diagram;
+  - sequence, observer and epoch;
+  - client and client order IDs, always with their client, for example
+    `Firm A #101`, because IDs are client-scoped;
+  - exchange order and trade;
+  - side, price, the quantities, and recorded time.
+
+  A field the message doesn't carry is left out (an `InvalidCommand` has no
+  IDs), never shown as blank. A capture `timeNs` above 2^53 is marked `≈`,
+  because the browser rounds it. Gaps, statuses and checkpoints are described
+  too. The raw line is under **Raw line**.
+- **Order lifecycle** follows the contract's linking (docs/replay-format.md
+  section 8), in order and per observer:
+  - a `NewOrder` starts an order, so an ID reused after a reject is a new
+    order;
+  - a cancel or replace joins the order it targets, and its reject joins it
+    too;
+  - replies join by exchange order ID;
+  - two observers' copies of one order are one lifecycle;
+  - lifecycles never cross runs.
+
+  For every order in the bundled and synthetic traces, the lifecycle equals
+  the header's contract-checked `correlation.orders[].seqs`. **Linked** offers
+  the other side of a fill's trade.
+
+**Following the maker order.** Open the bundled demo at Firm A's
+OrderAccepted, then click each lifecycle entry in turn: NewOrder,
+OrderAccepted, OrderExecuted (Maker), CancelOrder, OrderCancelled. From the
+fill, **Linked** goes to Firm B's taker report. `?demo=synthetic_replace_and_rejects`
+shows replaces, rejects and an undecodable command.
+
 ### Playback (issue #66)
 
 | Control | Key | Does |
@@ -79,8 +122,8 @@ trace**: it is hand-written, not a recording.
 | **◀ Step** / **Step ▶** | <kbd>←</kbd> / <kbd>→</kbd> | One entry back or forward. Always pauses. |
 | **Play** / **Pause** | <kbd>Space</kbd> | Plays from the position, one entry per second at 1×. At the end it stops. Play at the end starts again from the beginning. On a live stream, Pause freezes the view and Play replays the buffer, then returns to live; at the newest entry, Play just returns to live. |
 | **Speed** | | 0.25× to 8×. Changing it keeps the progress toward the next entry. |
-| Slider, timeline row | <kbd>End</kbd> jumps to the end | Jumps to that entry. Keeps playing if it was. |
-| Diagram dot (#67) | <kbd>Tab</kbd> to it, <kbd>Enter</kbd> | Pauses there and selects that event (see Order flow below). |
+| Slider | <kbd>End</kbd> jumps to the end | Jumps to that entry. Keeps playing if it was. |
+| Diagram dot (#67), timeline row, lifecycle or linked entry (#69) | <kbd>Tab</kbd> to it, <kbd>Enter</kbd> | Pauses there and selects that event (see Order flow, and Timeline and inspector, below). |
 
 **One shared position.** Every panel reads the same playback position: the
 diagram, timeline, book, trades, selected entry and lifecycle. So pausing,
@@ -118,7 +161,7 @@ example, a provisional 0.1 recording says to re-export it with
 | --- | --- |
 | Header line | The recording's scenario, capture time, commit and host, and what was verified when it was packaged. |
 | Order flow (#67) | The participants and directed paths the trace **observed** (see Order flow below). The current message is a dot crossing its path. |
-| Timeline | Every entry in order: commands, replies, book checks and tap status. The current row is highlighted. Rows in the selected order's lifecycle are bold, and later rows are dimmed. |
+| Timeline | Every entry in order, with its recorded offset: commands, replies, book checks and tap status. The current row is highlighted, and a selected one outlined. Rows in the selected order's lifecycle are bold, and later rows are dimmed. |
 | Book (#68) | The newest **confirmed** book at or before the current position: the best ask and best bid nearest each other, each price level with its total quantity and its orders in priority order (order, leaves quantity, owner). Between checkpoints it shows the previous checkpoint and lists every later event it doesn't reflect yet, by `seq` and message. It never derives an intermediate book from the messages, and before the first checkpoint it says there is no confirmed book. |
 | Latest trade (#68) | The trade whose newest execution report is at or before the position. Its maker and taker come from the two reports grouped by `tradeId`. It shows "1 of 2" until both reports have arrived. |
 | Trades (#68) | Every trade in the run up to the position, one row per trade, not one per report. A report repeated exactly (same recipient, order and trade) is counted once and noted. |
@@ -129,7 +172,7 @@ market-data events, so the book changes only at checkpoints. Seeking to any
 position, backward or forward, recomputes the book and trades from the
 recording up to that position. Nothing is carried over from where you came
 from.
-| Selected entry / Order lifecycle | The raw line, and the order it belongs to. Following A's order gives NewOrder, OrderAccepted, OrderExecuted (Maker), CancelOrder, then OrderCancelled. Client order IDs are matched per client. |
+| Selected entry (#69) | The inspector: the entry's fields, its order's lifecycle, linked entries and the raw line (see Timeline and inspector above). Following A's order gives NewOrder, OrderAccepted, OrderExecuted (Maker), CancelOrder, then OrderCancelled. |
 
 The bundled files are:
 
@@ -286,12 +329,13 @@ It also checks that an unsafe `demo` name is refused.
 | --- | --- | --- |
 | `replay_contract` | unit;replay | Issue #64. The producer's validator (`scripts/replay_contract.py`) on the shared conformance cases (`tests/fixtures/replay/conformance.json`): the expected code and line for each, every error code exercised. The synthetic fixture is labelled and valid, and the bundled capture satisfies the contract. `derive()` reproduces the header facts and still rejects other problems. The synthetic fixtures are fresh output of `make_synthetic.py`; replace and reject correlation and finer hops come out as specified. The command line reports OK, INVALID or usage. |
 | `replay_flow` | unit;replay | Issue #67; registered only when Node.js is found. A trace without finer hops draws Firm A, Firm B and one exchange. Edges are the header's observed connections with their counts, and a headerless stream derives the same edges. Gateway and matching engine are drawn, inside the exchange, only when observed. Every event's dot lies on a graph edge, with its kind and direction, and follows the event's own hop. Opposite directions get separate lanes, and lines end outside the boxes. The dot follows play, pause, step and seek. Selection exposes the event, and is dropped on a new file or when playback moves. |
+| `replay_inspect` | unit;replay | Issue #69; registered only when Node.js is found. The maker order is followed from acceptance through its fill to its cancel, from any step. Lifecycles equal the header correlation for all 6 orders. Client-scoped IDs: two clients' #101 stay apart, including a later cancel. An ID reused after a reject starts a new order. A cancel of an unknown order, and an InvalidCommand, stand alone. Two observers' copies make one lifecycle, and runs don't mix. The inspector's fields for a fill and a command are checked. No field of any entry in any trace is blank or `undefined`, and approximate capture times are marked. Fills link to the other side of their trade, from the same observer. Markers are described. A dot and the inspector describe the same event. Selecting by row or by dot gives the same object, and lifecycles grow with a live stream. |
 | `replay_playback` | unit;replay | Issue #66; registered only when Node.js is found. One entry per step at each speed. The same elapsed time reaches the same position however it is split into ticks (down to 0.4 ms ticks). Pause, resume, end, play-at-end, restart, scrub, step and clamping. Speed changes keep the progress toward the next entry. Every path to every position (direct, played, stepped back, restarted and scrubbed) gives identical views, including the same-time execution reports. Playback ignores recorded timing, and recorded offsets stay within one clock domain. On a live stream, Play at the edge does nothing, and playback of the buffer returns to live. Invalid files are refused with their code, line and hint, leaving the view unchanged. Headerless streams load, and stored files are not trimmed. Every synthetic fixture loads whole, including two observers' own seq numbers. |
 | `replay_contract_viewer` | unit;replay | Issue #64; registered only when Node.js is found. The viewer's validator (`viewer/replay_contract.js`) on the same cases, with the same codes and lines. It leaves parsed lines unchanged, and its messages name the line, field and code. |
 | `replay_recording` | unit;replay | The bundled recording passes `verify`, as a version 1 trace,, and it names a 40-hex commit. Missing reports, gaps, a disagreeing fill, an `exited` end, wrong resting counts, string numbers, moved or altered checkpoints, edited header claims, unobserved connections, altered correlation, a synthetic trace, a changed fixture and a stale `.js` are rejected. Re-packaging the bundled run's capture reproduces it exactly. Packaging refuses logs that disagree with the capture. `compare` ignores timing but not content. |
 | `replay_viewer_model` | unit;replay | Registered only when Node.js is found. On the bundled recording: diagram flow order; book 10, 6, empty, using checkpoints only; the events a checkpoint doesn't reflect yet, and its orders; levels best price first and orders in priority order; one trade per pair of reports, with maker and taker; a repeated report counted once; seeking backward from the end restores each book and last trade, and matches a fresh model at every position; the paired trade 4@100 and the "1 of 2" state; the same views after seeking backward or forward as after stepping; the maker order's lifecycle; client-scoped IDs; runs that don't mix. |
 | `event_tap_capture` | integration;replay | A fresh real run is captured, packaged and verified, and it matches the bundled recording. |
-| `replay_browser` | integration;replay | Registered only when Chrome or Chromium is found; exit 77 counts as skipped. Runs the browser check above. It also checks, at every position: the trades list, the book's orders and the events not yet reflected. Six seek paths within one page (for example end → 6 and 0 → end → 8 → 4) must end in exactly the view of opening that position directly. Playback (#66): under Chrome's virtual time, `play=1&speed=8` plays to the end and stops there, paused, in the end's view. At 1× the same time leaves playback running mid-recording. The synthetic demo is labelled SYNTHETIC and shows each entry's recorded offset (the two execution reports both +1.200 µs). An unsafe demo name is refused on the page. Order flow (#67): at every position, the nodes are the combined exchange's, and the dot's event, edge, direction (circle or square) and kind class match the recording, with exactly one active edge. At each of the 16 entries of `synthetic_gateway_hops`, the gateway and matching engine are drawn and the dot is on that event's hop. `click=dot` and `click=dot-enter` pause 1× playback and select that event, and the dot rests instead of animating again. Without a click nothing is selected, and the dot animates. |
+| `replay_browser` | integration;replay | Registered only when Chrome or Chromium is found; exit 77 counts as skipped. Runs the browser check above. It also checks, at every position: the trades list, the book's orders and the events not yet reflected. Six seek paths within one page (for example end → 6 and 0 → end → 8 → 4) must end in exactly the view of opening that position directly. Playback (#66): under Chrome's virtual time, `play=1&speed=8` plays to the end and stops there, paused, in the end's view. At 1× the same time leaves playback running mid-recording. The synthetic demo is labelled SYNTHETIC and shows each entry's recorded offset (the two execution reports both +1.200 µs). An unsafe demo name is refused on the page. Order flow (#67): at every position, the nodes are the combined exchange's, and the dot's event, edge, direction (circle or square) and kind class match the recording, with exactly one active edge. At each of the 16 entries of `synthetic_gateway_hops`, the gateway and matching engine are drawn and the dot is on that event's hop. `click=dot` and `click=dot-enter` pause 1× playback and select that event, and the dot rests instead of animating again. Without a click nothing is selected, and the dot animates. Inspector (#69): for each of the 8 events, clicking its timeline row (from the end) and clicking its dot give the same selection, position, inspector fields, lifecycle, links and selected row. The maker order is followed by clicking each lifecycle entry from its acceptance. The maker fill's inspector and its link to the taker report are checked. Every entry of `synthetic_replace_and_rejects` has no blank or `undefined` field, and the InvalidCommand shows only what it carries. |
 
 ## Provenance and verification of the bundled recording
 

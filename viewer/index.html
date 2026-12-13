@@ -25,6 +25,7 @@
   .controls input[type=range] { flex: 1; min-width: 200px; }
   main { display: grid; grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); gap: 16px; }
   table { border-collapse: collapse; width: 100%; font: 12px ui-monospace, monospace; }
+  .scroll-x { overflow-x: auto; }
   th, td { text-align: left; padding: 2px 6px; border-bottom: 1px solid #8882; white-space: nowrap; }
   tr.current td { background: #8883; }
   tr.marker td { color: var(--bad); }
@@ -62,6 +63,12 @@
   .lifecycle { margin: 0; padding-left: 18px; font: 12px ui-monospace, monospace; }
   .lifecycle li { cursor: pointer; }
   .lifecycle li.current { font-weight: 700; }
+  .lifecycle li:focus, tr[data-index]:focus { outline: 2px solid var(--ok); }
+  .inspector h3 { font-size: 13px; margin: 10px 0 4px; }
+  .fields { display: grid; grid-template-columns: max-content 1fr; gap: 2px 12px; margin: 0; font-size: 13px; }
+  .fields dt { color: #888; }
+  .fields dd { margin: 0; font-family: ui-monospace, monospace; }
+  tr.selected td { outline: 1px solid currentColor; }
   .load-error { padding: 6px 16px; color: var(--bad); font-weight: 600; border-bottom: 1px solid #8884; }
   .load-error[hidden] { display: none; }
   #play { min-width: 6.5em; }
@@ -104,10 +111,10 @@
     <svg id="diagram" viewBox="0 0 640 200" role="img" aria-label="Messages between participants and the exchange"></svg>
     <div id="legend" class="legend"></div>
     <h2>Timeline</h2>
-    <table>
-      <thead><tr><th>seq</th><th>route</th><th>msg</th><th>client</th><th>ids</th><th>side</th><th>price</th><th>qty</th><th>leaves</th><th>resting</th></tr></thead>
+    <div class="scroll-x"><table>
+      <thead><tr><th>seq</th><th>route</th><th>msg</th><th>client</th><th>ids</th><th>side</th><th>price</th><th>qty</th><th>leaves</th><th>resting</th><th>recorded</th></tr></thead>
       <tbody id="rows"></tbody>
-    </table>
+    </table></div>
   </section>
   <section>
     <h2>Book</h2>
@@ -117,15 +124,22 @@
     <h2>Trades</h2>
     <table id="trades" class="trades"></table>
     <h2>Selected entry <span id="detail-source" class="muted"></span></h2>
-    <pre id="detail" class="muted">Nothing yet.</pre>
-    <h2>Order lifecycle</h2>
-    <ol id="lifecycle" class="lifecycle"></ol>
+    <div id="inspector" class="inspector">
+      <p id="inspect-title" class="muted">Nothing yet.</p>
+      <dl id="fields" class="fields"></dl>
+      <h3 id="lifecycle-heading">Order lifecycle <span id="inspect-order" class="muted"></span></h3>
+      <ol id="lifecycle" class="lifecycle"></ol>
+      <h3 id="links-heading">Linked</h3>
+      <ul id="links" class="lifecycle"></ul>
+      <details><summary>Raw line</summary><pre id="detail" class="muted">Nothing yet.</pre></details>
+    </div>
   </section>
 </main>
 <script src="replay_contract.js"></script>
 <script src="replay_view.js"></script>
 <script src="replay_playback.js"></script>
 <script src="replay_flow.js"></script>
+<script src="replay_inspect.js"></script>
 <script>
 "use strict";
 const session = new ReplaySession({ capacity: 5000 });
@@ -250,7 +264,7 @@ function renderDiagram(index) {
     marker.setAttribute("data-animated", String(motion !== null));
     marker.appendChild(element("svg:title", {}, dot.label + " (click or Enter to select)"));
     // Selecting pauses playback there and exposes the event as the selection.
-    const choose = () => { playback.pause(); session.select(dot.index); schedule(); };
+    const choose = () => chooseEvent(dot.index, "diagram");
     marker.setAttribute("tabindex", "0");
     marker.setAttribute("role", "button");
     marker.setAttribute("aria-label", "Select " + dot.label);
@@ -363,14 +377,56 @@ function renderTrades(index) {
   table.replaceChildren(...(rows.length ? [head, ...rows] : []));
 }
 
+// Shared event selection (issues #67, #69). A dot, a timeline row and a
+// lifecycle or linked entry all select through here: playback pauses on that
+// event and it becomes the session's selection, so every way of choosing an
+// event resolves to the same one.
+let selectedFrom = "";
+function chooseEvent(index, from) {
+  playback.pause();
+  session.model.seek(index);
+  session.select(index);
+  selectedFrom = from;
+  schedule();
+}
+// Click or Enter on an element selects history entry `index`.
+function activate(node, index) {
+  node.setAttribute("tabindex", "0");
+  node.addEventListener("click", () => chooseEvent(index, node.tagName === "TR" ? "timeline" : "inspector"));
+  node.addEventListener("keydown", (event) => {
+    if (event.key === "Enter") { event.preventDefault(); event.stopPropagation(); node.click(); }
+  });
+}
+
+// Inspector (issue #69): the entry at the playback position, which is the
+// selection when one was made there (replay_inspect.js).
+function renderInspector(index, selected) {
+  const view = index >= 0 ? ReplayInspect.inspect(session.model, index) : null;
+  const panel = $("inspector");
+  panel.setAttribute("data-index", view ? String(index) : "");
+  $("detail").setAttribute("data-selected", selected ? String(selected.index) : "");
+  const sources = { diagram: "(selected in the order flow)", timeline: "(selected in the timeline)", inspector: "(selected from a link)" };
+  $("detail-source").textContent = selected ? sources[selectedFrom] || "(selected)" : view ? "(at the playback position)" : "";
+  $("inspect-title").textContent = view ? view.title : "Nothing yet.";
+  $("inspect-title").className = view ? "" : "muted";
+  $("fields").replaceChildren(...(view ? view.fields.flatMap((f) => [element("dt", {}, f.label), element("dd", { "data-field": f.field }, f.value)]) : []));
+  $("inspect-order").textContent = view && view.order ? view.order : "";
+  const links = view ? view.links.filter((l) => l.relation !== "lifecycle") : [];
+  $("links").replaceChildren(...links.map((l) => { const li = element("li", { "data-link": l.relation, "data-target": l.index }, l.label); activate(li, l.index); return li; }));
+  $("links-heading").hidden = links.length === 0;
+  $("lifecycle-heading").hidden = !view || view.kind !== "event";
+  const current = session.model.current();
+  $("detail").textContent = current ? JSON.stringify(current, null, 2) : "Nothing yet.";
+}
+
 function renderLifecycle(index) {
   const list = $("lifecycle");
   const members = session.model.related(index);
   list.replaceChildren(...members.map((i) => {
     const item = session.model.history[i];
     const li = element("li", { "data-index": i, class: i === index ? "current" : "" },
-      "seq " + item.seq + " " + item.msg + " " + (item.from !== undefined ? "from " : "to ") + session.model.participantName(item.from ?? item.to) + (i > index ? " (later)" : ""));
-    li.addEventListener("click", () => { session.model.seek(i); schedule(); });
+      ReplayInspect.describe(session.model, i) + (i > index ? " (later)" : ""));
+    activate(li, i);
     return li;
   }));
   return new Set(members);
@@ -400,6 +456,7 @@ function render() {
   renderBook(s.position);
   renderTrade(s.position);
   renderTrades(s.position);
+  const selected = session.selected();
   const related = renderLifecycle(s.position);
   const rows = $("rows");
   const first = Math.max(0, s.position - ROWS_BEFORE);
@@ -409,25 +466,26 @@ function render() {
     const item = session.model.history[index];
     const row = document.createElement("tr");
     const [seq, route, msg, client, ids] = describe(item);
-    [seq, route, msg, client, ids, item.side, item.priceTicks ?? item.fillPriceTicks, item.quantity ?? item.fillQuantity ?? item.cancelledQuantity, item.leavesQuantity, typeof item.resting === "number" ? item.resting : ""].forEach((v) => cell(row, v));
+    const time = ReplayPlayback.recordedTime(session.model, index);
+    [seq, route, msg, client, ids, item.side, item.priceTicks ?? item.fillPriceTicks, item.quantity ?? item.fillQuantity ?? item.cancelledQuantity, item.leavesQuantity, typeof item.resting === "number" ? item.resting : "",
+      time ? ReplayPlayback.formatOffset(time.offsetNs, time.exact) : ""].forEach((v) => cell(row, v));
     const classes = [];
     if (item.type) classes.push("marker");
     if (index === s.position) classes.push("current");
     if (index > s.position) classes.push("future");
     if (related.has(index) && index !== s.position) classes.push("related");
-    row.className = classes.join(" ");
     row.setAttribute("data-index", index);
-    row.addEventListener("click", () => { session.model.seek(index); schedule(); });
+    if (selected && selected.index === index) classes.push("selected");
+    row.className = classes.join(" ");
+    activate(row, index);
     fragment.appendChild(row);
   }
+  // Keep keyboard focus on the same entry across the redraw.
+  const focused = document.activeElement && document.activeElement.closest && document.activeElement.closest("#rows tr, #lifecycle li");
+  const refocus = focused ? [focused.parentElement.id, focused.getAttribute("data-index")] : null;
   rows.replaceChildren(fragment);
-  // A selection is always the event at the playback position (selected()
-  // drops it once playback moves), so the entry shown is the current one.
-  const selected = session.selected();
-  const shown = session.model.current();
-  $("detail").textContent = shown ? JSON.stringify(shown, null, 2) : "Nothing yet.";
-  $("detail").setAttribute("data-selected", selected ? String(selected.index) : "");
-  $("detail-source").textContent = selected ? "(selected in the order flow)" : shown ? "(at the playback position)" : "";
+  renderInspector(s.position, selected);
+  if (refocus) { const again = document.querySelector("#" + refocus[0] + " [data-index='" + refocus[1] + "']"); if (again) again.focus(); }
   const currentRow = rows.querySelector("tr.current");
   if (currentRow) currentRow.scrollIntoView({ block: "nearest" });
 }
@@ -564,11 +622,20 @@ if (params.has("demo")) {
   if (ReplayPlayback.SPEEDS.includes(speed)) playback.setSpeed(speed);
   loadBundled(params.get("demo"), path.length ? path : [0], () => {
     if (params.get("play") === "1") control(() => playback.play());
-    // click=dot clicks the message dot, and click=dot-enter presses Enter on
-    // it, as a presenter selecting it would.
-    const dot = /^dot(-enter)?$/.test(params.get("click") || "") && document.querySelector("#diagram .dot");
-    if (dot) dot.dispatchEvent(params.get("click") === "dot" ? new MouseEvent("click", { bubbles: true })
-      : new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    // As a presenter would: click=dot clicks the message dot and click=dot-enter
+    // presses Enter on it; click=row:N clicks timeline row N, click=life:N
+    // lifecycle entry N and click=link:N a linked entry N.
+    const click = params.get("click") || "";
+    const target = /^dot(-enter)?$/.test(click) ? document.querySelector("#diagram .dot")
+      : /^row:\d+$/.test(click) ? document.querySelector("#rows tr[data-index='" + click.slice(4) + "']")
+      : /^life:\d+$/.test(click) ? document.querySelector("#lifecycle li[data-index='" + click.slice(5) + "']")
+      : /^link:\d+$/.test(click) ? document.querySelector("#links li[data-target='" + click.slice(5) + "']") : null;
+    if (target) {
+      target.dispatchEvent(click === "dot-enter" ? new KeyboardEvent("keydown", { key: "Enter", bubbles: true })
+        : new MouseEvent("click", { bubbles: true }));
+      // Draw now: a headless --dump-dom page may never run an animation frame.
+      render();
+    }
   });
 } else if (location.protocol === "http:" || location.protocol === "https:") {
   const source = new EventSource("events"); // reconnects with Last-Event-ID
