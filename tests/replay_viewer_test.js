@@ -202,7 +202,7 @@ const levels = (book) => book && { asks: book.asks.map((l) => [l.priceTicks, l.q
 
 test("the bundled recording loads as one closed run with its header kept aside", () => {
   const m = bundled();
-  assert.equal(m.recording.scenario, "partial_fill_then_cancel");
+  assert.equal(m.header.run.scenario, "partial_fill_then_cancel");
   assert.equal(m.history.length, 13, "open + 8 records + 3 checkpoints + closed");
   assert.equal(m.history.filter((i) => typeof i.seq === "number").length, 8);
   assert.deepEqual(m.warnings(), ["Exchange closed the tap"]);
@@ -210,7 +210,7 @@ test("the bundled recording loads as one closed run with its header kept aside",
   // Saving keeps the header, so a saved copy is still a packaged recording.
   const again = new ReplayModel({});
   again.loadText(m.toText());
-  assert.deepEqual(again.recording, m.recording);
+  assert.deepEqual(again.header, m.header);
   assert.deepEqual(again.history, m.history);
 });
 

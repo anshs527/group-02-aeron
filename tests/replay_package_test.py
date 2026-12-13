@@ -16,6 +16,9 @@ PACKAGE = os.path.join(ROOT, "scripts", "replay_package.py")
 FIXTURE = os.path.join(ROOT, "tests", "fixtures", "acceptance", "partial_fill_then_cancel.txt")
 BUNDLED = os.path.join(ROOT, "viewer", "recordings", "partial_fill_then_cancel.jsonl")
 BUNDLED_JS = os.path.join(ROOT, "viewer", "recordings", "partial_fill_then_cancel.js")
+SYNTHETIC = os.path.join(ROOT, "tests", "fixtures", "replay", "synthetic_partial_fill_then_cancel.jsonl")
+sys.path.insert(0, os.path.join(ROOT, "scripts"))
+import replay_contract  # noqa: E402
 
 
 def run(*args):
@@ -41,7 +44,15 @@ class Recording(unittest.TestCase):
             file.writelines(json.dumps(line, separators=(",", ":")) + "\n" for line in lines)
         return path
 
-    def assert_rejected(self, lines, reason):
+    def assert_rejected(self, lines, reason, rederive=False):
+        """rederive: recompute the header's connections and correlation from the
+        edited records, so the edit gets past the contract to the fixture checks."""
+        if rederive:
+            lines = copy.deepcopy(lines)
+            lines[0]["connections"] = []
+            lines[0].pop("correlation", None)
+            facts = replay_contract.derive("".join(json.dumps(line) + "\n" for line in lines))
+            lines[0]["connections"], lines[0]["correlation"] = facts["connections"], facts["correlation"]
         result = run("verify", self.write("bad.jsonl", lines), "--fixture", FIXTURE)
         self.assertEqual(result.returncode, 1, result.stdout)
         self.assertIn(reason, result.stderr)
@@ -50,14 +61,16 @@ class Recording(unittest.TestCase):
         result = run("verify", BUNDLED, "--fixture", FIXTURE, "--js", BUNDLED_JS)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(result.stdout.strip(), "REPLAY VERIFIED partial_fill_then_cancel commands=3 replies=5 "
-                         "trade 1 4@100; book Sell 10@100 -> Sell 6@100 -> empty; hops client 1->exchange 2, "
-                         "exchange->client 1 3, client 2->exchange 1, exchange->client 2 2")
+                         "trade 1 4@100; book Sell 10@100 -> Sell 6@100 -> empty; connections client-1->exchange 2, "
+                         "exchange->client-1 3, client-2->exchange 1, exchange->client-2 2")
         header = self.lines[0]
-        self.assertEqual(header["type"], "recording")
+        self.assertEqual((header["type"], header["format"], header["formatVersion"]), ("header", "hft-exchange-replay", 1))
+        self.assertEqual(header["run"]["origin"], "captured")
         self.assertEqual(header["verification"]["replyCounts"], {"OrderAccepted": 2, "OrderCancelled": 1, "OrderExecuted": 2})
-        self.assertEqual(header["logs"]["exchangeBook"], "EXCHANGE BOOK OK steps=3")
-        self.assertEqual([p["name"] for p in header["participants"]], ["Firm A", "Firm B"])
-        source = header["provenance"]["source"]
+        self.assertEqual(header["run"]["logs"]["exchangeBook"], "EXCHANGE BOOK OK steps=3")
+        self.assertEqual([(p["id"], p["name"]) for p in header["participants"]],
+                         [("client-1", "Firm A"), ("client-2", "Firm B"), ("exchange", "Exchange")])
+        source = header["run"]["provenance"]["source"]
         self.assertRegex(source["commit"], r"^[0-9a-f]{40}$", "a bundled recording names its commit")
         self.assertEqual([c["resting"] and c["resting"][0]["leavesQuantity"] for c in self.lines if c.get("type") == "checkpoint"],
                          [10, 6, []])
@@ -65,18 +78,26 @@ class Recording(unittest.TestCase):
     def test_incomplete_or_altered_recordings_are_rejected(self):
         records = [i for i, line in enumerate(self.lines) if "seq" in line]
         lines = copy.deepcopy(self.lines)
-        del lines[records[4]]  # the maker's execution report
-        self.assert_rejected(lines, "closed status last=8, have 7 records")
-        lines[-1]["last"] = 7  # even if the tap's own count agrees
-        self.assert_rejected(lines, "7 records, fixture has 8")
+        del lines[records[4]]  # the maker's execution report: the contract sees seq jump 4 -> 6
+        self.assert_rejected(lines, "seq 6 does not follow seq 4 and no gap line explains the jump [sequence]")
+
+        lines = copy.deepcopy(self.lines)  # the cancel step is missing, though the tap's count agrees
+        lines = [line for line in lines if line.get("seq", 0) < 7 and line.get("step", 0) < 3]
+        lines[-1]["last"] = 6
+        self.assert_rejected(lines, "6 records, fixture has 8", rederive=True)
 
         lines = copy.deepcopy(self.lines)
-        lines.insert(records[3], {"type": "gap", "fromSeq": 4, "toSeq": 4, "missed": 1})
-        self.assert_rejected(lines, "capture is incomplete: 1 gap(s)")
+        epoch = lines[1]["epoch"]
+        lines[records[3]] = {"type": "gap", "epoch": epoch, "fromSeq": 4, "toSeq": 4, "missed": 1}
+        self.assert_rejected(lines, "capture is incomplete: 1 gap(s)", rederive=True)
 
         lines = copy.deepcopy(self.lines)
-        lines[records[5]]["fillQuantity"] = 3  # the taker's report disagrees
-        self.assert_rejected(lines, "fillQuantity=3 expected 4")
+        lines[records[5]]["fillQuantity"] = 3  # the taker's report disagrees with the maker's
+        self.assert_rejected(lines, "trade 1 reports differ in price or quantity [correlation]")
+
+        lines = copy.deepcopy(self.lines)
+        lines[records[4]]["leavesQuantity"] = 5  # consistent in itself, but not the fixture's run
+        self.assert_rejected(lines, "leavesQuantity=5 expected 6", rederive=True)
 
         lines = copy.deepcopy(self.lines)
         lines[-1]["state"] = "exited"
@@ -88,11 +109,11 @@ class Recording(unittest.TestCase):
 
         lines = copy.deepcopy(self.lines)
         lines[records[1]]["epoch"] = lines[0 + 1]["epoch"] + 1  # a record from another run
-        self.assert_rejected(lines, "is from another exchange run")
+        self.assert_rejected(lines, "header correlation needs exactly one run")
 
         lines = copy.deepcopy(self.lines)
         lines[records[0]]["priceTicks"] = "100"
-        self.assert_rejected(lines, "priceTicks is not an integer")
+        self.assert_rejected(lines, "NewOrder.priceTicks must be an integer")
 
     def test_checkpoints_must_be_the_confirmed_book_in_place(self):
         checkpoints = [i for i, line in enumerate(self.lines) if line.get("type") == "checkpoint"]
@@ -102,7 +123,7 @@ class Recording(unittest.TestCase):
 
         lines = copy.deepcopy(self.lines)
         lines.insert(checkpoints[0] - 1, lines.pop(checkpoints[0]))  # before the step's reply
-        self.assert_rejected(lines, "checkpoint step 1: not placed right after seq 2")
+        self.assert_rejected(lines, "checkpoint afterSeq 2 must directly follow the event with that seq, from the same observer [checkpoint]")
 
         lines = copy.deepcopy(self.lines)
         del lines[checkpoints[2]]
@@ -114,12 +135,20 @@ class Recording(unittest.TestCase):
         self.assert_rejected(lines, "header verification claims differ")
 
         lines = copy.deepcopy(self.lines)
-        lines[0]["fixture"]["sha256"] = "0" * 64
+        lines[0]["run"]["fixture"]["sha256"] = "0" * 64
         self.assert_rejected(lines, "fixture changed since the recording was verified")
 
         lines = copy.deepcopy(self.lines)
         lines.append(lines.pop(0))
-        self.assert_rejected(lines, "the first line must be the one recording header")
+        self.assert_rejected(lines, "[missing-header]")
+
+        result = run("verify", SYNTHETIC, "--fixture", FIXTURE)  # valid, but not a capture
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("recording origin is synthetic, expected captured", result.stderr)
+
+        lines = copy.deepcopy(self.lines)
+        lines[0]["formatVersion"] = "0.1-provisional"
+        self.assert_rejected(lines, "[wrong-type]")
 
         path = self.write("copy.jsonl", self.lines)
         script = os.path.join(self.temp.name, "copy.js")
@@ -134,33 +163,33 @@ class Recording(unittest.TestCase):
     def test_verification_rejects_unverified_body_and_log_claims(self):
         lines = copy.deepcopy(self.lines)
         lines.insert(-1, {"comment": "unrecognized replay line"})
-        self.assert_rejected(lines, "unknown line type")
+        self.assert_rejected(lines, "wrong-type")
 
         for name, replacement in (("trader", "TRADER OK commands=0 events=0"),
                                   ("exchangeBook", "EXCHANGE BOOK OK steps=0"),
                                   ("exchangeTap", "")):
             with self.subTest(log=name):
                 lines = copy.deepcopy(self.lines)
-                lines[0]["logs"][name] = replacement
+                lines[0]["run"]["logs"][name] = replacement
                 self.assert_rejected(lines, f"header log {name}")
 
     def test_rejects_a_reply_claiming_a_command_route(self):
         lines = copy.deepcopy(self.lines)
         reply = next(item for item in lines if "to" in item)
         reply["from"] = reply["to"]
-        self.assert_rejected(lines, "unexpected route from")
+        self.assert_rejected(lines, "[direction]")
 
     def raw_capture(self):
         """The bundled run as event_tap_reader printed it, with its log lines."""
-        header = self.lines[0]
+        logs = self.lines[0]["run"]["logs"]
         capture = self.write("capture.jsonl", [l for l in self.lines[1:] if l.get("type") != "checkpoint"])
         exchange = os.path.join(self.temp.name, "exchange.log")
         with open(exchange, "w", encoding="utf-8") as file:
-            file.write("\n".join([header["logs"]["exchangeTap"], "EXCHANGE READY clients=1,2",
-                                  header["logs"]["exchangeStop"], header["logs"]["exchangeBook"]]) + "\n")
+            file.write("\n".join([logs["exchangeTap"], "EXCHANGE READY clients=1,2",
+                                  logs["exchangeStop"], logs["exchangeBook"]]) + "\n")
         trader = os.path.join(self.temp.name, "trader.log")
         with open(trader, "w", encoding="utf-8") as file:
-            file.write(header["logs"]["trader"] + "\n")
+            file.write(logs["trader"] + "\n")
         return capture, exchange, trader
 
     def test_packaging_a_capture_reproduces_the_bundled_run(self):
@@ -214,31 +243,34 @@ class Recording(unittest.TestCase):
         self.assertIn("line 3 differs", result.stderr)
 
 
-    # ---- Issue #65: observed hops, correlation and checkpoint provenance.
-    def test_export_lists_only_observed_hops(self):
-        observation = self.lines[0]["observation"]
-        self.assertEqual(observation["point"], "exchange (opt-in event tap, docs/live-replay.md)")
-        hops = [(h["from"], h["to"], h["count"], h["messages"]) for h in observation["hops"]]
+    # ---- Issue #65, in the format version 1 terms of issue #64: observed
+    # connections, correlation and checkpoint provenance.
+    def test_export_lists_only_observed_connections(self):
+        header = self.lines[0]
+        self.assertEqual([(o["id"], o["at"], o["clock"]) for o in header["observers"]],
+                         [("exchange-tap", "exchange", "exchange-realtime")])
+        self.assertTrue(header["clocks"][0]["source"].startswith("CLOCK_REALTIME on the exchange host"))
+        hops = [(c["from"], c["to"], c["observedAs"], c["count"], c["messages"]) for c in header["connections"]]
         self.assertEqual(hops, [
-            ("client 1", "exchange", 2, {"NewOrder": 1, "CancelOrder": 1}),
-            ("exchange", "client 1", 3, {"OrderAccepted": 1, "OrderExecuted": 1, "OrderCancelled": 1}),
-            ("client 2", "exchange", 1, {"NewOrder": 1}),
-            ("exchange", "client 2", 2, {"OrderAccepted": 1, "OrderExecuted": 1}),
+            ("client-1", "exchange", "received", 2, {"NewOrder": 1, "CancelOrder": 1}),
+            ("exchange", "client-1", "sent", 3, {"OrderAccepted": 1, "OrderExecuted": 1, "OrderCancelled": 1}),
+            ("client-2", "exchange", "received", 1, {"NewOrder": 1}),
+            ("exchange", "client-2", "sent", 2, {"OrderAccepted": 1, "OrderExecuted": 1}),
         ])
-        self.assertIn("gateway and matching-engine hops inside the exchange", observation["notObserved"])
-        lines = copy.deepcopy(self.lines)  # a hop nobody observed
-        lines[0]["observation"]["hops"].append({"from": "client 1", "to": "gateway", "observedAs": "guess",
-                                                "count": 0, "messages": {}, "firstSeq": 0, "lastSeq": 0})
-        self.assert_rejected(lines, "header observation differs from the recorded hops")
+        self.assertIn("gateway and matching-engine hops inside the exchange", header["notObserved"])
+        lines = copy.deepcopy(self.lines)  # a connection nobody observed
+        lines[0]["connections"].append({"from": "client-1", "to": "exchange", "observer": "exchange-tap",
+                                        "observedAs": "received", "count": 1, "messages": {"ReplaceOrder": 1}})
+        self.assert_rejected(lines, "header connections differ from the events")
         lines = copy.deepcopy(self.lines)  # a record that is not counted
-        lines[0]["observation"]["hops"][1]["count"] = 2
-        self.assert_rejected(lines, "header observation differs from the recorded hops")
+        lines[0]["connections"][1]["count"] = 2
+        self.assert_rejected(lines, "header connections differ from the events")
 
     def test_export_keeps_order_identifiers_and_execution_correlation(self):
         links = self.lines[0]["correlation"]
-        self.assertEqual([(o["orderId"], o["clientId"], o["clientOrderId"], o["commandSeqs"], o["replySeqs"], o["tradeIds"], o["end"])
+        self.assertEqual([(o["orderId"], o["clientId"], o["clientOrderId"], o["seqs"], o["tradeIds"], o["state"])
                           for o in links["orders"]],
-                         [(1, 1, 101, [1, 7], [2, 5, 8], [1], "cancelled"), (2, 2, 201, [3], [4, 6], [1], "filled")])
+                         [(1, 1, 101, [1, 2, 5, 7, 8], [1], "cancelled"), (2, 2, 201, [3, 4, 6], [1], "filled")])
         [trade] = links["trades"]
         self.assertEqual((trade["tradeId"], trade["quantity"], trade["priceTicks"]), (1, 4, 100))
         self.assertEqual((trade["maker"]["seq"], trade["maker"]["orderId"], trade["maker"]["leavesQuantity"]), (5, 1, 6))
@@ -246,13 +278,12 @@ class Recording(unittest.TestCase):
         lines = copy.deepcopy(self.lines)  # maker and taker swapped
         t = lines[0]["correlation"]["trades"][0]
         t["maker"], t["taker"] = t["taker"], t["maker"]
-        self.assert_rejected(lines, "header correlation differs from the records")
+        self.assert_rejected(lines, "header correlation differs from the events")
         lines = copy.deepcopy(self.lines)  # an identifier changed in a record and its correlation
-        records = [i for i, line in enumerate(lines) if "seq" in line]
-        for i in records:
-            if lines[i].get("orderId") == 2:
-                lines[i]["orderId"] = 9
-        self.assert_rejected(lines, "orderId=9 expected 2")
+        for line in lines[1:]:
+            if line.get("orderId") == 2:
+                line["orderId"] = 9
+        self.assert_rejected(lines, "orderId=9 expected 2", rederive=True)
 
     def test_checkpoints_carry_their_provenance(self):
         checkpoints = [line for line in self.lines if line.get("type") == "checkpoint"]

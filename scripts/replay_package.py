@@ -15,11 +15,14 @@ verify a recording: everything is checked against the acceptance fixture.
       Two recordings show the same run: equal records and checkpoints,
       ignoring capture times, process IDs and tap epochs.
 
-A recording line is a JSON object. Besides the reader's record, gap and status
-lines (docs/live-replay.md), a recording has:
-  {"type":"recording",...}   first line: scenario, provenance, verification,
-      and (issue #65) the observed hops ("observation") and the order and trade
-      correlation ("correlation"), both computed from the records alone
+A recording is a replay trace, format version 1 (docs/replay-format.md,
+issue #64): every line satisfies the contract in scripts/replay_contract.py.
+Besides the reader's record, gap and status lines (docs/live-replay.md), it has:
+  {"type":"header",...}   first line: run metadata (scenario, capture time,
+      provenance, logs), participants, the exchange clock and tap observer, and
+      the observed "connections" and order and trade "correlation", both
+      computed from the records alone by the contract module; plus this
+      packager's "notObserved" list and "verification" facts
   {"type":"checkpoint","step":k,"afterSeq":n,"symbolId":s,"resting":[...],"source":...,
    "provenance":{...}}
       the book after fixture step k, placed after that step's last reply.
@@ -39,10 +42,9 @@ import re
 import subprocess
 import sys
 
-FORMAT = "hft-exchange-replay-jsonl"
-# Until the replay trace format (#64) lands. 0.1 (issue #65) adds the header's
-# "observation" and "correlation" and each checkpoint's "provenance".
-FORMAT_VERSION = "0.1-provisional"
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # also under python3 -I
+import replay_contract  # noqa: E402
+
 CHECKPOINT_SOURCE = "fixture book lines confirmed by local_exchange --fixture (EXCHANGE BOOK OK)"
 # Differ between runs of the same scenario: the writer epoch (on statuses and,
 # from the reader since PR #75, on records and gaps) and the writer pid.
@@ -114,8 +116,8 @@ def check_record(record, fields, route, where):
 
 
 def split_lines(items):
-    header = [item for item in items if item.get("type") == "recording"]
-    body = [item for item in items if item.get("type") != "recording"]
+    header = [item for item in items if item.get("type") == "header"]
+    body = [item for item in items if item.get("type") != "header"]
     return header, body
 
 
@@ -234,78 +236,25 @@ NOT_OBSERVED = [
 ]
 
 
-def observation(body):
-    """The hops the capture actually observed, from its records only. The tap is
-    inside the exchange: a command is recorded when the exchange has processed it,
-    a reply when the exchange has published it."""
-    hops = {}
-    for item in body:
-        if "seq" not in item:
-            continue
-        if "from" in item:
-            key = (f"client {item['from']}", "exchange", "command processed by the exchange")
-        else:
-            key = ("exchange", f"client {item['to']}", "reply published by the exchange")
-        hop = hops.setdefault(key, {"from": key[0], "to": key[1], "observedAs": key[2], "count": 0,
-                                    "messages": {}, "firstSeq": item["seq"]})
-        hop["count"] += 1
-        hop["messages"][item["msg"]] = hop["messages"].get(item["msg"], 0) + 1
-        hop["lastSeq"] = item["seq"]
-    return {
-        "point": "exchange (opt-in event tap, docs/live-replay.md)",
-        "order": "seq: the exchange's processing order within one tap epoch",
-        "clock": "timeNs is CLOCK_REALTIME on the exchange host at capture; for display only",
-        "hops": sorted(hops.values(), key=lambda hop: hop["firstSeq"]),
-        "notObserved": NOT_OBSERVED,
-    }
+EXCHANGE = "exchange"
+CLOCK = {"id": "exchange-realtime", "at": EXCHANGE, "unit": "ns",
+         "source": "CLOCK_REALTIME on the exchange host, read when the tap records the event; for display only"}
+OBSERVER = {"id": "exchange-tap", "at": EXCHANGE, "clock": CLOCK["id"],
+            "description": "opt-in event tap (docs/live-replay.md): a command once the exchange has processed it, "
+                           "a reply once the exchange has published it; seq is the exchange's processing order"}
 
 
-def correlation(body):
-    """Order identifiers and execution correlation, from the records only.
-    Orders: the exchange orderId with the client's (clientId, clientOrderId), and
-    the seqs of every command and reply about it. Trades: both execution reports
-    of each tradeId, maker and taker."""
-    records = [item for item in body if "seq" in item]
-    orders, by_client_id = {}, {}
-    for record in records:
-        if record["msg"] == "OrderAccepted":
-            order = orders.setdefault(record["orderId"], {
-                "orderId": record["orderId"], "clientId": record["clientId"],
-                "clientOrderId": record["clientOrderId"], "side": record["side"],
-                "priceTicks": record["priceTicks"], "quantity": record["quantity"],
-                "commandSeqs": [], "replySeqs": [], "tradeIds": [], "end": "resting"})
-            by_client_id[(record["clientId"], record["clientOrderId"])] = order
-    for record in records:
-        client = record.get("clientId")
-        if "from" in record:
-            keys = [record.get("clientOrderId"), record.get("origClientOrderId")]
-            for key in keys:
-                order = by_client_id.get((client, key))
-                if order and record["seq"] not in order["commandSeqs"]:
-                    order["commandSeqs"].append(record["seq"])
-        elif record.get("orderId") in orders:
-            order = orders[record["orderId"]]
-            require(order["clientId"] == client, f"seq {record['seq']}: order {record['orderId']} reply to another client")
-            order["replySeqs"].append(record["seq"])
-            if record["msg"] == "OrderExecuted":
-                order["tradeIds"].append(record["tradeId"])
-                if record["leavesQuantity"] == 0:
-                    order["end"] = "filled"
-            elif record["msg"] == "OrderCancelled":
-                order["end"] = "cancelled"
-    trades = {}
-    for record in records:
-        if record["msg"] == "OrderExecuted":
-            trade = trades.setdefault(record["tradeId"], {"tradeId": record["tradeId"],
-                                                          "priceTicks": record["fillPriceTicks"],
-                                                          "quantity": record["fillQuantity"]})
-            role = "maker" if record["liquidity"] == "Maker" else "taker"
-            require(role not in trade, f"trade {record['tradeId']}: two {role} reports")
-            trade[role] = {"seq": record["seq"], "clientId": record["clientId"], "orderId": record["orderId"],
-                           "clientOrderId": record["clientOrderId"], "side": record["side"],
-                           "leavesQuantity": record["leavesQuantity"]}
-    return {"orders": sorted(orders.values(), key=lambda o: o["orderId"]),
-            "trades": sorted(trades.values(), key=lambda t: t["tradeId"])}
+def participants(fixture):
+    clients = [{"id": f"client-{p['route']}", "kind": "client", "route": p["route"], "clientId": p["clientId"],
+                "name": p["name"]} for p in fixture["participants"]]
+    return clients + [{"id": EXCHANGE, "kind": "exchange", "name": "Exchange"}]
+
+
+def contract_check(text, where):
+    result = replay_contract.validate(text)
+    if not result["ok"]:
+        raise Invalid(f"{where} breaks the replay contract [{result['error']['code']}]: {result['error']['message']}")
+    return result["items"]
 
 
 def checkpoint_provenance(fixture_path, step, exchange_book, command_seq):
@@ -381,7 +330,7 @@ def package(args):
     fixture = parse_fixture(args.fixture)
     items = load_jsonl(args.capture)
     header, body = split_lines(items)
-    require(not header, "capture already has a recording header")
+    require(not header, "capture already has a header")
     facts = verify_body(fixture, body, with_checkpoints=False)
     logs = {
         "exchangeStop": log_line(args.exchange_log, r"EXCHANGE STOP commands=\d+ events=\d+ resting=0"),
@@ -410,28 +359,41 @@ def package(args):
             if step is not None:
                 step_end += 1 + len(step["expects"])
     facts = verify_body(fixture, out, with_checkpoints=True)
+    run = {"scenario": fixture["name"], "origin": "captured",
+           "capturedAt": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+           "fixture": {"path": fixture_path, "sha256": sha256(args.fixture)},
+           "provenance": provenance(args), "logs": logs}
+    if args.command:
+        run["capturedWith"] = args.command
     record = {
-        "type": "recording",
-        "format": FORMAT,
-        "formatVersion": FORMAT_VERSION,
-        "scenario": fixture["name"],
-        "fixture": {"path": fixture_path, "sha256": sha256(args.fixture)},
-        "participants": fixture["participants"],
-        "capturedAt": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
-        "capturedWith": args.command,
-        "provenance": provenance(args),
-        "logs": logs,
-        "observation": observation(out),
-        "correlation": correlation(out),
+        "type": "header",
+        "format": replay_contract.FORMAT,
+        "formatVersion": replay_contract.FORMAT_VERSION,
+        "run": run,
+        "participants": participants(fixture),
+        "clocks": [CLOCK],
+        "observers": [OBSERVER],
+        "connections": [],
+        "notObserved": NOT_OBSERVED,
         "verification": facts,
     }
-    text = "".join(json.dumps(item, separators=(",", ":")) + "\n" for item in [record] + out)
+    # Observed connections and correlation: derived from the records by the
+    # contract module, exactly as every reader re-derives them.
+    derived = replay_contract.derive(lines_text([record] + out))
+    record["connections"] = derived["connections"]
+    record["correlation"] = derived["correlation"]
+    text = lines_text([record] + out)
+    contract_check(text, "the packaged recording")
     write(args.out, text)
     if args.js:
         write(args.js, js_wrapper(fixture["name"], text))
     print(f"REPLAY PACKAGED {args.out} commands={facts['commands']} replies={facts['replies']} "
           f"trades={len(facts['trades'])} checkpoints={len(fixture['steps'])} "
-          f"hops={len(record['observation']['hops'])} orders={len(record['correlation']['orders'])}")
+          f"connections={len(record['connections'])} orders={len(record['correlation']['orders'])}")
+
+
+def lines_text(items):
+    return "".join(json.dumps(item, separators=(",", ":")) + "\n" for item in items)
 
 
 def js_wrapper(name, text):
@@ -451,18 +413,25 @@ def write(path, text):
 
 def verify(args):
     fixture = parse_fixture(args.fixture)
-    items = load_jsonl(args.recording)
+    with open(args.recording, encoding="utf-8") as file:
+        text = file.read()
+    # The contract first: format version, field types and ranges, sequence,
+    # checkpoint placement, and that the header's connections and correlation
+    # are exactly what the records show, nothing added and nothing missing.
+    items = contract_check(text, args.recording)
     header, body = split_lines(items)
-    require(len(header) == 1 and items[0] is header[0], "the first line must be the one recording header")
     header = header[0]
-    require(header.get("format") == FORMAT and header.get("formatVersion") == FORMAT_VERSION,
-            f"unsupported format {header.get('format')} {header.get('formatVersion')}")
-    require(header.get("scenario") == fixture["name"], f"recording is {header.get('scenario')}, fixture is {fixture['name']}")
-    require(header["fixture"]["sha256"] == sha256(args.fixture), "fixture changed since the recording was verified")
-    require(header.get("participants") == fixture["participants"], "participants differ from the fixture")
+    run = header["run"]
+    require(run["origin"] == "captured", f"recording origin is {run['origin']}, expected captured")
+    require(run["scenario"] == fixture["name"], f"recording is {run['scenario']}, fixture is {fixture['name']}")
+    require(run["fixture"]["sha256"] == sha256(args.fixture), "fixture changed since the recording was verified")
+    require(header["participants"] == participants(fixture), "participants differ from the fixture")
+    require(header["clocks"] == [CLOCK] and header["observers"] == [OBSERVER], "clock or observer differs from the exchange tap")
+    require(header.get("notObserved") == NOT_OBSERVED, "header notObserved list changed")
+    require("correlation" in header, "header has no correlation")
     facts = verify_body(fixture, body, with_checkpoints=True)
     require(header.get("verification") == facts, "header verification claims differ from the recording")
-    logs = header["logs"]
+    logs = run["logs"]
     expected_logs = {
         "exchangeStop": f"EXCHANGE STOP commands={facts['commands']} events={facts['replies']} resting=0",
         "exchangeBook": f"EXCHANGE BOOK OK steps={len(fixture['steps'])}",
@@ -472,11 +441,6 @@ def verify(args):
         require(logs.get(name) == expected, f"header log {name} differs from the verified run")
     require(re.fullmatch(r"EXCHANGE EVENT TAP path=\S+ capacity=\d+", logs.get("exchangeTap", "")),
             "header log exchangeTap missing")
-    # Observed hops and correlation must be exactly what the records show:
-    # nothing added, nothing missing.
-    require(header.get("observation") == observation(body), "header observation differs from the recorded hops")
-    require(header.get("correlation") == correlation(body), "header correlation differs from the records")
-    # And the correlation agrees with the fixture's identifiers directly.
     links = header["correlation"]
     expects = [e for step in fixture["steps"] for e in step["expects"]]
     accepted = sorted((int(e["orderId"]), int(e["clientId"]), int(e["clientOrderId"]))
@@ -492,20 +456,19 @@ def verify(args):
     checkpoints = [item for item in body if item.get("type") == "checkpoint"]
     for step, checkpoint in zip(fixture["steps"], checkpoints):
         command_seq = checkpoint["afterSeq"] - len(step["expects"])
-        require(checkpoint.get("provenance") == checkpoint_provenance(header["fixture"]["path"], step,
-                                                                     header["logs"]["exchangeBook"], command_seq),
+        require(checkpoint.get("provenance") == checkpoint_provenance(run["fixture"]["path"], step,
+                                                                     run["logs"]["exchangeBook"], command_seq),
                 f"checkpoint step {step['n']}: provenance differs from the fixture and exchange log")
     if args.js:
         with open(args.js, encoding="utf-8") as file:
             script = file.read()
-        with open(args.recording, encoding="utf-8") as file:
-            require(script == js_wrapper(fixture["name"], file.read()), f"{args.js} is not generated from {args.recording}")
+        require(script == js_wrapper(fixture["name"], text), f"{args.js} is not generated from {args.recording}")
     trades = ", ".join(f"trade {t['tradeId']} {t['quantity']}@{t['priceTicks']}" for t in facts["trades"])
     books = " -> ".join(",".join(f"{side} {l['quantity']}@{l['priceTicks']}" for side, ls in b.items() for l in ls) or "empty"
                         for b in facts["bookAfterEachStep"])
-    hops = ", ".join(f"{h['from']}->{h['to']} {h['count']}" for h in header["observation"]["hops"])
-    print(f"REPLAY VERIFIED {header['scenario']} commands={facts['commands']} replies={facts['replies']} "
-          f"{trades}; book {books}; hops {hops}")
+    hops = ", ".join(f"{c['from']}->{c['to']} {c['count']}" for c in header["connections"])
+    print(f"REPLAY VERIFIED {run['scenario']} commands={facts['commands']} replies={facts['replies']} "
+          f"{trades}; book {books}; connections {hops}")
 
 
 def comparable(path):
@@ -555,7 +518,7 @@ def main():
     args = parser.parse_args()
     try:
         args.run(args)
-    except (Invalid, KeyError, OSError, StopIteration) as error:
+    except (Invalid, KeyError, OSError, StopIteration, replay_contract.ContractError) as error:
         print(f"REPLAY INVALID: {error}", file=sys.stderr)
         sys.exit(1)
 

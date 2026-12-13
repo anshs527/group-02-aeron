@@ -1475,3 +1475,75 @@ Mutations, each restored afterwards, were all caught (12/12):
 Not covered: interactive clicking (the check reads the DOM rendered for each
 `at=` path), Firefox and Safari. No new dependencies; no commits, pushes or
 package installs.
+
+## Replay trace format, issue #64 — 2026-12-13
+
+Implemented on the local branch `keshav-replay-viewer-issues`. It is based on
+the merge of the #65 and #68 branches (PR #81 and PR #80), because the replay
+code it builds on is not on `main` yet. Not pushed.
+
+Replay trace format version 1 ([replay-format.md](replay-format.md)) replaces
+the provisional `0.1` recording format. It specifies:
+- run metadata, participants, clocks, observers and observed connections;
+- ordered events, gaps, statuses and book checkpoints;
+- integer ranges, and optional timestamps in per-observer clock domains, never
+  compared across domains;
+- correlation rules, including both execution reports of a trade.
+
+There are two validators: `viewer/replay_contract.js` (browser and Node) and
+`scripts/replay_contract.py` (producer, standard library only). They return
+the same error code and line on every shared conformance case. The packager
+emits and verifies version 1 through the Python module. The bundled recording
+was re-exported from a real run.
+
+Environment: Docker `ubuntu:24.04` on Apple silicon (Linux aarch64, GCC 13.3.0,
+CMake 3.31.6, Python 3.12.3). On the macOS host: Node 24.18.1 and Google
+Chrome 158.0.8127.108.
+
+**The export.** Done in the container's clean clone, checked out at `6a3113d`
+with the #64 working files copied in (the header lists them as changed
+paths). The incremental Release build had nothing to rebuild.
+`bash scripts/event_tap.sh build/release capture viewer/recordings/partial_fill_then_cancel.jsonl`
+printed `REPLAY PACKAGED … connections=4 orders=2`, `REPLAY VERIFIED …` and
+`EVENT TAP OK scenario=capture`. Compared with the previous bundled recording,
+ignoring `timeNs`, `epoch` and `pid`, the body is identical (13 lines).
+
+| Check | Result |
+| --- | --- |
+| `python3 -I tests/replay_contract_test.py` | 10/10 passed: 90 conformance cases, every error code exercised, fixtures fresh |
+| `node tests/replay_contract_test.js` | 7/7 passed: the same 90 cases with the same codes and lines; the Python-derived correlation of all 3 synthetic fixtures is accepted |
+| `python3 -I tests/replay_package_test.py` | 11/11 passed |
+| `node tests/replay_viewer_test.js` | 22/22 passed |
+| `python3 -I tests/replay_live_test.py` | passed |
+| `python3 -I tests/replay_browser_check.py` | `BROWSER CHECK OK positions=13 seek_paths=6 messages=8 trade=1:4@100:2 book Sell:100:10 -> Sell:100:6 -> empty` |
+| Container `ctest --test-dir build/release -L replay` | 8/8 passed, including the new `replay_contract` and `event_tap_capture` against the version 1 bundle |
+
+The container has no Node, so `replay_contract_viewer` and
+`replay_viewer_model` ran on the host only. Host CMake is not installed, so
+the new `replay_contract_viewer` registration was not configured anywhere;
+its command was run directly.
+
+Mutations, each restored afterwards, were all caught (14/14). They spanned both
+validators:
+- dropping the non-integer literal check;
+- the observer half of checkpoint placement;
+- linking rejects to orders;
+- per-observer correlation;
+- strict `seq` continuity;
+- the replace-ended `done` state;
+- clocks of participants inside the exchange;
+- strict JSON equality (`true` vs `1`);
+- half-trade detection;
+- `resting` on replies;
+- derived connections.
+
+The equality mutant first survived; a conformance case now catches it.
+
+Not covered:
+- x86-64;
+- Firefox and Safari;
+- validating files on load in the viewer (issue #66).
+
+Found but not changed: `scripts/event_tap.sh` is mode 100644 in git, so it
+must be run with `bash`, as CTest does. No new dependencies; no pushes or
+package installs.
