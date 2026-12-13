@@ -34,6 +34,7 @@ class Relay:
             raise RuntimeError("relay did not start: " + ready + self.process.stderr.read())
         host_port = ready.split("http://", 1)[1].strip().rstrip("/")
         self.host, port = host_port.rsplit(":", 1)
+        self.host = self.host.strip("[]")
         self.port = int(port)
 
     def send(self, *lines):
@@ -110,6 +111,22 @@ class RelayTest(unittest.TestCase):
         relay = Relay(*args, record=record)
         self.relays.append(relay)
         return relay
+
+    def test_future_cursor_replays_available_history(self):
+        relay = self.relay()
+        relay.send(line(1), line(2))
+        relay.wait_for(lambda status: status["lastId"] == 2)
+        self.assertEqual([event_id for event_id, _ in relay.events(2, last_id=100)], [1, 2])
+
+    def test_ipv6_loopback(self):
+        try:
+            with socket.socket(socket.AF_INET6) as sock:
+                sock.bind(("::1", 0))
+        except OSError as error:
+            self.skipTest(f"IPv6 loopback unavailable: {error}")
+        relay = self.relay("--host", "::1")
+        self.assertEqual(relay.host, "::1")
+        self.assertEqual(relay.status()["lastId"], 0)
 
     def test_resume_after_disconnect_has_no_duplicates_or_losses(self):
         relay = self.relay("--buffer", "100")

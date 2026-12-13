@@ -24,6 +24,7 @@ import json
 import os
 import queue
 import signal
+import socket
 import socketserver
 import sys
 import threading
@@ -77,6 +78,8 @@ class Hub:
         subscriber = queue.Queue(maxsize=self.client_queue)
         subscriber.slow = False
         with self.lock:
+            if last_id >= self.next_id:
+                last_id = 0  # Cursor from an earlier relay process.
             backlog = [entry for entry in self.history if entry[0] > last_id]
             first = backlog[0][0] if backlog else self.next_id
             trimmed = first > last_id + 1
@@ -189,6 +192,10 @@ class Server(socketserver.ThreadingMixIn, http.server.HTTPServer):
     allow_reuse_address = True
 
 
+class IPv6Server(Server):
+    address_family = socket.AF_INET6
+
+
 def loopback(host):
     if host == "localhost":
         return True
@@ -218,11 +225,13 @@ def main():
 
     record = open(args.record, "a", encoding="utf-8") if args.record else None
     hub = Hub(args.buffer, args.client_queue, record)
-    server = Server((args.host, args.port), handler_for(hub, args.heartbeat_ms / 1000,
-                                                       args.write_timeout_ms / 1000))
+    server_type = IPv6Server if ":" in args.host else Server
+    handler = handler_for(hub, args.heartbeat_ms / 1000, args.write_timeout_ms / 1000)
+    server = server_type((args.host, args.port), handler)
     threading.Thread(target=server.serve_forever, daemon=True).start()
     host, port = server.server_address[:2]
-    print(f"RELAY READY url=http://{host}:{port}/", flush=True)
+    url_host = f"[{host}]" if server.address_family == socket.AF_INET6 else host
+    print(f"RELAY READY url=http://{url_host}:{port}/", flush=True)
 
     stop = threading.Event()
     signal.signal(signal.SIGTERM, lambda *_: stop.set())
