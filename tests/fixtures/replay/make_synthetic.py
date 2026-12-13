@@ -21,7 +21,8 @@ from replay_package import js_wrapper  # noqa: E402
 
 VIEWER_RECORDINGS = os.path.join(HERE, "..", "..", "..", "viewer", "recordings")
 # Also bundled with the viewer (demo buttons).
-BUNDLED = ["synthetic_partial_fill_then_cancel", "synthetic_gateway_hops", "synthetic_replace_and_rejects"]
+BUNDLED = ["synthetic_partial_fill_then_cancel", "synthetic_gateway_hops", "synthetic_replace_and_rejects",
+           "synthetic_md_gap_recovery"]
 
 EPOCH = 1
 FIRMS = [{"id": "client-1", "kind": "client", "route": 1, "clientId": 1, "name": "Firm A"},
@@ -30,8 +31,8 @@ EXCHANGE = {"id": "exchange", "kind": "exchange", "name": "Exchange"}
 CLOCK = {"id": "exchange-clock", "at": "exchange", "source": "synthetic (made-up values, no real clock)", "unit": "ns"}
 
 
-def header(scenario, description, participants, observers, clocks=(CLOCK,)):
-    return {"type": "header", "format": replay_contract.FORMAT, "formatVersion": replay_contract.FORMAT_VERSION,
+def header(scenario, description, participants, observers, clocks=(CLOCK,), version=replay_contract.FORMAT_VERSION):
+    return {"type": "header", "format": replay_contract.FORMAT, "formatVersion": version,
             "run": {"scenario": scenario, "origin": "synthetic", "description": "SYNTHETIC development fixture "
                     "for the replay contract (issue #64). Hand-written, not captured: " + description},
             "participants": participants, "clocks": list(clocks), "observers": observers, "connections": []}
@@ -188,10 +189,70 @@ def gateway_hops():
     ])
 
 
+def md_gap_recovery():
+    """Market-data recovery (#71, format version 2), shaped like the capture by
+    md_recovery_capture: the subscriber synchronizes, misses seq 2 while away,
+    sees seq 3 (a gap, stale), recovers from a snapshot at 2 plus the buffered
+    seq 3, then applies seq 4. Two observers: the exchange's published book and
+    the subscriber's tap, each on its own host's clock."""
+    sub = {"id": "subscriber-1", "kind": "subscriber", "name": "Subscriber"}
+    clocks = (CLOCK, {"id": "subscriber-clock", "at": "subscriber-1",
+                      "source": "synthetic (made-up values, no real clock)", "unit": "ns"})
+    observers = [{"id": "exchange-publisher", "at": "exchange", "clock": "exchange-clock"},
+                 {"id": "subscriber-tap", "at": "subscriber-1", "clock": "subscriber-clock"}]
+    hop = {"from": "exchange", "to": "subscriber-1"}
+    ask5, bid99, bid98, ask3 = ({"side": "Sell", "priceTicks": 101, "quantity": 5}, {"side": "Buy", "priceTicks": 99, "quantity": 2},
+                                {"side": "Buy", "priceTicks": 98, "quantity": 1}, {"side": "Sell", "priceTicks": 101, "quantity": 3})
+    seq = [0]
+
+    def md(time, msg, **fields):
+        seq[0] += 1
+        stream = "incremental" if msg == "LevelUpdate" else "snapshot"
+        return dict({"seq": seq[0], "type": "md", "observer": "subscriber-tap", "hop": hop, "stream": stream, "msg": msg,
+                     "sessionId": 71, "symbolId": 1}, **fields, timeNs=time)
+
+    def update(time, sequence, side, price, quantity):
+        return md(time, "LevelUpdate", sequence=sequence, updateIndex=0, updateCount=1, side=side, priceTicks=price, quantity=quantity)
+
+    def book(state, sequence, levels, gaps, recoveries, failure=None):
+        line = {"type": "book", "observer": "subscriber-tap", "afterSeq": seq[0], "state": state, "sequence": sequence, "levels": levels}
+        if failure:
+            line["failure"] = failure
+        return dict(line, gaps=gaps, recoveries=recoveries)
+
+    def published(time, sequence, levels):
+        return {"type": "book", "observer": "exchange-publisher", "state": "published", "sequence": sequence, "levels": levels, "timeNs": time}
+
+    def subscription(time, state):
+        return {"type": "subscription", "observer": "subscriber-tap", "state": state, "timeNs": time}
+
+    lines = [header("synthetic_md_gap_recovery", "made-up timestamps; the shape of md_recovery_capture's evidence "
+                    "(issue #71).", [EXCHANGE, sub], observers, clocks, version=replay_contract.MD_FORMAT_VERSION),
+             {"type": "status", "state": "open", "epoch": 71},
+             subscription(1000, "joined"), published(1100, 0, [])]
+    lines += [md(1200, "SnapshotBegin", snapshotId=1, sequence=0, levelCount=0), book("recovering", 0, [], 0, 0),
+              md(1210, "SnapshotEnd", snapshotId=1, sequence=0, levelCount=0), book("synchronized", 0, [], 0, 1),
+              published(2000, 1, [ask5]),
+              update(2010, 1, "Sell", 101, 5), book("synchronized", 1, [ask5], 0, 1),
+              subscription(3000, "left"), published(3100, 2, [bid99, ask5]), subscription(3500, "joined"),
+              published(4000, 3, [bid99, bid98, ask5]),
+              update(4010, 3, "Buy", 98, 1), book("stale", 1, [ask5], 1, 1, "sequence gap"),
+              md(4100, "SnapshotBegin", snapshotId=2, sequence=2, levelCount=2),
+              md(4110, "SnapshotLevel", snapshotId=2, levelIndex=0, side="Buy", priceTicks=99, quantity=2),
+              md(4120, "SnapshotLevel", snapshotId=2, levelIndex=1, side="Sell", priceTicks=101, quantity=5),
+              md(4130, "SnapshotEnd", snapshotId=2, sequence=2, levelCount=2),
+              book("synchronized", 3, [bid99, bid98, ask5], 1, 2, "sequence gap"),
+              published(5000, 4, [bid99, bid98, ask3]),
+              update(5010, 4, "Sell", 101, 3), book("synchronized", 4, [bid99, bid98, ask3], 1, 2, "sequence gap"),
+              {"type": "status", "state": "closed", "epoch": 71}]
+    return finish(lines)
+
+
 FIXTURES = {
     "synthetic_partial_fill_then_cancel.jsonl": partial_fill_then_cancel,
     "synthetic_replace_and_rejects.jsonl": replace_and_rejects,
     "synthetic_gateway_hops.jsonl": gateway_hops,
+    "synthetic_md_gap_recovery.jsonl": md_gap_recovery,
 }
 
 
