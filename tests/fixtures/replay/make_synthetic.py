@@ -3,7 +3,9 @@
 
 Nothing here was observed: identifiers follow the acceptance fixtures, and the
 timestamps are small made-up numbers. Header connections and correlation come
-from scripts/replay_contract.py's derive(), never typed by hand.
+from scripts/replay_contract.py's derive(), never typed by hand. The first
+trace is also written as viewer/recordings/synthetic_partial_fill_then_cancel.js,
+so the viewer can open it from file:// (?demo=synthetic_partial_fill_then_cancel).
 
   python3 tests/fixtures/replay/make_synthetic.py           rewrite the files
   python3 tests/fixtures/replay/make_synthetic.py --check   exit 1 if any is stale
@@ -15,6 +17,10 @@ import sys
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, "..", "..", "..", "scripts"))
 import replay_contract  # noqa: E402
+from replay_package import js_wrapper  # noqa: E402
+
+VIEWER_RECORDINGS = os.path.join(HERE, "..", "..", "..", "viewer", "recordings")
+BUNDLED = "synthetic_partial_fill_then_cancel"  # also bundled with the viewer
 
 EPOCH = 1
 FIRMS = [{"id": "client-1", "kind": "client", "route": 1, "clientId": 1, "name": "Firm A"},
@@ -188,11 +194,20 @@ FIXTURES = {
 }
 
 
+def outputs():
+    """{path: content} for every generated file."""
+    files = {}
+    for name, build in FIXTURES.items():
+        files[os.path.join(HERE, name)] = build()
+    bundled = files[os.path.join(HERE, BUNDLED + ".jsonl")]
+    files[os.path.normpath(os.path.join(VIEWER_RECORDINGS, BUNDLED + ".js"))] = js_wrapper(BUNDLED, bundled)
+    return files
+
+
 def main(argv):
     stale = []
-    for name, build in FIXTURES.items():
-        path = os.path.join(HERE, name)
-        content = build()
+    for path, content in outputs().items():
+        name = os.path.relpath(path, os.path.join(HERE, "..", "..", ".."))
         if "--check" in argv:
             try:
                 with open(path, encoding="utf-8") as file:

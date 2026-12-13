@@ -4,6 +4,10 @@
 (function (root) {
   "use strict";
 
+  // The replay contract (issue #64): a <script> before this one in the page,
+  // require() under Node.
+  const Contract = root.ReplayContract || (typeof require !== "undefined" ? require("./replay_contract.js") : undefined);
+
   class ReplayModel {
     constructor(options) {
       this.capacity = (options && options.capacity) || 5000;
@@ -17,7 +21,9 @@
       this.invalid = 0; // live messages that were not JSON objects
       this.writer = "unknown"; // last writer status from the reader
       this.connection = "offline";
-      this.lastSeq = 0;
+      // Last seq per observer: each observer numbers its own events (a trace
+      // with a gateway tap and an engine tap has two seq 1s, docs/replay-format.md).
+      this.lastSeqs = new Map();
       this.restarts = 0;
       this.epoch = undefined; // writer epoch of the current run, when lines carry it
     }
@@ -37,7 +43,7 @@
         // status was lost (for example in a relay gap on reconnect). Lines
         // without an epoch (older files) rely on the "open" status alone.
         this.restarts++;
-        this.lastSeq = 0;
+        this.lastSeqs.clear();
         if (item.type !== "status") this.writer = "open";
       }
       if (item.epoch !== undefined) this.epoch = item.epoch;
@@ -46,25 +52,35 @@
           if (this.writer !== "unknown" && this.writer !== "waiting") this.restarts++;
           // A (re)opened tap numbers its records from 1 again; a reader that
           // starts from the latest record begins mid-sequence, which is fine.
-          this.lastSeq = 0;
+          this.lastSeqs.clear();
         }
         this.writer = item.state;
         return this.push(item);
       }
       if (item.type === "gap") {
         this.missed += item.missed || 0;
-        if (item.toSeq !== undefined) this.lastSeq = Math.max(this.lastSeq, item.toSeq);
+        if (item.toSeq !== undefined) this.lastSeqs.set(item.observer || "", Math.max(this.lastSeqOf(item), item.toSeq));
         return this.push(item);
       }
       if (typeof item.seq === "number") {
-        if (item.seq <= this.lastSeq) {
+        const last = this.lastSeqOf(item);
+        if (item.seq <= last) {
           this.duplicates++;
           return false;
         }
-        if (this.lastSeq !== 0 && item.seq !== this.lastSeq + 1) this.sequenceBreaks++;
-        this.lastSeq = item.seq;
+        if (last !== 0 && item.seq !== last + 1) this.sequenceBreaks++;
+        this.lastSeqs.set(item.observer || "", item.seq);
       }
       return this.push(item);
+    }
+
+    lastSeqOf(item) {
+      return this.lastSeqs.get(item.observer || "") || 0;
+    }
+
+    // The last seq of the trace's only (unnamed) observer, as most traces have.
+    get lastSeq() {
+      return this.lastSeqs.get("") || 0;
     }
 
     push(item) {
@@ -77,7 +93,15 @@
       return true;
     }
 
+    // Lines already parsed and validated (ReplaySession.loadText).
+    loadItems(items) {
+      let added = 0;
+      for (const item of items) if (this.add(item)) added++;
+      return added;
+    }
+
     // Offline: a stored replay, one JSON object per line. Throws on a bad line.
+    // Parses only; ReplaySession.loadText also validates against the contract.
     loadText(text) {
       const lines = text.split(/\r?\n/);
       let added = 0;
@@ -365,9 +389,46 @@
     }
   }
 
+  // What to do about each contract error (docs/replay-format.md section 9),
+  // shown with the error so the person loading the file knows the next step.
+  const HINTS = {
+    "not-json": "Open a replay .jsonl file: one JSON object per line.",
+    "not-object": "Open a replay .jsonl file: one JSON object per line.",
+    "non-integer-number": "Prices, quantities and identifiers are integers; the producer wrote a fraction or exponent.",
+    "missing-header": "The file is empty.",
+    "misplaced-header": "A trace has one header, on its first line; were two files joined?",
+    "unsupported-format": "This is not an exchange replay trace.",
+    "unsupported-version": "Re-export it with scripts/replay_package.py (docs/replay-demo.md); this viewer reads format version 1.",
+  };
+  const DEFAULT_HINT = "The file breaks the replay trace contract (docs/replay-format.md); fix the producer or re-export it.";
+
+  // A replay file that cannot be shown: the contract's first error, plus a hint.
+  class ReplayFileError extends Error {
+    constructor(error) {
+      const hint = HINTS[error.code] || DEFAULT_HINT;
+      super(error.message + " " + hint);
+      this.name = "ReplayFileError";
+      this.code = error.code;
+      this.line = error.line;
+      this.hint = hint;
+    }
+  }
+
+  // Validates a stored replay against the contract. A header on the first line
+  // is always checked, as a trace; a file without one (a live relay recording,
+  // or raw reader output) is checked as a headerless stream. Returns the parsed
+  // lines; throws a ReplayFileError for the first problem.
+  function validateReplay(text) {
+    if (!Contract) throw new Error("replay_contract.js is not loaded");
+    const result = Contract.validate(text, { requireHeader: false });
+    if (!result.ok) throw new ReplayFileError(result.error);
+    return result.items;
+  }
+
   // What the page shows: one model, plus the live stream when there is one.
-  // Opening a file parses it into a fresh model first; only if that succeeds
-  // is the stream closed and the model replaced. A bad file changes nothing.
+  // Opening a file validates and parses it into a fresh model first; only if
+  // that succeeds is the stream closed and the model replaced. A bad file
+  // changes nothing.
   class ReplaySession {
     constructor(options) {
       this.options = options || {};
@@ -381,11 +442,14 @@
       this.model.connection = "connecting";
     }
 
-    // Offline playback of a stored replay. Throws on a bad file, leaving the
-    // current model and stream untouched.
+    // Offline playback of a stored replay. Throws a ReplayFileError on a file
+    // that breaks the contract, leaving the current model and stream untouched.
+    // A stored file is shown whole: the live history cap does not trim it.
     loadText(text) {
-      const next = new ReplayModel(this.options);
-      next.loadText(text);
+      const items = validateReplay(text);
+      const capacity = Math.max(this.options.capacity || 5000, items.length);
+      const next = new ReplayModel(Object.assign({}, this.options, { capacity }));
+      next.loadItems(items);
       if (this.source) {
         this.source.close();
         this.source = null;
@@ -400,5 +464,6 @@
 
   root.ReplayModel = ReplayModel;
   root.ReplaySession = ReplaySession;
-  if (typeof module !== "undefined" && module.exports) module.exports = { ReplayModel, ReplaySession };
+  root.ReplayFileError = ReplayFileError;
+  if (typeof module !== "undefined" && module.exports) module.exports = { ReplayModel, ReplaySession, ReplayFileError, validateReplay };
 })(typeof window !== "undefined" ? window : globalThis);

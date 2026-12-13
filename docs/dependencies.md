@@ -37,6 +37,15 @@ an existing Chrome or Chromium; it was run with Google Chrome 158.0.8127.108 on
 macOS. No browser is installed, pinned or required by this project, and
 presenting the bundled recording needs only a browser.
 
+The replay contract and playback controls (issues #64 and #66) add no
+dependency. `scripts/replay_contract.py` uses only the Python 3 standard
+library. The viewer's `replay_contract.js` and `replay_playback.js` are plain
+scripts with no build step, so the offline demo still opens from `file://`.
+Issue #66 asked for a TypeScript viewer. Instead, `replay_playback.js` carries
+JSDoc types under `// @ts-check`, so TypeScript can check it
+(`tsc --noEmit --allowJs --checkJs`) without compiling anything. TypeScript is
+neither installed nor pinned, and that check has not been run.
+
 ## Platform setup
 
 ### Linux
