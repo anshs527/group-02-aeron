@@ -19,6 +19,8 @@ No mocked transport stands in for Aeron.
 The repository also includes a single-symbol order book, gateway validation,
 and a runnable [local trading loop](docs/local-trading.md). Run the reference
 sell, partial fill, and cancel scenario with `bash scripts/local_trading.sh build/debug`.
+To watch a local run in a browser, follow [local live replay viewing](docs/live-replay.md):
+an opt-in exchange event tap, off by default and in benchmarks.
 The [aggregated market-data contract](docs/market-data.md) provides schema 422,
 validated codecs, and snapshot/recovery semantics. Live market-data publishing,
 workloads, the autonomous controller, monitoring, VM provisioning, and cloud

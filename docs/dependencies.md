@@ -20,6 +20,15 @@ isolated network namespace. See [UDP private trading routes](local-trading.md#ud
 The services and native driver have no Python runtime dependency. Native driver
 optional BSD/UUID libraries are discovered by upstream and their fallbacks suffice.
 
+Local live replay viewing (issue #72, [live-replay.md](live-replay.md)) adds no
+pinned dependency. Its relay, `scripts/replay_live.py`, and its tests use only
+the Python 3 standard library from the OS. CMake now finds a Python 3
+interpreter when tests are enabled, to run the relay test. The viewer is plain
+HTML and JavaScript that loads no external resources; any current browser
+renders it. Its model test (`replay_viewer_model`) runs only when Node.js is
+installed, uses only Node built-ins, and was run with Node 24.18.1. Node.js is
+not required or installed by `requirements-ubuntu.txt`.
+
 ## Platform setup
 
 ### Linux

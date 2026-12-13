@@ -1226,3 +1226,57 @@ and response timeouts, reconciling with workload metadata. These counts describe
 this run and vary with scheduling. The identity-reject scenario also passed
 with the metrics directory unavailable. Ubuntu 24.04 and controlled monitoring
 overhead were outside this verification run.
+
+## Local live replay viewing, issue #72 — 2026-12-12
+
+Implemented in the working tree (not committed). The design and checks are in
+[live-replay.md](live-replay.md). The prerequisite replay issues (#64–#70) were
+still open, so the line format is provisional and the viewer is minimal.
+
+Environment: Docker `ubuntu:24.04` on Apple silicon (Linux aarch64, GCC 13.3.0,
+CMake 3.31.6, Python 3.12.3). Node.js 24.18.1 on the macOS host ran the viewer
+model test; the container has no Node.js and no browser.
+
+| Command | Result |
+| --- | --- |
+| `bash scripts/format.sh --check` | exit 0 |
+| debug: build, `-L unit`, `-L integration` (with the timeout) | exit 0; 16/16; 42/42 |
+| release: build, `-L unit`, `-L integration` (with the timeout) | exit 0; 16/16; 42/42 |
+| asan: build, `-L unit`, `-L integration` (with the timeout) | exit 0; 14/16; 41/42 (see below) |
+| `ctest -L replay` tests (`event_tap`, `replay_live_relay`, `event_tap_{acceptance,stalled-reader,live-relay}`) | passed in all three presets |
+| `node tests/replay_viewer_test.js` (host) | 5/5 passed |
+| `bash scripts/local_workload.sh build/debug steady` | `WORKLOAD SCENARIO OK steady`, with the new tap-off assertion |
+
+The ASan failures were in tests this change doesn't touch, in this container:
+- `market_data_consumer` (#55) timed out at 60 s. It did the same before this
+  change, and it passed in 1.36 s in GitHub's ASan job on #55.
+- `local_workload_overload` failed `response.all percentiles not ordered: none
+  none none none`: under ASan in this slower container, every measured reply
+  timed out. The new tap-off assertion ran before that point and passed. This
+  exact message was not re-run on unmodified `main`.
+
+The first ASan run also timed out `event_tap`: its race test wrote a fixed
+2,000,000 records, about 1000 times slower under ASan. The race test now writes
+for a fixed 400 ms. After the change, `hft_event_tap_tests` passed 8/8 in each
+of 3 runs per preset (0.40 s Debug/Release, 0.65 s ASan).
+
+Observed in the integration scenarios (counts vary with scheduling):
+- acceptance: 3 commands and 5 replies matched the fixture in order, with
+  resting counts 1, 1, 0 and a closed status.
+- stalled-reader: with the reader stopped for the whole `steady` workload on a
+  16-record tap, the exchange and trader reconciled. The resumed reader
+  accounted for all 1,984 records: 16 read, 1,968 in one gap.
+- live-relay: 21 streamed lines equalled the recording. Both runs (restart, new
+  epoch) matched the fixture. A resume from the start past the 12-line buffer
+  reported a relay gap of 9. After the relay was killed, a third run completed
+  and the reader exited 1.
+
+Mutations, each restored afterwards: 17 in the container (tap gap and seqlock
+handling, writer states, tmpfs check, option scope, exchange capture, relay
+resume, gaps, slow browsers, recording, loopback, and the stalled-reader setup)
+and 7 viewer-model mutations on the host. All were caught. The two seqlock
+mutations were caught in each of 3 repeats.
+
+Not covered: rendering and interaction in a real browser; Ubuntu 24.04 x86-64;
+the cost of the tap when enabled, which was not measured. No commits, pushes,
+package installs or provisioned resources.

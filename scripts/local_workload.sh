@@ -140,6 +140,10 @@ run() {
   kill -TERM "$exchange"
   status=0; wait "$exchange" || status=$?
   [[ $status == 0 ]] || { echo "$tag: exchange status $status (resting orders?)" >&2; exit 1; }
+  # Measured runs never stream: the event tap (issue #72) must be off.
+  if grep -q '^EXCHANGE EVENT TAP' "$logs/$tag-exchange.log"; then
+    echo "$tag: event tap enabled in a workload run" >&2; exit 1
+  fi
   # Every published command was processed and every event was received.
   local sent events
   sent=$(sed -n 's/^WORKLOAD OK sent=\([0-9]*\) .*/\1/p' "$logs/$tag-trader.log")
