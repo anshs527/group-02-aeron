@@ -211,6 +211,10 @@ if(BUILD_TESTING)
     add_test(NAME replay_contract_viewer
       COMMAND "${HFT_NODE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/replay_contract_test.js")
     set_tests_properties(replay_contract_viewer PROPERTIES LABELS "unit;replay" TIMEOUT 20)
+    # Issue #66: playback controls and validated file loading.
+    add_test(NAME replay_playback
+      COMMAND "${HFT_NODE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/replay_playback_test.js")
+    set_tests_properties(replay_playback PROPERTIES LABELS "unit;replay" TIMEOUT 30)
   endif()
   # Issue #64: the producer's contract validator on the same conformance cases.
   add_test(NAME replay_contract

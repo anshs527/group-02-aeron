@@ -5,6 +5,7 @@ Run as: python3 -I tests/replay_live_test.py
 import http.client
 import json
 import os
+import re
 import socket
 import subprocess
 import sys
@@ -242,11 +243,22 @@ class RelayTest(unittest.TestCase):
         relay = self.relay()
         connection = http.client.HTTPConnection(relay.host, relay.port, timeout=5)
         for path, marker in (("/", b"<title>Exchange replay viewer</title>"),
-                             ("/replay_view.js", b"class ReplayModel")):
+                             ("/replay_view.js", b"class ReplayModel"),
+                             ("/replay_contract.js", b"function validate("),
+                             ("/replay_playback.js", b"class PlaybackController")):
             connection.request("GET", path)
             response = connection.getresponse()
             self.assertEqual(response.status, 200)
             self.assertIn(marker, response.read())
+        # Every script the page loads is served, so live viewing never lacks one.
+        with open(RELAY.parent.parent / "viewer" / "index.html", encoding="utf-8") as file:
+            scripts = re.findall(r'<script src="([^"]+)"', file.read())
+        self.assertIn("replay_playback.js", scripts)
+        for script in scripts:
+            connection.request("GET", "/" + script)
+            response = connection.getresponse()
+            response.read()
+            self.assertEqual(response.status, 200, script)
         connection.request("GET", "/../README.md")
         response = connection.getresponse()
         self.assertEqual(response.status, 404)

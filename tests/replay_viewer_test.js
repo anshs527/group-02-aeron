@@ -8,6 +8,9 @@ const { ReplayModel, ReplaySession } = require(path.join(__dirname, "..", "viewe
 const tests = [];
 const test = (name, body) => tests.push([name, body]);
 const record = (seq, extra) => Object.assign({ seq, timeNs: seq, from: 1, msg: "NewOrder" }, extra);
+// A record that satisfies the replay contract (issue #64), for files a session loads.
+const order = (seq) => ({ seq, timeNs: seq, from: 1, msg: "NewOrder", clientId: 1, clientOrderId: seq, symbolId: 1,
+  side: "Buy", priceTicks: 100, quantity: 1 });
 
 test("follows live, pauses, rewinds and returns to live", () => {
   const m = new ReplayModel({ capacity: 100 });
@@ -155,7 +158,7 @@ test("each file loads into a fresh model and replaces the previous one", () => {
   session.model.add(record(1));
   session.model.add(record(2));
   const live = session.model;
-  const file = (seqs) => seqs.map((n) => JSON.stringify(record(n))).join("\n") + "\n";
+  const file = (seqs) => seqs.map((n) => JSON.stringify(order(n))).join("\n") + "\n";
   session.loadText(file([10, 11, 12]));
   assert.deepEqual(closed, [true], "the live stream is closed on entering offline playback");
   assert.equal(session.source, null);
@@ -178,14 +181,14 @@ test("a parse failure leaves the current session intact", () => {
   session.model.add(record(2));
   const before = session.model;
   const snapshot = JSON.stringify(before.summary());
-  assert.throws(() => session.loadText(JSON.stringify(record(7)) + "\nnot json\n"), /line 2/);
+  assert.throws(() => session.loadText(JSON.stringify(order(7)) + "\nnot json\n"), /line 2: not valid JSON/);
   assert.equal(session.model, before);
   assert.equal(JSON.stringify(session.model.summary()), snapshot);
   assert.deepEqual(session.model.history.map((i) => i.seq), [1, 2]);
   assert.deepEqual(closed, [], "the live stream stays open");
   assert.notEqual(session.source, null);
   // Same for offline: a bad second file keeps the first.
-  session.loadText(JSON.stringify(record(5)) + "\n");
+  session.loadText(JSON.stringify(order(5)) + "\n");
   assert.throws(() => session.loadText("{oops\n"));
   assert.deepEqual(session.model.history.map((i) => i.seq), [5]);
 });

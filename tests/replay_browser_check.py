@@ -55,6 +55,12 @@ class Page(html.parser.HTMLParser):
         self.lifecycle = []
         self.related_rows = []
         self.recording = ""
+        self.load_error = ""
+        self.load_error_shown = False
+        self.play_state = None
+        self.speed = None
+        self.position = None
+        self.recorded = ""
         self.warnings = []
         self._in = []  # (tag, purpose)
 
@@ -90,6 +96,17 @@ class Page(html.parser.HTMLParser):
             self.lifecycle.append(int(a["data-index"]))
         elif a.get("id") == "recording":
             purpose = "recording"
+        elif a.get("id") == "load-error":
+            purpose = "load_error"
+            self.load_error_shown = "hidden" not in a
+        elif a.get("id") == "play":
+            self.play_state = a.get("data-state")
+        elif a.get("id") == "speed":
+            self.speed = a.get("data-speed")
+        elif a.get("id") == "position":
+            self.position = int(a["data-position"]) if "data-position" in a else None
+        elif a.get("id") == "recorded":
+            purpose = "recorded"
         elif tag == "li" and self._in and self._in[-1][1] == "warnings":
             purpose = "warning"
             self.warnings.append("")
@@ -109,6 +126,10 @@ class Page(html.parser.HTMLParser):
             self.current_cells[-1] += data
         if "recording" in purposes:
             self.recording += data
+        if "load_error" in purposes:
+            self.load_error += data
+        if "recorded" in purposes:
+            self.recorded += data
         if purposes and purposes[-1] == "warning":
             self.warnings[-1] += data
 
@@ -233,15 +254,41 @@ def main():
             if got != want:
                 failures.append(f"seek path {path}: got {got!r}, expected {want!r}")
         bad = render(browser, profile, "demo=..%2Fsecret")
-        if "invalid name" not in bad.recording:
-            failures.append(f"an unsafe demo name was not refused: {bad.recording!r}")
+        if "invalid name" not in bad.load_error or not bad.load_error_shown:
+            failures.append(f"an unsafe demo name was not refused on the page: {bad.load_error!r}")
+        if page.load_error_shown or page.load_error:
+            failures.append(f"a load error is shown after a good load: {page.load_error!r}")
+        # Playback (issue #66). Chrome's virtual time runs the page's timers, so
+        # 3 s of playback at 8x (125 ms per entry) plays the whole recording and
+        # stops at the end, paused, in exactly the view of opening the end.
+        played = render(browser, profile, "demo=partial_fill_then_cancel&play=1&speed=8")
+        flow, book_step, levels, trade, pending, orders, trades = expected[last]
+        got = (played.current, played.position, played.play_state, played.speed, played.flow, played.book_step,
+               sorted(played.levels), played.trade, played.trades)
+        want = (last, last, "paused", "800", flow, book_step, levels, trade, trades)
+        if got != want:
+            failures.append(f"autoplay to the end: got {got!r}, expected {want!r}")
+        # At 1x the same time covers only a few entries, and playback is still running.
+        running = render(browser, profile, "demo=partial_fill_then_cancel&at=2&play=1&speed=1")
+        if not (running.play_state == "playing" and running.speed == "100" and 2 < running.position < last
+                and running.current == running.position):
+            failures.append(f"playback at 1x: state={running.play_state} speed={running.speed} position={running.position}")
+        # The synthetic fixture (issue #64) is labelled as such, and recorded time
+        # is shown per entry: the two execution reports share a timestamp.
+        for at, recorded in ((1, "recorded +0.000 µs (exchange-clock)"), (6, "recorded +1.200 µs (exchange-clock)"),
+                             (7, "recorded +1.200 µs (exchange-clock)"), (0, "")):
+            synthetic = render(browser, profile, f"demo=synthetic_partial_fill_then_cancel&at={at}")
+            if not synthetic.recording.startswith("SYNTHETIC trace synthetic_partial_fill_then_cancel"):
+                failures.append(f"synthetic banner: {synthetic.recording[:80]!r}")
+            if synthetic.recorded != recorded or synthetic.play_state != "paused":
+                failures.append(f"synthetic at {at}: recorded {synthetic.recorded!r}, state {synthetic.play_state}")
     if failures:
         print("BROWSER CHECK FAILED\n" + "\n".join(failures))
         sys.exit(1)
     version = subprocess.run([browser, "--version"], capture_output=True, text=True).stdout.strip()
     books = " -> ".join(",".join(v[2]) or "empty" for i, v in enumerate(expected) if body[i].get("type") == "checkpoint")
     print(f"BROWSER CHECK OK positions={len(expected)} seek_paths={len(paths)} messages={len(seen_flows)} trade={expected[-1][3]} "
-          f"book {books}; browser {version}")
+          f"book {books}; playback autoplay=end 1x=running synthetic=4; browser {version}")
 
 
 if __name__ == "__main__":
