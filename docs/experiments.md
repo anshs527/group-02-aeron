@@ -55,3 +55,24 @@ by median response p99 must pass a second comparison with seeds 25, 26, and
 If no candidate passes discovery or confirmation, the selected setting is
 the default. Each comparison's raw histogram, metadata, and settings evidence
 is retained alongside `search.json`.
+
+## Other workloads and the allowlist
+
+`experiment.ALLOWED` is the single allowlist: `idle` yield|spin and `drainCap`
+1..64. The argparse choices use it, and `tests/test_diagnosis.py` checks that
+`workload_trader` (`cpp/tools/local_trading/options.hpp`) enforces the same
+values. `run()` and `experiment_search.evaluate()` also accept
+`workload=<steady spec text>` and `baseline=(idle, drainCap)`. The measurement
+counts, offered rate and 99% throughput floor then follow from the spec. The
+`seed=22` line is replaced per seed, as before. With the default arguments, the
+comparison is exactly the one above. `compare()` and `restore()` are
+unchanged. The bottleneck diagnosis ([diagnosis.md](diagnosis.md)) submits its
+proposals this way.
+
+## Tests
+
+CTest runs `python_experiment`, `python_experiment_search` and
+`python_diagnosis` as `unit` tests. `python_experiment_recovery` and
+`diagnosis_smoke` start processes, so they run as `integration` tests with
+bounded timeouts. Directly: `cd tests && python3 -m unittest test_experiment
+test_experiment_search test_experiment_recovery test_diagnosis`.

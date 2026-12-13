@@ -1,0 +1,95 @@
+{
+  "version": 1,
+  "splits": {
+    "training": {
+      "seeds": [
+        41,
+        42,
+        43
+      ],
+      "control": "training/control.spec",
+      "cases": [
+        {
+          "scenario": "S0-healthy",
+          "spec": "training/control.spec",
+          "idle": "yield",
+          "drainCap": 64,
+          "truth": "no-bottleneck"
+        },
+        {
+          "scenario": "S1-saturation",
+          "spec": "training/saturation.spec",
+          "idle": "yield",
+          "drainCap": 64,
+          "truth": "client-loop-saturation"
+        },
+        {
+          "scenario": "S2-drain",
+          "spec": "training/drain.spec",
+          "idle": "yield",
+          "drainCap": 1,
+          "truth": "drain-starvation"
+        },
+        {
+          "scenario": "S3-backpressure",
+          "spec": "training/backpressure.spec",
+          "idle": "yield",
+          "drainCap": 64,
+          "truth": "transport-backpressure"
+        },
+        {
+          "scenario": "S4-idle",
+          "spec": "training/idle.spec",
+          "idle": "yield",
+          "drainCap": 64,
+          "truth": "idle-wakeup"
+        }
+      ]
+    },
+    "heldout": {
+      "seeds": [
+        51,
+        52,
+        53
+      ],
+      "control": "heldout/control.spec",
+      "cases": [
+        {
+          "scenario": "S0-healthy",
+          "spec": "heldout/control.spec",
+          "idle": "yield",
+          "drainCap": 64,
+          "truth": "no-bottleneck"
+        },
+        {
+          "scenario": "S1-saturation",
+          "spec": "heldout/saturation.spec",
+          "idle": "yield",
+          "drainCap": 64,
+          "truth": "client-loop-saturation"
+        },
+        {
+          "scenario": "S2-drain",
+          "spec": "heldout/drain.spec",
+          "idle": "yield",
+          "drainCap": 2,
+          "truth": "drain-starvation"
+        },
+        {
+          "scenario": "S3-backpressure",
+          "spec": "heldout/backpressure.spec",
+          "idle": "yield",
+          "drainCap": 64,
+          "truth": "transport-backpressure"
+        },
+        {
+          "scenario": "S4-idle",
+          "spec": "heldout/idle.spec",
+          "idle": "yield",
+          "drainCap": 64,
+          "truth": "idle-wakeup"
+        }
+      ]
+    }
+  }
+}

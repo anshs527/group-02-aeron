@@ -7,6 +7,9 @@
 #                   response digests must match.
 #   overload        the exchange is paused for 1.5 s mid-measurement; failed
 #                   sends, timeouts and late responses must all be counted.
+#   diagnostic      one run of $HFT_BASELINE_SPEC into the given directory (issue
+#                   #35, docs/diagnosis.md). Reconciled like baseline, but send
+#                   failures, unsent commands and timeouts are recorded, not fatal.
 # Every run also writes latency histograms (issue #23) under the build tree's
 # logs directory; their sample counts must reconcile with the accounting.
 # These runs are functional validation, not benchmarks.
@@ -22,7 +25,7 @@ shift
 root=$(cd "$(dirname "$0")/.." && pwd)
 build=$(realpath "${1:-$root/build/debug}")
 scenario=${2:-steady}
-if [[ $scenario == baseline ]]; then
+if [[ $scenario == baseline || $scenario == diagnostic ]]; then
   logs=${3:?baseline trial directory required}
   tuning=("${@:4}")
 else
@@ -33,12 +36,13 @@ for ((i=0; i<${#tuning[@]}; i+=2)); do
 done
 case "$scenario" in
   baseline) spec="${HFT_BASELINE_SPEC:-$root/scripts/baseline.spec}" ;;
+  diagnostic) spec="${HFT_BASELINE_SPEC:?diagnostic requires HFT_BASELINE_SPEC}" ;;
   steady|burst|overload) spec="$root/tests/fixtures/workload/$scenario.txt" ;;
   repeat) spec="$root/tests/fixtures/workload/repeat.txt" ;;
   *) echo "Unknown scenario: $scenario" >&2; exit 2 ;;
 esac
 mkdir -p "$build/logs"
-if [[ $scenario == baseline ]]; then
+if [[ $scenario == baseline || $scenario == diagnostic ]]; then
   mkdir "$logs"
 else
   logs=$(mktemp -d "$build/logs/local-workload.XXXXXXXX")
@@ -207,6 +211,10 @@ case "$scenario" in
     [[ $(value "$meta" latency.response.all.count) == $(value "$meta" measurement.scheduled) ]]
     [[ $(value "$meta" latency.response.all.p99.all) == $(value "$meta" latency.response.all.p99) ]]
     [[ $(value "$meta" total.rejected) -gt 0 && $(value "$meta" total.fills) -gt 0 ]] ;;
+  diagnostic)
+    # Evidence only: run first already reconciled processes, invariants and
+    # histograms. Overload counters are what a diagnosis reads.
+    ;;
   repeat)
     run second
     for key in planDigest responseDigest events total.sent total.accepted total.cancelled \
