@@ -1366,3 +1366,70 @@ Not covered:
   `replay-demo.md`.
 
 No commits, pushes, package installs or provisioned resources.
+
+## Replay capture export, issue #65 — 2026-12-13
+
+Implemented in the working tree on a local branch (`keshav-issue-65-replay-export`)
+on top of the #70 branch (PR #76, stacked on PR #75); not committed. The replay
+trace format (#64) has no branch or PR yet, so the export uses the provisional
+recording format from #70, now `0.1-provisional`. It adds:
+- the observed hops (`observation`);
+- order and trade `correlation`;
+- per-checkpoint `provenance`.
+
+Details are in [replay-demo.md](replay-demo.md).
+
+Environment: Docker `ubuntu:24.04` on Apple silicon (Linux aarch64, GCC 13.3.0,
+CMake 3.31.6, Python 3.12.3). On the macOS host: Node 24.18.1 and Google
+Chrome 158.0.8127.108.
+
+**The export.** It was run in a `git clone` checked out at `9d4edf7` (the
+head of PR #76), with the four #65 files copied in, which the header lists as
+changed paths. The release build was incremental: the build directory was
+first configured and built from scratch at `5caae33`. The command was:
+`bash scripts/event_tap.sh build/release capture viewer/recordings/partial_fill_then_cancel.jsonl`
+
+Bundled recording, re-exported at 2026-12-13T02:40:51Z, `formatVersion`
+`0.1-provisional`:
+- 3 commands and 5 replies, matching the fixture in order with every field.
+- Hops observed: client 1 → exchange 2, exchange → client 1 3,
+  client 2 → exchange 1, exchange → client 2 2. No other hops.
+- Order 1 (client 1, #101): commands at seq 1 and 7, replies at seq 2, 5 and 8,
+  trade 1, ended cancelled.
+- Order 2 (client 2, #201): command at seq 3, replies at seq 4 and 6, trade 1,
+  ended filled.
+- Trade 1, 4 @ 100: maker report seq 5 (order 1, leaves 6), taker report seq 6
+  (order 2, leaves 0).
+- Checkpoints, from fixture lines 24/25, 34/35 and 42, each confirmed by
+  `EXCHANGE BOOK OK steps=3` after command seq 1, 3 and 7: Sell 10@100, then
+  Sell 6@100, then empty.
+
+| Check | Result |
+| --- | --- |
+| Export (above) | `REPLAY PACKAGED … hops=4 orders=2`, `REPLAY VERIFIED …`, `EVENT TAP OK scenario=capture` |
+| Same clone: `bash scripts/event_tap.sh build/release capture` (a fresh run compared with the export) | `REPLAY SAME lines=13`, `EVENT TAP OK scenario=capture` |
+| Same clone: `bash scripts/local_workload.sh build/release baseline /tmp/bench65-run` (default benchmark mode) | `WORKLOAD SCENARIO OK baseline`, `EXCHANGE STOP commands=6649 events=13575 resting=0`; 0 `EXCHANGE EVENT TAP` lines, no new `/dev/shm` entry, no process with `--event-tap` |
+| Host: `replay_package.py verify … --js …` | `REPLAY VERIFIED partial_fill_then_cancel commands=3 replies=5 trade 1 4@100; book Sell 10@100 -> Sell 6@100 -> empty; hops …` |
+| Host: `python3 -I tests/replay_package_test.py` | 11/11 passed (4 new for #65) |
+| Host: `node tests/replay_viewer_test.js` | 18/18 passed |
+| Host: `python3 -I tests/replay_browser_check.py` | `BROWSER CHECK OK positions=13 …` |
+| Container: `format.sh --check`; `ctest -L replay` debug and release | exit 0; 7/7 and 7/7 |
+
+Mutations to the packager, each restored afterwards, were all caught (9/9):
+- observation, correlation or checkpoint provenance not recomputed;
+- a cancel not linked to its order;
+- maker and taker swapped;
+- an unobserved gateway hop added;
+- the wrong command recorded for the book check;
+- the fixture's book line not recorded;
+- filled orders reported as resting.
+
+**Not done or not covered:**
+- The export is not in #64's contract, which doesn't exist yet. When #64 lands,
+  the export needs mapping to it.
+- ASan was not run for this change: no C++ changed, and the replay tests passed
+  under ASan for the #75 fixes.
+- Ubuntu x86-64 was not tried.
+
+No new dependencies; no commits, pushes or package installs.
+

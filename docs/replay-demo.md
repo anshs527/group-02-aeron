@@ -17,7 +17,8 @@ empty.
 **Status of the prerequisites.** The replay trace format (#64), capture (#65)
 and the viewer issues (#66–#69) were still open when this was done. So this
 builds on the local live viewer from #72 (`docs/live-replay.md`), and its line
-format is **provisional** (`formatVersion` `0-provisional`). The diagram, book
+format is **provisional** (`formatVersion` `0.1-provisional`; issue #65 added
+`observation`, `correlation` and checkpoint `provenance` to `0-provisional`). The diagram, book
 and timeline here are the minimal versions this demo needs. They are not the
 full #67–#69 features: there is no speed control or continuous playback, and no
 separate gateway or matching-engine hops, because the tap records the exchange
@@ -60,8 +61,44 @@ A recording is one JSON object per line. It uses the reader lines from
 
 | Line | Meaning |
 | --- | --- |
-| `{"type":"recording",…}` | First line. `scenario`; `fixture` path and SHA-256; `participants`, named from the fixture's description; `capturedAt` (UTC) and `capturedWith`; `provenance`, with the `source` commit and changed paths, the `build` type and compiler, and the `host`; `logs`, the exchange and trader result lines; and `verification`, the facts checked at packaging. |
-| `{"type":"checkpoint","step":k,"afterSeq":n,"symbolId":1,"resting":[…],"source":…}` | The book after fixture step `k`, placed right after that step's last reply (`seq` `n`). See the note below. |
+| `{"type":"recording",…}` | First line. `scenario`; `fixture` path and SHA-256; `participants`, named from the fixture's description; `capturedAt` (UTC) and `capturedWith`; `provenance`, with the `source` commit and changed paths, the `build` type and compiler, and the `host`; `logs`, the exchange and trader result lines; `observation` and `correlation` (below); and `verification`, the facts checked at packaging. |
+| `{"type":"checkpoint","step":k,"afterSeq":n,"symbolId":1,"resting":[…],"source":…,"provenance":{…}}` | The book after fixture step `k`, placed right after that step's last reply (`seq` `n`). `provenance` gives the fixture path, the `book:` and `resting:` line numbers, the confirming exchange log line (`evidence`), and the command `seq` after which the exchange checked its book (`checkedAfterCommandSeq`). See the note below. |
+
+**Observed hops only (issue #65).** The tap is inside the exchange, so the
+recording observes two kinds of hop:
+
+- **client N → exchange:** a command, recorded when the exchange has processed
+  it.
+- **exchange → client N:** a reply, recorded when the exchange has published it.
+
+`observation.hops` lists each hop that occurs in the records, with its message
+counts and first and last `seq`. `observation.notObserved` names what the
+recording does not contain:
+
+- client send and receive times;
+- gateway and matching-engine hops inside the exchange;
+- network or IPC transit.
+
+`timeNs` is `CLOCK_REALTIME` on the exchange host, for display only. Order comes
+from `seq`.
+
+**Correlation (issue #65).** `correlation.orders` gives, for each accepted
+order:
+
+- its exchange `orderId`, with the client's `clientId` and `clientOrderId`;
+- the `seq` of every command about it (the NewOrder, and a cancel through
+  `origClientOrderId`) and of every reply about it;
+- its `tradeIds`;
+- how it ended: `resting`, `filled` or `cancelled`.
+
+`correlation.trades` gives each `tradeId` with both execution reports: the
+maker's and the taker's `seq`, `orderId`, `clientOrderId`, side and leaves
+quantity. Records keep every identifier unchanged.
+
+Both sections are computed from the records alone. `verify` recomputes them and
+rejects a recording whose sections differ, so a hop or link that wasn't
+observed can't be added. It also checks the correlated orders and trades
+directly against the fixture's `OrderAccepted` and `OrderExecuted` identifiers.
 
 **Where checkpoints come from.** The resting orders in a checkpoint are the
 fixture's `resting:` lines. They count as observations, not assumptions:
@@ -107,7 +144,17 @@ To replace the bundled recording, give an output path:
 bash scripts/event_tap.sh build/release capture viewer/recordings/partial_fill_then_cancel.jsonl
 ```
 
-The `.js` file next to it is regenerated at the same time. The header records
+The `.js` file next to it is regenerated at the same time. This is the
+repeatable export of #65: one command runs the acceptance scenario, captures
+it, and exports and verifies it. An incomplete capture (a gap, a missing
+record, or a run that didn't close cleanly) is refused with a
+`REPLAY INVALID: …` message, and nothing is written.
+
+**Tracing stays off in benchmarks.** `local_exchange` taps only with
+`--event-tap`. Every benchmark path (`scripts/run_baseline.sh`,
+`monitoring/benchmark.sh`, `scripts/experiment.py`) runs
+`scripts/local_workload.sh`, which never passes it and fails a run whose
+exchange log shows a tap. The header records
 the commit and any uncommitted paths, so capture from a committed tree when you
 can. To watch the run live instead, use the relay in `docs/live-replay.md`.
 

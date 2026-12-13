@@ -17,12 +17,17 @@ verify a recording: everything is checked against the acceptance fixture.
 
 A recording line is a JSON object. Besides the reader's record, gap and status
 lines (docs/live-replay.md), a recording has:
-  {"type":"recording",...}   first line: scenario, provenance, verification
-  {"type":"checkpoint","step":k,"afterSeq":n,"symbolId":s,"resting":[...],"source":...}
+  {"type":"recording",...}   first line: scenario, provenance, verification,
+      and (issue #65) the observed hops ("observation") and the order and trade
+      correlation ("correlation"), both computed from the records alone
+  {"type":"checkpoint","step":k,"afterSeq":n,"symbolId":s,"resting":[...],"source":...,
+   "provenance":{...}}
       the book after fixture step k, placed after that step's last reply.
       The resting orders are the fixture's book: lines, and local_exchange
       --fixture compared its live book with exactly those lines after the step's
       command (EXCHANGE BOOK OK). They are confirmed, not derived by the viewer.
+      "provenance" names the fixture lines, the confirming log line and the
+      command after which the exchange checked its book.
 """
 import argparse
 import datetime
@@ -35,7 +40,9 @@ import subprocess
 import sys
 
 FORMAT = "hft-exchange-replay-jsonl"
-FORMAT_VERSION = "0-provisional"  # until the replay trace format (#64) lands
+# Until the replay trace format (#64) lands. 0.1 (issue #65) adds the header's
+# "observation" and "correlation" and each checkpoint's "provenance".
+FORMAT_VERSION = "0.1-provisional"
 CHECKPOINT_SOURCE = "fixture book lines confirmed by local_exchange --fixture (EXCHANGE BOOK OK)"
 # Differ between runs of the same scenario: the writer epoch (on statuses and,
 # from the reader since PR #75, on records and gaps) and the writer pid.
@@ -59,7 +66,7 @@ def parse_fixture(path):
     """{"name", "symbolId", "participants", "steps": [{"n", "cmd", "expects", "resting"}]}"""
     scenario, steps, names = None, [], {}
     with open(path, encoding="utf-8") as file:
-        for raw in file:
+        for line_number, raw in enumerate(file, 1):
             text = raw.strip()
             if text.startswith("#"):  # "Client 1 (A)" in the description names the firms
                 for route, letter in re.findall(r"\bclient (\d+) \(([A-Z])\)", text, re.IGNORECASE):
@@ -73,15 +80,18 @@ def parse_fixture(path):
             if kind == "scenario":
                 scenario = fields
             elif kind == "step":
-                steps.append({"n": int(fields["n"]), "cmd": None, "expects": [], "resting": []})
+                steps.append({"n": int(fields["n"]), "cmd": None, "expects": [], "resting": [],
+                              "bookLine": None, "restingLines": []})
             elif kind == "cmd":
                 steps[-1]["cmd"] = fields
             elif kind == "expect":
                 steps[-1]["expects"].append(fields)
             elif kind == "book":
                 steps[-1]["book"] = int(fields["resting"])
+                steps[-1]["bookLine"] = line_number
             elif kind == "resting":
                 steps[-1]["resting"].append({k: v if k == "side" else int(v) for k, v in fields.items()})
+                steps[-1]["restingLines"].append(line_number)
     require(scenario is not None and steps, f"{path}: not an acceptance fixture")
     for step in steps:
         require(step["book"] == len(step["resting"]), f"fixture step {step['n']}: resting count")
@@ -214,6 +224,93 @@ def verify_body(fixture, body, with_checkpoints):
     }
 
 
+NOT_OBSERVED = [
+    "client send and receive times",
+    "gateway and matching-engine hops inside the exchange",
+    "network or IPC transit",
+]
+
+
+def observation(body):
+    """The hops the capture actually observed, from its records only. The tap is
+    inside the exchange: a command is recorded when the exchange has processed it,
+    a reply when the exchange has published it."""
+    hops = {}
+    for item in body:
+        if "seq" not in item:
+            continue
+        if "from" in item:
+            key = (f"client {item['from']}", "exchange", "command processed by the exchange")
+        else:
+            key = ("exchange", f"client {item['to']}", "reply published by the exchange")
+        hop = hops.setdefault(key, {"from": key[0], "to": key[1], "observedAs": key[2], "count": 0,
+                                    "messages": {}, "firstSeq": item["seq"]})
+        hop["count"] += 1
+        hop["messages"][item["msg"]] = hop["messages"].get(item["msg"], 0) + 1
+        hop["lastSeq"] = item["seq"]
+    return {
+        "point": "exchange (opt-in event tap, docs/live-replay.md)",
+        "order": "seq: the exchange's processing order within one tap epoch",
+        "clock": "timeNs is CLOCK_REALTIME on the exchange host at capture; for display only",
+        "hops": sorted(hops.values(), key=lambda hop: hop["firstSeq"]),
+        "notObserved": NOT_OBSERVED,
+    }
+
+
+def correlation(body):
+    """Order identifiers and execution correlation, from the records only.
+    Orders: the exchange orderId with the client's (clientId, clientOrderId), and
+    the seqs of every command and reply about it. Trades: both execution reports
+    of each tradeId, maker and taker."""
+    records = [item for item in body if "seq" in item]
+    orders, by_client_id = {}, {}
+    for record in records:
+        if record["msg"] == "OrderAccepted":
+            order = orders.setdefault(record["orderId"], {
+                "orderId": record["orderId"], "clientId": record["clientId"],
+                "clientOrderId": record["clientOrderId"], "side": record["side"],
+                "priceTicks": record["priceTicks"], "quantity": record["quantity"],
+                "commandSeqs": [], "replySeqs": [], "tradeIds": [], "end": "resting"})
+            by_client_id[(record["clientId"], record["clientOrderId"])] = order
+    for record in records:
+        client = record.get("clientId")
+        if "from" in record:
+            keys = [record.get("clientOrderId"), record.get("origClientOrderId")]
+            for key in keys:
+                order = by_client_id.get((client, key))
+                if order and record["seq"] not in order["commandSeqs"]:
+                    order["commandSeqs"].append(record["seq"])
+        elif record.get("orderId") in orders:
+            order = orders[record["orderId"]]
+            require(order["clientId"] == client, f"seq {record['seq']}: order {record['orderId']} reply to another client")
+            order["replySeqs"].append(record["seq"])
+            if record["msg"] == "OrderExecuted":
+                order["tradeIds"].append(record["tradeId"])
+                if record["leavesQuantity"] == 0:
+                    order["end"] = "filled"
+            elif record["msg"] == "OrderCancelled":
+                order["end"] = "cancelled"
+    trades = {}
+    for record in records:
+        if record["msg"] == "OrderExecuted":
+            trade = trades.setdefault(record["tradeId"], {"tradeId": record["tradeId"],
+                                                          "priceTicks": record["fillPriceTicks"],
+                                                          "quantity": record["fillQuantity"]})
+            role = "maker" if record["liquidity"] == "Maker" else "taker"
+            require(role not in trade, f"trade {record['tradeId']}: two {role} reports")
+            trade[role] = {"seq": record["seq"], "clientId": record["clientId"], "orderId": record["orderId"],
+                           "clientOrderId": record["clientOrderId"], "side": record["side"],
+                           "leavesQuantity": record["leavesQuantity"]}
+    return {"orders": sorted(orders.values(), key=lambda o: o["orderId"]),
+            "trades": sorted(trades.values(), key=lambda t: t["tradeId"])}
+
+
+def checkpoint_provenance(fixture_path, step, exchange_book, command_seq):
+    return {"fixture": fixture_path, "bookLine": step["bookLine"], "restingLines": step["restingLines"],
+            "confirmedBy": "local_exchange --fixture compared its live book with these lines",
+            "checkedAfterCommandSeq": command_seq, "evidence": exchange_book}
+
+
 def load_jsonl(path):
     items = []
     with open(path, encoding="utf-8") as file:
@@ -295,14 +392,17 @@ def package(args):
     require(logs["trader"] == trader, f"trader log says {logs['trader']!r}, capture says {trader!r}")
 
     # Checkpoint k goes right after step k's last reply.
+    fixture_path = os.path.relpath(os.path.realpath(args.fixture), os.path.realpath(args.source_root))
     out, steps = [], iter(fixture["steps"])
     step = next(steps, None)
     step_end = 1 + len(step["expects"])
     for item in body:
         out.append(item)
         if item.get("seq") == step_end and step is not None:
+            command_seq = step_end - len(step["expects"])
             out.append({"type": "checkpoint", "step": step["n"], "afterSeq": step_end,
-                        "symbolId": fixture["symbolId"], "resting": step["resting"], "source": CHECKPOINT_SOURCE})
+                        "symbolId": fixture["symbolId"], "resting": step["resting"], "source": CHECKPOINT_SOURCE,
+                        "provenance": checkpoint_provenance(fixture_path, step, logs["exchangeBook"], command_seq)})
             step = next(steps, None)
             if step is not None:
                 step_end += 1 + len(step["expects"])
@@ -312,13 +412,14 @@ def package(args):
         "format": FORMAT,
         "formatVersion": FORMAT_VERSION,
         "scenario": fixture["name"],
-        "fixture": {"path": os.path.relpath(os.path.realpath(args.fixture), os.path.realpath(args.source_root)),
-                    "sha256": sha256(args.fixture)},
+        "fixture": {"path": fixture_path, "sha256": sha256(args.fixture)},
         "participants": fixture["participants"],
         "capturedAt": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
         "capturedWith": args.command,
         "provenance": provenance(args),
         "logs": logs,
+        "observation": observation(out),
+        "correlation": correlation(out),
         "verification": facts,
     }
     text = "".join(json.dumps(item, separators=(",", ":")) + "\n" for item in [record] + out)
@@ -326,7 +427,8 @@ def package(args):
     if args.js:
         write(args.js, js_wrapper(fixture["name"], text))
     print(f"REPLAY PACKAGED {args.out} commands={facts['commands']} replies={facts['replies']} "
-          f"trades={len(facts['trades'])} checkpoints={len(fixture['steps'])}")
+          f"trades={len(facts['trades'])} checkpoints={len(fixture['steps'])} "
+          f"hops={len(record['observation']['hops'])} orders={len(record['correlation']['orders'])}")
 
 
 def js_wrapper(name, text):
@@ -362,6 +464,29 @@ def verify(args):
         require(re.fullmatch(pattern, header["logs"].get(name, "")), f"header log {name} missing")
     require(header["logs"]["exchangeStop"] == f"EXCHANGE STOP commands={facts['commands']} events={facts['replies']} resting=0",
             "recorded exchange log disagrees with the records")
+    # Observed hops and correlation must be exactly what the records show:
+    # nothing added, nothing missing.
+    require(header.get("observation") == observation(body), "header observation differs from the recorded hops")
+    require(header.get("correlation") == correlation(body), "header correlation differs from the records")
+    # And the correlation agrees with the fixture's identifiers directly.
+    links = header["correlation"]
+    expects = [e for step in fixture["steps"] for e in step["expects"]]
+    accepted = sorted((int(e["orderId"]), int(e["clientId"]), int(e["clientOrderId"]))
+                      for e in expects if e["msg"] == "OrderAccepted")
+    require([(o["orderId"], o["clientId"], o["clientOrderId"]) for o in links["orders"]] == accepted,
+            "correlated orders differ from the fixture's OrderAccepted identifiers")
+    fills = {}
+    for e in expects:
+        if e["msg"] == "OrderExecuted":
+            fills.setdefault(int(e["tradeId"]), {})[e["liquidity"].lower()] = (int(e["clientId"]), int(e["orderId"]))
+    require({t["tradeId"]: {role: (t[role]["clientId"], t[role]["orderId"]) for role in ("maker", "taker") if role in t}
+             for t in links["trades"]} == fills, "correlated trades differ from the fixture's execution reports")
+    checkpoints = [item for item in body if item.get("type") == "checkpoint"]
+    for step, checkpoint in zip(fixture["steps"], checkpoints):
+        command_seq = checkpoint["afterSeq"] - len(step["expects"])
+        require(checkpoint.get("provenance") == checkpoint_provenance(header["fixture"]["path"], step,
+                                                                     header["logs"]["exchangeBook"], command_seq),
+                f"checkpoint step {step['n']}: provenance differs from the fixture and exchange log")
     if args.js:
         with open(args.js, encoding="utf-8") as file:
             script = file.read()
@@ -370,8 +495,9 @@ def verify(args):
     trades = ", ".join(f"trade {t['tradeId']} {t['quantity']}@{t['priceTicks']}" for t in facts["trades"])
     books = " -> ".join(",".join(f"{side} {l['quantity']}@{l['priceTicks']}" for side, ls in b.items() for l in ls) or "empty"
                         for b in facts["bookAfterEachStep"])
+    hops = ", ".join(f"{h['from']}->{h['to']} {h['count']}" for h in header["observation"]["hops"])
     print(f"REPLAY VERIFIED {header['scenario']} commands={facts['commands']} replies={facts['replies']} "
-          f"{trades}; book {books}")
+          f"{trades}; book {books}; hops {hops}")
 
 
 def comparable(path):

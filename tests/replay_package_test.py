@@ -50,7 +50,8 @@ class Recording(unittest.TestCase):
         result = run("verify", BUNDLED, "--fixture", FIXTURE, "--js", BUNDLED_JS)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(result.stdout.strip(), "REPLAY VERIFIED partial_fill_then_cancel commands=3 replies=5 "
-                         "trade 1 4@100; book Sell 10@100 -> Sell 6@100 -> empty")
+                         "trade 1 4@100; book Sell 10@100 -> Sell 6@100 -> empty; hops client 1->exchange 2, "
+                         "exchange->client 1 3, client 2->exchange 1, exchange->client 2 2")
         header = self.lines[0]
         self.assertEqual(header["type"], "recording")
         self.assertEqual(header["verification"]["replyCounts"], {"OrderAccepted": 2, "OrderCancelled": 1, "OrderExecuted": 2})
@@ -193,6 +194,74 @@ class Recording(unittest.TestCase):
         self.assertEqual(result.returncode, 1)
         self.assertIn("line 3 differs", result.stderr)
 
+
+    # ---- Issue #65: observed hops, correlation and checkpoint provenance.
+    def test_export_lists_only_observed_hops(self):
+        observation = self.lines[0]["observation"]
+        self.assertEqual(observation["point"], "exchange (opt-in event tap, docs/live-replay.md)")
+        hops = [(h["from"], h["to"], h["count"], h["messages"]) for h in observation["hops"]]
+        self.assertEqual(hops, [
+            ("client 1", "exchange", 2, {"NewOrder": 1, "CancelOrder": 1}),
+            ("exchange", "client 1", 3, {"OrderAccepted": 1, "OrderExecuted": 1, "OrderCancelled": 1}),
+            ("client 2", "exchange", 1, {"NewOrder": 1}),
+            ("exchange", "client 2", 2, {"OrderAccepted": 1, "OrderExecuted": 1}),
+        ])
+        self.assertIn("gateway and matching-engine hops inside the exchange", observation["notObserved"])
+        lines = copy.deepcopy(self.lines)  # a hop nobody observed
+        lines[0]["observation"]["hops"].append({"from": "client 1", "to": "gateway", "observedAs": "guess",
+                                                "count": 0, "messages": {}, "firstSeq": 0, "lastSeq": 0})
+        self.assert_rejected(lines, "header observation differs from the recorded hops")
+        lines = copy.deepcopy(self.lines)  # a record that is not counted
+        lines[0]["observation"]["hops"][1]["count"] = 2
+        self.assert_rejected(lines, "header observation differs from the recorded hops")
+
+    def test_export_keeps_order_identifiers_and_execution_correlation(self):
+        links = self.lines[0]["correlation"]
+        self.assertEqual([(o["orderId"], o["clientId"], o["clientOrderId"], o["commandSeqs"], o["replySeqs"], o["tradeIds"], o["end"])
+                          for o in links["orders"]],
+                         [(1, 1, 101, [1, 7], [2, 5, 8], [1], "cancelled"), (2, 2, 201, [3], [4, 6], [1], "filled")])
+        [trade] = links["trades"]
+        self.assertEqual((trade["tradeId"], trade["quantity"], trade["priceTicks"]), (1, 4, 100))
+        self.assertEqual((trade["maker"]["seq"], trade["maker"]["orderId"], trade["maker"]["leavesQuantity"]), (5, 1, 6))
+        self.assertEqual((trade["taker"]["seq"], trade["taker"]["orderId"], trade["taker"]["leavesQuantity"]), (6, 2, 0))
+        lines = copy.deepcopy(self.lines)  # maker and taker swapped
+        t = lines[0]["correlation"]["trades"][0]
+        t["maker"], t["taker"] = t["taker"], t["maker"]
+        self.assert_rejected(lines, "header correlation differs from the records")
+        lines = copy.deepcopy(self.lines)  # an identifier changed in a record and its correlation
+        records = [i for i, line in enumerate(lines) if "seq" in line]
+        for i in records:
+            if lines[i].get("orderId") == 2:
+                lines[i]["orderId"] = 9
+        self.assert_rejected(lines, "orderId=9 expected 2")
+
+    def test_checkpoints_carry_their_provenance(self):
+        checkpoints = [line for line in self.lines if line.get("type") == "checkpoint"]
+        self.assertEqual([(c["provenance"]["bookLine"], c["provenance"]["restingLines"], c["provenance"]["checkedAfterCommandSeq"])
+                          for c in checkpoints], [(24, [25], 1), (34, [35], 3), (42, [], 7)])
+        with open(FIXTURE, encoding="utf-8") as file:
+            fixture_lines = file.read().splitlines()
+        for c in checkpoints:
+            self.assertTrue(fixture_lines[c["provenance"]["bookLine"] - 1].startswith("book: "))
+            self.assertEqual(c["provenance"]["evidence"], "EXCHANGE BOOK OK steps=3")
+            self.assertEqual(c["provenance"]["fixture"], "tests/fixtures/acceptance/partial_fill_then_cancel.txt")
+        lines = copy.deepcopy(self.lines)
+        index = next(i for i, line in enumerate(lines) if line.get("type") == "checkpoint")
+        lines[index]["provenance"]["checkedAfterCommandSeq"] = 2
+        self.assert_rejected(lines, "checkpoint step 1: provenance differs")
+
+    def test_an_incomplete_capture_is_refused_and_nothing_is_written(self):
+        capture, exchange, trader = self.raw_capture()
+        lines = load(capture)
+        del lines[3]  # seq 3 never captured: reported as a gap by the reader
+        lines.insert(3, {"type": "gap", "epoch": lines[0]["epoch"], "fromSeq": 3, "toSeq": 3, "missed": 1})
+        capture = self.write("gappy.jsonl", lines)
+        out = os.path.join(self.temp.name, "gappy-out.jsonl")
+        result = run("package", "--fixture", FIXTURE, "--capture", capture, "--exchange-log", exchange,
+                     "--trader-log", trader, "--out", out, "--source-root", ROOT)
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("capture is incomplete: 1 gap(s), 1 records missed", result.stderr)
+        self.assertFalse(os.path.exists(out))
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
