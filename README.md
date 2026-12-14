@@ -49,6 +49,9 @@ instructions. The reference environment is **Ubuntu 24.04 LTS, Linux x86-64**;
 native Windows/macOS builds and Linux arm64 remain unsupported or unverified
 as detailed in the guide.
 
+Without these tools locally, `bash scripts/docker_test.sh` runs the CI checks in
+a Docker image ([Docker test toolchain](docs/dependencies.md#docker-test-toolchain)).
+
 The installable Ubuntu package list is
 [requirements-ubuntu.txt](requirements-ubuntu.txt), shared with CI.
 
