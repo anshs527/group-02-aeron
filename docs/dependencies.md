@@ -136,6 +136,7 @@ releases. Updates require a separate review and rerun of all correctness checks.
 | Formatter | clang-format 18 | Ubuntu 24.04 `clang-format-18` package |
 | CI checkout | v4.2.2, `11bd71901bbe5b1630ceea73d27597364c9af683` | https://github.com/actions/checkout |
 | CI artifact upload | v4.6.2, `ea165f8d65b6e75b540449e92b4886f43607fa02` | https://github.com/actions/upload-artifact |
+| CI Terraform setup | v4.0.1, `dfe3c3f87815947d99a8997f908cb6525fc44e9e`; installs Terraform 1.12.2 | https://github.com/hashicorp/setup-terraform |
 
 One build dependency strategy: **CMake owns acquisition in the build tree**.
 Source libraries use immutable Git commits. The Java generator uses its explicit
