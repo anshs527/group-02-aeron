@@ -1,5 +1,7 @@
 # hft-infra-optimizer
 
+[![CI](https://github.com/anshs527/group-02-aeron/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/anshs527/group-02-aeron/actions/workflows/ci.yml)
+
 Developed by: Ansh Shah, Bhanu Kunam, Keshav Varma, William Hubbe
 
 UIUC IE421: **Autonomous Low-Latency Trading Infrastructure Optimizer**.
