@@ -17,6 +17,9 @@ The UDP integration launcher uses Python 3 from the OS for ephemeral port
 selection and `flock` from util-linux to coordinate runs. The optional fault
 runner additionally uses `unshare`, iproute2 with `netem` support, and an
 isolated network namespace. See [UDP private trading routes](local-trading.md#udp-private-trading-routes).
+CTest also runs the experiment controller and diagnosis tests (#30–#32, #35)
+with that same OS Python 3, standard library only (verified with 3.12.3); no
+Python packages are installed.
 The services and native driver have no Python runtime dependency. Native driver
 optional BSD/UUID libraries are discovered by upstream and their fallbacks suffice.
 

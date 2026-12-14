@@ -17,6 +17,11 @@ SEEDS = (22, 23, 24)
 BASELINE = ("yield", 64)
 MIN_RATE = 495
 LATENCY_KEYS = ("latency.response.all.p99", "latency.service.all.p99")
+# The controller allowlist (issue #29). workload_trader enforces the same values
+# (cpp/tools/local_trading/options.hpp); tests/test_diagnosis.py checks they agree.
+ALLOWED = {"idle": ("yield", "spin"), "drainCap": (1, 64)}
+# Expected baseline.spec measurement: 500 commands/s for 10 s.
+DEFAULT_EXPECTED = {"offeredRate": 500, "count": 5000, "minRate": MIN_RATE}
 
 
 def require(condition, message):
@@ -35,13 +40,27 @@ def read_metadata(path):
     return data
 
 
-def validate(data, settings):
+def expectations(spec_text):
+    """Measurement counts a steady spec must reach, for a non-default comparison."""
+    spec = {}
+    for line in spec_text.splitlines():
+        if line and not line.startswith("#"):
+            key, _, value = line.partition("=")
+            spec[key] = value
+    require(spec.get("profile") == "steady", "only steady workloads can be compared")
+    rate, measure = int(spec["rate"]), int(spec["measureMs"])
+    require(rate * measure % 1000 == 0, "rate × measureMs must be a whole number of commands")
+    return {"offeredRate": rate, "count": rate * measure // 1000, "minRate": -(-rate * 99 // 100)}
+
+
+def validate(data, settings, plan=DEFAULT_EXPECTED):
     idle, drain = settings
+    count = str(plan["count"])
     expected = {
         "format": "2", "latency.unit": "ns", "runClass": "uncontrolled-release",
-        "result": "ok", "invariants": "ok", "offeredRate": "500",
+        "result": "ok", "invariants": "ok", "offeredRate": str(plan["offeredRate"]),
         "client.idle": idle, "client.drainCap": str(drain), "total.outstanding": "0",
-        **{f"measurement.{key}": "5000" for key in ("scheduled", "sent", "responses")},
+        **{f"measurement.{key}": count for key in ("scheduled", "sent", "responses")},
         **{f"total.{key}": "0" for key in ("sendFailed", "unsent", "timedOut")},
     }
     for key, value in expected.items():
@@ -49,7 +68,8 @@ def validate(data, settings):
     for key in (*LATENCY_KEYS, "achievedAnswerRate", "planDigest"):
         require(data.get(key, "").isascii() and data[key].isdigit() and int(data[key]) > 0,
                 f"invalid {key}")
-    require(int(data["achievedAnswerRate"]) >= MIN_RATE, "throughput below 495 responses/s")
+    require(int(data["achievedAnswerRate"]) >= plan["minRate"],
+            f"throughput below {plan['minRate']} responses/s")
     return data
 
 
@@ -71,7 +91,7 @@ def compare(pairs):
     return {"improved": improved, "samples": samples}
 
 
-def trial(build, directory, spec, settings, recovery=None):
+def trial(build, directory, spec, settings, recovery=None, plan=DEFAULT_EXPECTED):
     idle, drain = settings
     env = os.environ.copy()
     env.pop("HFT_METRICS_DIR", None)
@@ -88,7 +108,7 @@ def trial(build, directory, spec, settings, recovery=None):
                                         stderr=subprocess.STDOUT, timeout=65, check=False).returncode
         record["exit"] = status
         require(status == 0, f"launcher exit {status}")
-        return validate(read_metadata(directory / "first-metadata.txt"), settings)
+        return validate(read_metadata(directory / "first-metadata.txt"), settings, plan)
     except (OSError, ValueError, subprocess.TimeoutExpired) as error:
         record["error"] = str(error)
         raise ValueError(f"{directory.name}: {error}") from error
@@ -101,37 +121,55 @@ def restore(build, output, recovery):
     if not state:
         return
     recovery.stop(state)
+    run_path = output / "run.json"
+    workload = json.loads(run_path.read_text()).get("workload") if run_path.exists() else None
+    plan = DEFAULT_EXPECTED if workload is None else expectations(workload)
     recovery.begin(state["baseline"], state["candidate"])
     evidence = Path(tempfile.mkdtemp(prefix="rollback-", dir=output))
     spec = evidence / "baseline.spec"
-    spec.write_bytes((ROOT / "scripts/baseline.spec").read_bytes())
-    trial(build, evidence / "health", spec, state["baseline"], recovery)
+    if workload is None:
+        workload = (ROOT / "scripts/baseline.spec").read_text()
+    spec.write_text(workload)
+    trial(build, evidence / "health", spec, state["baseline"], recovery, plan)
     recovery.clear()
 
 
-def run(build, output, candidate, recovery, seeds=SEEDS):
-    baseline_spec = (ROOT / "scripts/baseline.spec").read_text()
+def run(build, output, candidate, recovery, seeds=SEEDS, workload=None, baseline=BASELINE):
+    """Paired comparison. With the defaults: baseline.spec against yield/64.
+
+    A caller may pass another steady workload spec (text whose seed line is seed=22) and
+    the settings it currently runs; the counts it must reach then follow from
+    the spec. Acceptance (compare) and rollback (restore) are the same either way.
+    """
+    plan = DEFAULT_EXPECTED if workload is None else expectations(workload)
+    baseline_spec = (ROOT / "scripts/baseline.spec").read_text() if workload is None else workload
     identity = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True)
     (output / "source.patch").write_bytes(
         subprocess.check_output(["git", "diff", "--binary", "HEAD"], cwd=ROOT)
     )
-    (output / "run.json").write_text(json.dumps({
+    record = {
         "commit": identity.strip(), "platform": platform.uname()._asdict(),
-        "seeds": seeds, "baseline": BASELINE, "candidate": candidate, "min_rate": MIN_RATE,
-    }, indent=2) + "\n")
+        "seeds": seeds, "baseline": baseline, "candidate": candidate,
+        "min_rate": plan["minRate"],
+    }
+    if workload is not None:
+        record["workload"] = workload
+        record["expected"] = plan
+    (output / "run.json").write_text(json.dumps(record, indent=2) + "\n")
     pairs = []
     errors = []
     for index, seed in enumerate(seeds):
         spec = output / f"seed-{seed}.spec"
         spec.write_text(baseline_spec.replace("seed=22\n", f"seed={seed}\n", 1))
-        settings = [("baseline", BASELINE), ("candidate", candidate)]
+        settings = [("baseline", baseline), ("candidate", candidate)]
         if index % 2:
             settings.reverse()
         results = {}
         for label, knobs in settings:
-            recovery.begin(BASELINE, candidate)
+            recovery.begin(baseline, candidate)
             try:
-                results[label] = trial(build, output / f"{seed}-{label}", spec, knobs, recovery)
+                results[label] = trial(build, output / f"{seed}-{label}", spec, knobs, recovery,
+                                       plan)
             except ValueError as error:
                 errors.append(str(error))
                 restore(build, output, recovery)
@@ -159,8 +197,9 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--build", type=Path, default=ROOT / "build/release")
     parser.add_argument("--output", type=Path, required=True)
-    parser.add_argument("--idle-strategy", choices=("yield", "spin"), )
-    parser.add_argument("--drain-cap", type=int, choices=range(1, 65))
+    parser.add_argument("--idle-strategy", choices=ALLOWED["idle"], )
+    low, high = ALLOWED["drainCap"]
+    parser.add_argument("--drain-cap", type=int, choices=range(low, high + 1))
     parser.add_argument("--dry-run", action="store_true")
     parser.add_argument("--recover", action="store_true")
     args = parser.parse_args()

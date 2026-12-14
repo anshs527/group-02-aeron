@@ -1811,3 +1811,110 @@ Not covered:
 - Real pointer and keyboard input; Firefox and Safari; `tsc`.
 
 No new dependencies; no pushes or package installs.
+
+## Bottleneck diagnosis, issue #35 — 2026-12-13
+
+Verified locally on Ubuntu 24.04.1 LTS under WSL2 (kernel
+5.15.167.4-microsoft-standard-WSL2, 22 logical CPUs), with GCC 13.3.0,
+CMake 3.31.6 and Python 3.12.3. The tree was commit f2481bd plus the
+uncommitted #35 changes. Every timing result below is `uncontrolled-release`
+on one shared laptop and makes no performance claim. Design and results are in
+[diagnosis.md](diagnosis.md).
+
+| Command | Result |
+| --- | --- |
+| `bash scripts/format.sh --check` | exit 0 |
+| `bash -n scripts/local_workload.sh` | exit 0 |
+| debug: `cmake --preset debug`, `cmake --build --preset debug --clean-first` | exit 0; 261 steps, 0 warnings (`-Werror` on handwritten targets) |
+| release, asan: `cmake --preset <p>`, `cmake --build --preset <p>` | exit 0; 45/45 steps each, 0 warnings (the full rebuild earlier in the session; the final re-run had no work) |
+| `ctest --preset <p> -L unit`, for debug, release and asan | 17/17 each |
+| `timeout --kill-after=5s 180s ctest --preset <p> -L integration`, for debug, release and asan | 43/43 each, 78–81 s |
+| `cd tests && python3 -m unittest test_experiment test_experiment_search test_experiment_recovery test_diagnosis` | 46 tests OK |
+| `ctest --preset debug -R '^diagnosis_smoke$'`, three times back to back | passed 3/3 (4.3–4.8 s); each record was `no-bottleneck`, `no-action`, `functional-validation`, with 14 evidence entries |
+
+New CTest entries:
+- `python_experiment`, `python_experiment_search` and `python_diagnosis` run
+  under `unit`.
+- `python_experiment_recovery` (it starts `bash` and `sleep`) and
+  `diagnosis_smoke` (three real Aeron trials) run under `integration`.
+
+Before this change, none of the #30–#32 Python tests ran in CTest or CI. Once
+registered, all of them passed without modification. `ci.yml` is unchanged and
+picks the new tests up through its existing `-L unit` and `-L integration`
+steps.
+
+### Default-path equivalence of `experiment.py`
+
+The change adds `ALLOWED`, `expectations()`, `run(..., workload=None,
+baseline=BASELINE)` and `evaluate(**options)`. There were two checks:
+
+1. **Deterministic harness.** HEAD's `experiment.py`, `experiment_recovery.py`
+   and `experiment_search.py` (`git show HEAD:...`) and the modified files were
+   each driven by the same harness. It used a fake launcher with fixed metadata
+   and four scenarios: improved, not improved (restore), a failed trial
+   (restore) and throughput below 495. It also captured the argparse results,
+   errors and `--help` for both CLIs. Result: `diff -r` found 88 of 88 files
+   byte-identical. Those files covered every output file, journal operation
+   sequence, launch command, spec text, stdout and return code. The harness
+   ran from the session scratch directory and is not part of the repository.
+2. **Real runs.** HEAD's scripts ran from a temporary detached worktree, since
+   removed, with
+   `python3 scripts/experiment.py --output build/release/diagnosis/equivalence/before --idle-strategy spin --drain-cap 32`,
+   then the modified scripts with `.../after`. Both used the same Release
+   binaries, and both exited 0.
+   - Identical: the output file trees (apart from the random `rollback-*`
+     name), `run.json`, the three `seed-*.spec` files, the plan digests, and
+     the settings each trial recorded.
+   - The trial records differed only in the `before`/`after` directory name.
+   - The summaries differed only in measured latencies. Both were
+     `improved: false` and rolled back, with health trial exit 0.
+
+`tests/test_diagnosis.py` also checks that `expectations(baseline.spec)`
+equals the default gate (500/s, 5000 commands, 495/s). It checks that
+`options.hpp` enforces exactly `ALLOWED`, and that argparse accepts
+spin/1 and yield/64 and rejects wait, 0 and 65.
+
+### Calibration, freeze and held-out evaluation
+
+These ran last and sequentially, with no builds or tests running:
+
+```bash
+python3 scripts/diagnosis.py collect --split training --output build/release/diagnosis/calibration   # x3, specs/rules revised between
+# plus two training-seed rate sweeps (build/release/diagnosis/calibration/sweep-*)
+python3 scripts/diagnosis.py evaluate --split training     # pre-freeze: 15/15
+python3 scripts/diagnosis.py freeze                        # rulesSha256 0d3a4684155433e756ad08fcc0c4e4c7865e755cb4d70c7a5369e2731a0679f2
+python3 scripts/diagnosis.py evaluate --split heldout      # refused: --rules-sha does not match the freeze record
+python3 scripts/diagnosis.py evaluate --split training     # frozen rules: 15/15 (training-20261213T195051Z)
+python3 scripts/experiment.py --output build/release/diagnosis/training-20261213T195051Z/comparisons/S1-saturation-spin-64 --recover   # exit 0, health exit 0
+python3 scripts/diagnosis.py evaluate --split heldout --rules-sha 0d3a4684…79f2   # run 1: 11/15 (heldout-20261213T200414Z)
+python3 scripts/diagnosis.py evaluate --split heldout --rules-sha 0d3a4684…79f2   # run 2: 11/15 (heldout-20261213T202338Z)
+```
+
+Held-out per scenario, run 1 / run 2:
+
+| Scenario | Run 1 | Run 2 |
+| --- | --- | --- |
+| S0 | 3/3 | 3/3 |
+| S1 | 2/3 | 3/3 |
+| S2 | 3/3 | 3/3 |
+| S3 | 0/3 | 0/3 |
+| S4 | 3/3 | 2/3 |
+
+The runs disagreed on two records:
+- S1-53 was `inconclusive` in run 1 because the launcher failed with
+  `Aeron client closed` during a measured 14.9-minute VM pause.
+- S4-52 fell to 1.48 against the 3/2 threshold in run 2.
+
+No proposal was accepted. All 9 post-freeze comparisons were rolled back. One
+training health trial failed with a 282-second driver keepalive age, and its
+journal was then recovered with `--recover`.
+
+After the guard was in place, one held-out command I issued by mistake used an
+unwritable `--output /nonexistent-check`. It passed the guard and then stopped
+with `PermissionError` before any trial ran, and no held-out output was
+created. No rule, threshold or held-out spec changed after the freeze: the
+final guard check still matches `0d3a46841554`.
+
+Not covered: Ubuntu 24.04 outside WSL2, controlled hardware, CI execution of
+the new tests (not pushed), and more than three seeds per scenario. No
+commits, pushes, package installs or provisioned resources.

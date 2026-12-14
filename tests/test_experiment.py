@@ -1,10 +1,12 @@
+import json
 import sys
 import tempfile
 import unittest
+from unittest import mock
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
-from experiment import compare, read_metadata, validate
+from experiment import BASELINE, DEFAULT_EXPECTED, compare, read_metadata, restore, validate
 
 
 class ExperimentTest(unittest.TestCase):
@@ -41,6 +43,25 @@ class ExperimentTest(unittest.TestCase):
             validate(dict(data, achievedAnswerRate="494"), ("yield", 64))
         with self.assertRaisesRegex(ValueError, "measurement.responses"):
             validate(data | {"measurement.responses": "4999"}, ("yield", 64))
+
+    def test_restore_uses_the_comparison_workload(self):
+        workload = "profile=steady\nrate=200\nmeasureMs=1000\nseed=22\n"
+        with tempfile.TemporaryDirectory() as directory:
+            output = Path(directory)
+            recovery = mock.Mock()
+            recovery.read.return_value = {"baseline": BASELINE, "candidate": ("spin", 64)}
+            for custom in (False, True):
+                if custom:
+                    (output / "run.json").write_text(json.dumps({"workload": workload}))
+                with mock.patch("experiment.trial") as trial:
+                    restore(output, output, recovery)
+                args = trial.call_args.args
+                self.assertEqual(args[3], BASELINE)
+                self.assertEqual(args[5],
+                                 {"offeredRate": 200, "count": 200, "minRate": 198} if custom else DEFAULT_EXPECTED)
+                if custom:
+                    self.assertEqual(args[2].read_text(), workload)
+            self.assertEqual(recovery.clear.call_count, 2)
 
     def test_comparison(self):
         def sample(response, service, digest="22"):
