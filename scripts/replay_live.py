@@ -38,6 +38,7 @@ STATIC = {
     "/replay_contract.js": ("replay_contract.js", "text/javascript; charset=utf-8"),  # issue #64
     "/replay_playback.js": ("replay_playback.js", "text/javascript; charset=utf-8"),  # issue #66
     "/replay_flow.js": ("replay_flow.js", "text/javascript; charset=utf-8"),  # issue #67
+    "/replay_inspect.js": ("replay_inspect.js", "text/javascript; charset=utf-8"),  # issue #69
 }
 
 

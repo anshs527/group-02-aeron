@@ -50,6 +50,11 @@ class Page(html.parser.HTMLParser):
         self.dot = None  # data-* of the message dot
         self.active_edges = []
         self.selected = None
+        self.inspected = None  # data-index of the inspector
+        self.fields = {}  # data-field -> text
+        self.links = []  # (relation, target)
+        self.selected_rows = []
+        self.detail_source = ""
         self.book_step = None
         self.book_pending = None
         self.levels = []
@@ -90,6 +95,15 @@ class Page(html.parser.HTMLParser):
                 self.active_edges.append(a.get("data-edge"))
         elif a.get("id") == "detail":
             self.selected = a.get("data-selected")
+        elif a.get("id") == "inspector":
+            self.inspected = a.get("data-index")
+        elif tag == "dd" and "data-field" in a:
+            purpose = "field:" + a["data-field"]
+            self.fields[a["data-field"]] = ""
+        elif tag == "li" and "data-link" in a:
+            self.links.append((a["data-link"], int(a["data-target"])))
+        elif a.get("id") == "detail-source":
+            purpose = "detail_source"
         elif a.get("id") == "book":
             self.book_step = int(a["data-step"]) if "data-step" in a else None
             self.book_pending = a.get("data-pending")
@@ -104,6 +118,8 @@ class Page(html.parser.HTMLParser):
         elif a.get("id") == "trade":
             self.trade = a.get("data-trade")
         elif tag == "tr" and "data-index" in a:
+            if "selected" in classes:
+                self.selected_rows.append(int(a["data-index"]))
             if "current" in classes:
                 self.current = int(a["data-index"])
                 purpose = "current"
@@ -150,6 +166,10 @@ class Page(html.parser.HTMLParser):
             self.load_error += data
         if "recorded" in purposes:
             self.recorded += data
+        if purposes and purposes[-1] and purposes[-1].startswith("field:"):
+            self.fields[purposes[-1][6:]] += data
+        if "detail_source" in purposes:
+            self.detail_source += data
         if purposes and purposes[-1] == "warning":
             self.warnings[-1] += data
 
@@ -335,6 +355,52 @@ def main():
         unselected = render(browser, profile, "demo=partial_fill_then_cancel&at=2")
         if unselected.selected != "" or not unselected.dot or unselected.dot["selected"] or unselected.dot["animated"] != "true":
             failures.append(f"without a click: selected={unselected.selected!r} dot={unselected.dot!r}")
+        # Timeline and inspector (issue #69). Clicking a timeline row selects
+        # exactly the event a dot click there selects, with the same inspector.
+        events = [i for i, item in enumerate(body) if "type" not in item]
+        for i in events:
+            by_dot = render(browser, profile, f"demo=partial_fill_then_cancel&at={i}&click=dot")
+            by_row = render(browser, profile, f"demo=partial_fill_then_cancel&at={last}&click=row:{i}")
+            same = lambda p: (p.selected, p.current, p.inspected, p.fields, p.lifecycle, p.links, p.dot and p.dot["index"], p.selected_rows)
+            if same(by_dot) != same(by_row) or by_row.selected != str(i) or by_row.selected_rows != [i]:
+                failures.append(f"row {i} vs dot: {same(by_row)!r} != {same(by_dot)!r}")
+            if by_row.detail_source != "(selected in the timeline)" or by_dot.detail_source != "(selected in the order flow)":
+                failures.append(f"selection source at {i}: {by_row.detail_source!r} / {by_dot.detail_source!r}")
+        # The maker order, followed link by link from its acceptance, through its
+        # fill and to its cancel, keeps one lifecycle and shows each step.
+        accepted = next(i for i in maker if body[i]["msg"] == "OrderAccepted")
+        start = render(browser, profile, f"demo=partial_fill_then_cancel&at={accepted}")
+        steps = []
+        for i in start.lifecycle:
+            page = render(browser, profile, f"demo=partial_fill_then_cancel&at={accepted}&click=life:{i}")
+            if page.selected != str(i) or page.current != i or page.lifecycle != maker:
+                failures.append(f"following the maker to {i}: selected={page.selected!r} lifecycle={page.lifecycle}")
+            steps.append(page.fields.get("msg"))
+            # A cancel's own ID is new; the order it belongs to is its target.
+            if page.fields.get("origClientOrderId", page.fields.get("clientOrderId")) != "Firm A #101":
+                failures.append(f"maker step {i}: client order {page.fields!r}")
+        if steps != ["NewOrder", "OrderAccepted", "OrderExecuted (Maker)", "CancelOrder", "OrderCancelled"]:
+            failures.append(f"maker steps {steps}")
+        fill = render(browser, profile, f"demo=partial_fill_then_cancel&at={maker[2]}")
+        want = {"msg": "OrderExecuted (Maker)", "from": "Exchange", "to": "Firm A", "clientOrderId": "Firm A #101",
+                "side": "Sell", "fillPriceTicks": "100", "fillQuantity": "4", "leavesQuantity": "6", "tradeId": "1"}
+        if {k: fill.fields.get(k) for k in want} != want or not fill.fields.get("recorded", "").startswith("≈ +"):
+            failures.append(f"maker fill inspector: {fill.fields!r}")
+        taker = next(i for i, item in enumerate(body) if item.get("liquidity") == "Taker")
+        if fill.links != [("counterparty", taker)]:
+            failures.append(f"maker fill links: {fill.links!r}")
+        followed = render(browser, profile, f"demo=partial_fill_then_cancel&at={maker[2]}&click=link:{taker}")
+        if followed.selected != str(taker) or followed.fields.get("to") != "Firm B" or followed.links != [("counterparty", maker[2])]:
+            failures.append(f"following the counterparty: {followed.selected!r} {followed.fields!r}")
+        # Missing optional fields are left out; nothing reads "undefined".
+        rejects = [json.loads(line) for line in (FIXTURES / "synthetic_replace_and_rejects.jsonl").read_text().splitlines()][1:]
+        for at, item in enumerate(rejects):
+            page = render(browser, profile, f"demo=synthetic_replace_and_rejects&at={at}")
+            bad = [k for k, v in page.fields.items() if not v or "undefined" in v or "null" in v or "NaN" in v]
+            if bad or page.inspected != str(at):
+                failures.append(f"replace_and_rejects at {at}: empty or undefined fields {bad} {page.fields!r}")
+            if item.get("msg") == "InvalidCommand" and set(page.fields) != {"msg", "from", "to", "seq", "epoch", "resting", "recorded", "timeNs"}:
+                failures.append(f"InvalidCommand fields: {sorted(page.fields)}")
     if failures:
         print("BROWSER CHECK FAILED\n" + "\n".join(failures))
         sys.exit(1)
@@ -342,7 +408,8 @@ def main():
     books = " -> ".join(",".join(v[2]) or "empty" for i, v in enumerate(expected) if body[i].get("type") == "checkpoint")
     print(f"BROWSER CHECK OK positions={len(expected)} seek_paths={len(paths)} messages={len(seen_flows)} trade={expected[-1][3]} "
           f"book {books}; playback autoplay=end 1x=running synthetic=4; "
-          f"flow combined+gateway-hops={len(hop_body)} dot-click=selected; browser {version}")
+          f"flow combined+gateway-hops={len(hop_body)} dot-click=selected; "
+          f"inspector row=dot×{len(events)} maker-steps={len(steps)} rejects={len(rejects)}; browser {version}")
 
 
 if __name__ == "__main__":
