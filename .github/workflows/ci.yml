@@ -28,7 +28,7 @@ jobs:
         run: |
           mkdir -p build/${{ matrix.preset }}/logs
           set -o pipefail
-          cmake --preset ${{ matrix.preset }} 2>&1 | tee build/${{ matrix.preset }}/logs/configure.log
+          cmake --preset ${{ matrix.preset }} -DHFT_REQUIRE_REPLAY_TESTS=ON 2>&1 | tee build/${{ matrix.preset }}/logs/configure.log
       - name: Build and generate SBE codecs
         run: |
           set -o pipefail
