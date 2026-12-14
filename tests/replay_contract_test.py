@@ -102,7 +102,8 @@ class Conformance(unittest.TestCase):
             "not-json", "not-object", "non-integer-number", "missing-header", "misplaced-header",
             "unsupported-format", "unsupported-version", "missing-field", "wrong-type", "out-of-range",
             "unknown-value", "unknown-reference", "duplicate-id", "header-rule", "unknown-line-type",
-            "unknown-message", "direction", "sequence", "checkpoint", "correlation", "derived-mismatch"})
+            "unknown-message", "direction", "sequence", "checkpoint", "correlation", "derived-mismatch",
+            "book"})  # version 2 (#71)
 
 
 class Fixture(unittest.TestCase):
@@ -151,8 +152,8 @@ class Fixture(unittest.TestCase):
         result = subprocess.run([sys.executable, "-I", script, "--check"], capture_output=True, text=True)
         self.assertEqual(result.returncode, 0, result.stderr)
         names = sorted(name for name in os.listdir(FIXTURES) if name.endswith(".jsonl"))
-        self.assertEqual(names, ["synthetic_gateway_hops.jsonl", "synthetic_partial_fill_then_cancel.jsonl",
-                                 "synthetic_replace_and_rejects.jsonl"])
+        self.assertEqual(names, ["synthetic_gateway_hops.jsonl", "synthetic_md_gap_recovery.jsonl",
+                                 "synthetic_partial_fill_then_cancel.jsonl", "synthetic_replace_and_rejects.jsonl"])
         for name in names:
             header = json.loads(read(os.path.join(FIXTURES, name)).split("\n", 1)[0])
             self.assertEqual(header["run"]["origin"], "synthetic", name)

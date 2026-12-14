@@ -447,7 +447,7 @@
     "missing-header": "The file is empty.",
     "misplaced-header": "A trace has one header, on its first line; were two files joined?",
     "unsupported-format": "This is not an exchange replay trace.",
-    "unsupported-version": "Re-export it with scripts/replay_package.py (docs/replay-demo.md); this viewer reads format version 1.",
+    "unsupported-version": "Re-export it with scripts/replay_package.py (docs/replay-demo.md); this viewer reads format versions 1 and 2.",
   };
   const DEFAULT_HINT = "The file breaks the replay trace contract (docs/replay-format.md); fix the producer or re-export it.";
 

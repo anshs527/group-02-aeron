@@ -285,3 +285,6 @@ allocate or log.
 Run `ctest --preset debug -R 'market_data|local_trading_options' --output-on-failure`
 for publisher, allocation, codec/model, option, and native-driver tests. The IPC
 launcher retains logs under `build/<preset>/logs/market-data-ipc.*`.
+
+A replay of a real gap and snapshot recovery, captured through this consumer,
+is in docs/replay-demo.md ("Market-data recovery", issue #71).

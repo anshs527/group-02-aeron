@@ -122,6 +122,10 @@ hft_target(local_exchange)
 add_executable(event_tap_reader cpp/tools/event_tap_reader/main.cpp)
 target_link_libraries(event_tap_reader PRIVATE hft_event_tap)
 hft_target(event_tap_reader)
+# Issue #71: captures a market-data gap and snapshot recovery as a replay trace.
+add_executable(md_recovery_capture cpp/tools/md_recovery_capture/main.cpp)
+target_link_libraries(md_recovery_capture PRIVATE hft_market_data_consumer hft_market_data_publisher hft_market_data_transport hft_matching)
+hft_target(md_recovery_capture)
 add_executable(scripted_trader cpp/tools/scripted_trader/main.cpp)
 target_link_libraries(scripted_trader PRIVATE hft_transport hft_scripted_client)
 hft_target(scripted_trader)
@@ -223,6 +227,10 @@ if(BUILD_TESTING)
     add_test(NAME replay_inspect
       COMMAND "${HFT_NODE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/replay_inspect_test.js")
     set_tests_properties(replay_inspect PROPERTIES LABELS "unit;replay" TIMEOUT 30)
+    # Issue #71: market-data recovery status, subscriber path and inspector.
+    add_test(NAME replay_md
+      COMMAND "${HFT_NODE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/replay_md_test.js")
+    set_tests_properties(replay_md PROPERTIES LABELS "unit;replay;market-data" TIMEOUT 30)
   endif()
   # Issue #64: the producer's contract validator on the same conformance cases.
   add_test(NAME replay_contract
@@ -232,6 +240,14 @@ if(BUILD_TESTING)
   add_test(NAME replay_recording
     COMMAND "${Python3_EXECUTABLE}" -I "${CMAKE_CURRENT_SOURCE_DIR}/tests/replay_package_test.py")
   set_tests_properties(replay_recording PROPERTIES LABELS "unit;replay" TIMEOUT 60)
+  # Issue #71: the bundled market-data recovery recording, checked offline, and
+  # a fresh capture over a real Aeron IPC driver compared with it.
+  add_test(NAME md_recovery_recording
+    COMMAND "${Python3_EXECUTABLE}" -I "${CMAKE_CURRENT_SOURCE_DIR}/tests/md_recovery_test.py")
+  set_tests_properties(md_recovery_recording PROPERTIES LABELS "unit;replay;market-data" TIMEOUT 60)
+  add_test(NAME md_recovery_capture
+    COMMAND "${Python3_EXECUTABLE}" -I "${CMAKE_CURRENT_SOURCE_DIR}/tests/md_recovery_test.py" --capture "${CMAKE_BINARY_DIR}")
+  set_tests_properties(md_recovery_capture PROPERTIES LABELS "integration;replay;market-data" TIMEOUT 120)
   # Real-browser check of the bundled demo; optional because no browser is a
   # project dependency. Exit 77 (no browser) is reported as skipped.
   find_program(HFT_CHROME NAMES google-chrome google-chrome-stable chromium chromium-browser "Google Chrome"

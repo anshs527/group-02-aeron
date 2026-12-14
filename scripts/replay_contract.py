@@ -22,7 +22,9 @@ import re
 import sys
 
 FORMAT = "hft-exchange-replay"
-FORMAT_VERSION = 1
+FORMAT_VERSION = 1  # exchange traces: what producers of order flow write
+MD_FORMAT_VERSION = 2  # adds market-data lines (section 11); a reader accepts both
+SUPPORTED_VERSIONS = (FORMAT_VERSION, MD_FORMAT_VERSION)
 MAX_SAFE = 2**53 - 1  # identifiers, prices and quantities: exact in every JSON reader
 MAX_U64 = 2**64 - 1  # epoch and timeNs
 ID32_MAX = 4294967294
@@ -61,7 +63,23 @@ REPLIES = {
 }
 RANGES = {"id32": (1, ID32_MAX), "id64": (1, MAX_SAFE), "price": (1, MAX_SAFE), "qty": (1, MAX_SAFE),
           "qty0": (0, MAX_SAFE), "u64": (0, MAX_U64)}
-PARTICIPANT_KINDS = ["client", "exchange", "gateway", "matching-engine"]
+PARTICIPANT_KINDS = ["client", "exchange", "gateway", "matching-engine", "subscriber"]
+V2_KINDS = ["subscriber"]
+# Version 2: market-data frames (schemas/market_data.xml) as a subscriber received them.
+MD_MESSAGES = {
+    "LevelUpdate": ("incremental", [("sessionId", "id64"), ("symbolId", "id32"), ("sequence", "id64"),
+                                    ("updateIndex", "qty0"), ("updateCount", "qty"), ("side", "Side"),
+                                    ("priceTicks", "price"), ("quantity", "qty0")]),
+    "SnapshotBegin": ("snapshot", [("sessionId", "id64"), ("symbolId", "id32"), ("snapshotId", "id64"),
+                                   ("sequence", "qty0"), ("levelCount", "qty0")]),
+    "SnapshotLevel": ("snapshot", [("sessionId", "id64"), ("symbolId", "id32"), ("snapshotId", "id64"),
+                                   ("levelIndex", "qty0"), ("side", "Side"), ("priceTicks", "price"), ("quantity", "qty")]),
+    "SnapshotEnd": ("snapshot", [("sessionId", "id64"), ("symbolId", "id32"), ("snapshotId", "id64"),
+                                 ("sequence", "qty0"), ("levelCount", "qty0")]),
+}
+BOOK_STATES = ["published", "synchronized", "stale", "recovering"]
+SUBSCRIPTION_STATES = ["joined", "left"]
+V2_LINE_TYPES = ["md", "book", "subscription"]
 RUN_ORIGINS = ["captured", "synthetic"]
 STATUS_STATES = ["open", "closed", "exited", "replaced", "waiting", "relay-input-ended"]
 ID_PATTERN = re.compile(r"[A-Za-z0-9][A-Za-z0-9:._-]*")
@@ -165,8 +183,9 @@ def check_header(h, line):
     version = h.get("formatVersion", MISSING)
     if not is_integer(version):
         fail("wrong-type", line, "formatVersion must be an integer")
-    if version != FORMAT_VERSION:
-        fail("unsupported-version", line, f"formatVersion {version} is not supported; this reader supports {FORMAT_VERSION}")
+    if version not in SUPPORTED_VERSIONS:
+        fail("unsupported-version", line, f"formatVersion {version} is not supported; this reader supports "
+                                          f"{' and '.join(map(str, SUPPORTED_VERSIONS))}")
     field(h, "run", "object", line, "header")
     run = h["run"]
     field(run, "scenario", "string", line, "run")
@@ -186,6 +205,8 @@ def check_header(h, line):
         at = f"participants[{i}]"
         field(p, "kind", "string", line, at)
         one_of(p["kind"], PARTICIPANT_KINDS, line, f"{at}.kind")
+        if p["kind"] in V2_KINDS and version < MD_FORMAT_VERSION:
+            fail("unknown-value", line, f"{at}.kind {show(p['kind'])} needs formatVersion {MD_FORMAT_VERSION}")
         field(p, "name", "string", line, at)
         if p["kind"] == "exchange":
             exchanges += 1
@@ -230,7 +251,7 @@ def check_header(h, line):
             fail("wrong-type", line, f"connections[{i}] must be an object")
     if "correlation" in h:
         field(h, "correlation", "object", line, "header")
-    return {"participants": participants, "routes": routes, "clocks": clocks, "observers": observers}
+    return {"participants": participants, "routes": routes, "clocks": clocks, "observers": observers, "version": version}
 
 
 # ---- Body lines -------------------------------------------------------------
@@ -287,6 +308,102 @@ def check_event(item, line, context):
     if has_to and hop["from"] != observer["at"]:
         fail("direction", line, f"{msg} is a reply observed at {observer['at']}, so its hop must leave there")
     return observer["id"], hop
+
+
+def check_md(item, line, context):
+    """Checks one market-data frame line (version 2). Returns (observer id, hop, observedAs)."""
+    integer(item.get("seq", MISSING), "id64", line, "md.seq")
+    msg = item.get("msg", MISSING)
+    if not isinstance(msg, str):
+        fail("missing-field", line, "md is missing msg")
+    if msg not in MD_MESSAGES:
+        fail("unknown-message", line, f"md msg {show(msg)} is not a market-data message")
+    stream, specs = MD_MESSAGES[msg]
+    field(item, "stream", "string", line, msg)
+    if item["stream"] != stream:
+        fail("unknown-value", line, f"{msg}.stream must be {show(stream)}")
+    for name, kind in specs:
+        field(item, name, kind, line, msg)
+    if msg == "LevelUpdate" and item["updateIndex"] >= item["updateCount"]:
+        fail("out-of-range", line, "LevelUpdate.updateIndex must be below updateCount")
+    for key in ("epoch", "timeNs"):
+        if key in item:
+            integer(item[key], "u64", line, f"{msg}.{key}")
+    header = context["header"]
+    field(item, "hop", "object", line, msg)
+    source = reference(header["participants"], item["hop"].get("from", MISSING), line, f"{msg}.hop.from")
+    target = reference(header["participants"], item["hop"].get("to", MISSING), line, f"{msg}.hop.to")
+    if source["kind"] != "exchange" or target["kind"] != "subscriber":
+        fail("direction", line, f"{msg}.hop must go from the exchange to a subscriber")
+    observer = observer_of(item, line, context, msg)
+    if observer["at"] not in (source["id"], target["id"]):
+        fail("direction", line, f"{msg} is observed at {observer['at']}, which is neither end of its hop")
+    hop = {"from": source["id"], "to": target["id"]}
+    return observer["id"], hop, "received" if observer["at"] == target["id"] else "sent"
+
+
+def check_levels(levels, line, where):
+    """An aggregate book: bids best (highest) first, then asks best (lowest) first, uncrossed."""
+    best_bid = None
+    previous = None
+    for i, level in enumerate(levels):
+        at = f"{where}.levels[{i}]"
+        if not is_object(level):
+            fail("wrong-type", line, f"{at} must be an object")
+        field(level, "side", "Side", line, at)
+        field(level, "priceTicks", "price", line, at)
+        field(level, "quantity", "qty", line, at)
+        if previous is not None:
+            if previous["side"] == "Sell" and level["side"] == "Buy":
+                fail("book", line, f"{where}: bids come before asks")
+            if previous["side"] == level["side"]:
+                better = level["priceTicks"] < previous["priceTicks"] if level["side"] == "Buy" \
+                    else level["priceTicks"] > previous["priceTicks"]
+                if not better:
+                    fail("book", line, f"{where}: {level['side']} levels must be best price first, each price once")
+        if level["side"] == "Buy":
+            best_bid = level["priceTicks"] if best_bid is None else best_bid
+        elif best_bid is not None and previous["side"] == "Buy" and level["priceTicks"] <= best_bid:
+            fail("book", line, f"{where}: the book is crossed ({best_bid} bid, {level['priceTicks']} ask)")
+        previous = level
+
+
+def check_book(item, line, context, previous_md):
+    """A book as an observer held it (version 2)."""
+    observer = observer_of(item, line, context, "book")
+    place = context["header"]["participants"][observer["at"]]
+    field(item, "state", "string", line, "book")
+    one_of(item["state"], BOOK_STATES, line, "book.state")
+    if (item["state"] == "published") != (place["kind"] == "exchange"):
+        fail("book", line, "a published book is recorded at the exchange; a subscriber's is synchronized, "
+                           "stale or recovering")
+    if place["kind"] not in ("exchange", "subscriber"):
+        fail("book", line, f"book observer {observer['id']} is at a {place['kind']}")
+    field(item, "sequence", "qty0", line, "book")
+    field(item, "levels", "array", line, "book")
+    check_levels(item["levels"], line, "book")
+    if item["state"] == "recovering" and item["levels"]:
+        fail("book", line, "a recovering subscriber has no book yet; with an older book it is stale")
+    for key in ("gaps", "recoveries", "timeNs"):
+        if key in item:
+            integer(item[key], "u64", line, f"book.{key}")
+    if "failure" in item:
+        field(item, "failure", "string", line, "book")
+    if "afterSeq" in item:
+        field(item, "afterSeq", "id64", line, "book")
+        if previous_md != (item["afterSeq"], observer["id"]):
+            fail("book", line, f"book afterSeq {item['afterSeq']} must directly follow the md line with that seq, "
+                               "from the same observer")
+
+
+def check_subscription(item, line, context):
+    observer = observer_of(item, line, context, "subscription")
+    if context["header"]["participants"][observer["at"]]["kind"] != "subscriber":
+        fail("direction", line, "subscription is recorded at a subscriber")
+    field(item, "state", "string", line, "subscription")
+    one_of(item["state"], SUBSCRIPTION_STATES, line, "subscription.state")
+    if "timeNs" in item:
+        integer(item["timeNs"], "u64", line, "subscription.timeNs")
 
 
 def observer_of(item, line, context, where):
@@ -390,12 +507,12 @@ def correlate(item, line, view):
 def connections(events):
     """Observed connections, in order of first use: one per (hop, observer)."""
     out, index = [], {}
-    for item, observer, hop in events:
+    for item, observer, hop, observed_as in events:
         key = (hop["from"], hop["to"], observer)
         c = index.get(key)
         if c is None:
             c = {"from": hop["from"], "to": hop["to"], "observer": observer,
-                 "observedAs": "received" if "from" in item else "sent", "count": 0, "messages": {}}
+                 "observedAs": observed_as, "count": 0, "messages": {}}
             index[key] = c
             out.append(c)
         c["count"] += 1
@@ -500,6 +617,7 @@ def _scan(text, require_header, check_derived):
     context = {"header": None}
     state = {"run": None}
     event_before = None  # (seq, observer) of the event on the previous line, for checkpoint placement
+    md_before = None  # the same for md lines, for book placement
 
     def enter(epoch, opens):
         run = state["run"]
@@ -520,6 +638,7 @@ def _scan(text, require_header, check_derived):
         first = not items
         items.append(item)
         previous_event, event_before = event_before, None
+        previous_md, md_before = md_before, None
         kind = item.get("type", MISSING)
         if kind == "recording":
             fail("unsupported-version", line, f"this is a provisional recording (formatVersion "
@@ -544,7 +663,7 @@ def _scan(text, require_header, check_derived):
                 fail("sequence", line, f"seq {item['seq']} does not follow seq {last}{tail}")
             run.last_seq[observer] = item["seq"]
             correlate(item, line, run.view(observer))
-            run.events.append((item, observer, hop))
+            run.events.append((item, observer, hop, "received" if "from" in item else "sent"))
             event_before = (item["seq"], observer)
         elif kind == "gap" and item.get("source") == "relay":
             for key in ("fromId", "toId", "missed"):
@@ -594,8 +713,25 @@ def _scan(text, require_header, check_derived):
             if previous_event != (item["afterSeq"], observer):
                 fail("checkpoint", line, f"checkpoint afterSeq {item['afterSeq']} must directly follow "
                                          "the event with that seq, from the same observer")
+        elif kind in V2_LINE_TYPES and context["header"] and context["header"]["version"] >= MD_FORMAT_VERSION:
+            if kind == "md":
+                observer, hop, observed_as = check_md(item, line, context)
+                enter(item.get("epoch"), False)
+                run = state["run"]
+                last = run.last_seq.get(observer)
+                if last is not None and item["seq"] != last + 1:
+                    fail("sequence", line, f"seq {item['seq']} does not follow seq {last}")
+                run.last_seq[observer] = item["seq"]
+                run.events.append((item, observer, hop, observed_as))
+                md_before = (item["seq"], observer)
+            elif kind == "book":
+                check_book(item, line, context, previous_md)
+            else:
+                check_subscription(item, line, context)
         else:
-            fail("unknown-line-type", line, f"line type {show(kind)} is not part of format version {FORMAT_VERSION}")
+            version = context["header"]["version"] if context["header"] else FORMAT_VERSION
+            needs = f"; it needs formatVersion {MD_FORMAT_VERSION} and a header" if kind in V2_LINE_TYPES else ""
+            fail("unknown-line-type", line, f"line type {show(kind)} is not part of format version {version}{needs}")
     if not items:
         fail("missing-header", 0, "the file is empty")
     finish_run(state["run"])
@@ -604,7 +740,7 @@ def _scan(text, require_header, check_derived):
     # Correlation describes one run as one observer saw it.
     single_view = len(runs) == 1 and (header is None or len(context["header"]["observers"]) == 1)
     derived = {"connections": connections(events) if header else None,
-               "correlation": correlation([e[0] for e in runs[0].events]) if single_view else None}
+               "correlation": correlation([e[0] for e in runs[0].events if "type" not in e[0]]) if single_view else None}
     if header and check_derived:
         if not same(header["connections"], derived["connections"]):
             fail("derived-mismatch", header_line,

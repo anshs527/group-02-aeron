@@ -27,6 +27,11 @@
     OrderCancelled: "cancelled",
     OrderExecuted: "executed",
     OrderReplaced: "replaced",
+    // Market data (format version 2, issue #71).
+    LevelUpdate: "md-update",
+    SnapshotBegin: "md-snapshot",
+    SnapshotLevel: "md-snapshot",
+    SnapshotEnd: "md-snapshot",
   };
   const COMMANDS = new Set(["NewOrder", "CancelOrder", "ReplaceOrder", "InvalidCommand"]);
   const EXCHANGE = "exchange";
@@ -39,7 +44,7 @@
    *   count: number, lane: number }} FlowEdge
    * @typedef {{ nodes: FlowNode[], edges: FlowEdge[], container: { x: number, y: number, w: number, h: number, name: string } | null,
    *   width: number, height: number, finer: boolean }} FlowGraph
-   * @typedef {{ index: number, seq: number, msg: string, kind: string, direction: "command" | "reply",
+   * @typedef {{ index: number, seq: number, msg: string, kind: string, direction: "command" | "reply" | "feed",
    *   from: string, to: string, edge: string, label: string }} FlowDot
    */
 
@@ -67,6 +72,11 @@
    * @returns {{ from: string, to: string, observer: string } | null}
    */
   function hopOf(header, item) {
+    // A market-data frame always names its hop (exchange to subscriber).
+    if (item && item.type === "md" && item.hop && typeof item.hop.from === "string" && typeof item.hop.to === "string") {
+      const observer = observerOf(header, item);
+      return { from: item.hop.from, to: item.hop.to, observer: observer ? observer.id : "" };
+    }
     if (!item || item.type !== undefined || typeof item.msg !== "string") return null;
     const route = item.from !== undefined ? item.from : item.to;
     if (typeof route !== "number") return null;
@@ -122,26 +132,30 @@
     }
     const finer = [...used].some((id) => INSIDE.includes(describe(id).kind));
     const clients = [...used].map(describe).filter((p) => p.kind === "client").sort((a, b) => a.route - b.route);
+    const subscribers = [...used].map(describe).filter((p) => p.kind === "subscriber").sort((a, b) => (a.id < b.id ? -1 : 1));
 
     // Layout: clients in a column on the left, the exchange on the right. With
     // finer hops the exchange is a box holding its gateway and matching engine.
     const exchange = [...declared.values()].find((p) => p.kind === "exchange") || describe(EXCHANGE);
     const inner = [...used].map(describe).filter((p) => INSIDE.includes(p.kind));
-    const width = Math.max(640, 320 + inner.length * 160);
-    const height = Math.max(200, 70 * clients.length + 60);
+    const width = Math.max(640, 320 + inner.length * 160) + (finer && subscribers.length ? 160 : 0);
+    const height = Math.max(200, 70 * Math.max(clients.length, subscribers.length) + 60);
     const box = (p, x, y, w, h) => Object.assign({ id: p.id, kind: p.kind, name: p.name, x, y, w, h },
       p.route !== undefined ? { route: p.route } : {}, p.within !== undefined ? { within: p.within } : {});
     /** @type {FlowNode[]} */
     const nodes = clients.map((p, i) => box(p, 90, (height * (i + 1)) / (clients.length + 1), 132, 36));
     let container = null;
     if (finer) {
-      container = { x: 260, y: 24, w: width - 280, h: height - 48, name: exchange.name };
+      container = { x: 260, y: 24, w: width - 280 - (subscribers.length ? 160 : 0), h: height - 48, name: exchange.name };
       inner.sort((a, b) => INSIDE.indexOf(a.kind) - INSIDE.indexOf(b.kind));
       inner.forEach((p, i) => nodes.push(box(p, 260 + container.w * (i + 0.5) / inner.length, height / 2 + 12, 140, 40)));
       if (used.has(exchange.id)) nodes.push(box(exchange, 260 + container.w / 2, height / 2 - 44, 140, 40));
     } else {
-      nodes.push(box(exchange, 470, height / 2, 140, 48));
+      // With subscribers, the exchange moves to the middle and they take a
+      // column on the right: orders flow in from the left, market data out.
+      nodes.push(box(exchange, subscribers.length ? 330 : 470, height / 2, 140, 48));
     }
+    subscribers.forEach((p, i) => nodes.push(box(p, width - 80, (height * (i + 1)) / (subscribers.length + 1), 132, 36)));
 
     // Two edges between the same pair (one each way) get separate lanes. The
     // lane offset is to the right of the direction of travel, so both
@@ -162,10 +176,13 @@
     const item = model.history[index];
     const hop = hopOf(model.header, item);
     if (!hop) return null;
-    const direction = COMMANDS.has(item.msg) ? "command" : "reply";
+    const direction = item.type === "md" ? "feed" : COMMANDS.has(item.msg) ? "command" : "reply";
+    // A feed frame is labelled with its market-data sequence (or snapshot), not the tap's seq.
+    const label = direction === "feed"
+      ? item.msg + " → " + (item.msg === "LevelUpdate" ? "md seq " + item.sequence : "snapshot " + item.snapshotId)
+      : item.msg + " " + (direction === "command" ? "→" : "←") + " seq " + item.seq;
     return { index, seq: item.seq, msg: item.msg, kind: KINDS[item.msg] || "other", direction,
-      from: hop.from, to: hop.to, edge: edgeKey(hop.from, hop.to, hop.observer),
-      label: item.msg + " " + (direction === "command" ? "→" : "←") + " seq " + item.seq };
+      from: hop.from, to: hop.to, edge: edgeKey(hop.from, hop.to, hop.observer), label };
   }
 
   /** Points where an edge leaves and enters its nodes, shifted onto its lane. */
