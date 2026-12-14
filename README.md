@@ -13,8 +13,9 @@ changes using reproducible evidence.
 This repository contains the initial foundation: a C++20 shared common library,
 real Aeron IPC ping/pong tools, a versioned SBE schema, generated-code adapters,
 GoogleTest tests, a bounded native-driver integration harness, and Linux CI.
-Debug, Release, and ASan builds and all unit/IPC tests passed locally on Ubuntu
-26.04; Ubuntu 24.04 CI validation remains pending. See
+GitHub Actions CI builds Debug, Release, and ASan and runs the unit and
+integration tests on Ubuntu 24.04 runners. Validation on native Ubuntu 24.04
+hardware outside CI remains outstanding. See
 [the verification record](docs/verification.md) for details and limits.
 No mocked transport stands in for Aeron.
 
@@ -27,9 +28,15 @@ To present the verified partial-fill-then-cancel recording offline (no build,
 exchange, network or GCP), follow the [exchange replay demo](docs/replay-demo.md).
 Replay traces follow the versioned [replay trace format](docs/replay-format.md).
 The [aggregated market-data contract](docs/market-data.md) provides schema 422,
-validated codecs, and snapshot/recovery semantics. Live market-data publishing,
-workloads, the autonomous controller, monitoring, VM provisioning, and cloud
-deployment remain planned work. See [architecture](docs/architecture.md),
+validated codecs, and snapshot/recovery semantics; `local_exchange` publishes
+it when given `--md-session-state`, and a consumer rebuilds the book. Also
+implemented: [open-loop workloads](docs/workload.md) with HdrHistogram latency,
+[Prometheus/Grafana monitoring](monitoring/README.md),
+the Python [experiment controller](docs/experiments.md) with rollback,
+[bottleneck diagnosis](docs/diagnosis.md), a [local two-VM UDP testbed](infra/vagrant/README.md),
+and [GCP Terraform configuration](infra/terraform/README.md). Not yet done: a live
+market-data recovery service, a controlled performance baseline, and a validated
+GCP run. See [architecture](docs/architecture.md),
 [protocol](docs/protocol.md), [measurement](docs/measurement.md), and the
 [ordered roadmap](docs/roadmap.md).
 No project license has been selected; that is a team decision.

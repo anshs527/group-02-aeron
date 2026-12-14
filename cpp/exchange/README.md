@@ -3,8 +3,10 @@
 The exchange contains the single-symbol order book and gateway validation.
 Issue #16 connects them in the `local_exchange` process over separate client IPC
 routes. See [local trading](../../docs/local-trading.md) for the launch command,
-routing, deadlines, and failure behavior. The market-data service is future work;
-its wire contract is documented in [market data](../../docs/market-data.md).
+routing, deadlines, and failure behavior. With `--md-session-state`,
+`local_exchange` also publishes market data (`src/market_data_publisher.cpp`,
+`src/feed_session.cpp`); the wire contract is in
+[market data](../../docs/market-data.md). A live recovery service is future work.
 
 ## Order book (issue #9)
 
