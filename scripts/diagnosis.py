@@ -430,6 +430,8 @@ def new_output(base, split, frozen=None):
 def finish(output, split, manifest, trials, submit_build=None):
     records = diagnose(split, manifest, trials)
     for record in records:
+        if submit_build is None and record["status"] == "submitted":
+            record.update(status="not-submitted", statusReason="comparisons disabled for this run")
         check_record(record)
     write_records(output / "records.jsonl", records)
     outcomes = []

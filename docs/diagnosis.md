@@ -137,7 +137,7 @@ Every test of every rule and gate is cited, whether or not it held.
 | `rejected-unsupported` | no allowlisted change exists, or the workload cannot be compared (burst) |
 | `inconclusive` | as above |
 | `no-action` | no-bottleneck; nothing to propose |
-| `not-submitted` | a valid proposal from a `functional-validation` (Debug, ASan or CI) run, which is never submitted |
+| `not-submitted` | a valid proposal from a `functional-validation` run (Debug, ASan or CI), offline reanalysis, or an evaluation with `--no-submit` |
 
 ## Submission (no bypass)
 
@@ -246,6 +246,16 @@ Held-out confusion:
   - S4 seed 52 was correct in run 1 (6283/2797 = 2.25 × the spin reference) but
     `no-bottleneck` in run 2 (8303/5607 = 1.48 < 3/2), because the spin
     reference median moved.
+
+### Review run on Ubuntu 26.04.1
+
+A separate local Release evaluation used the same frozen rules and held-out
+seeds 51–53 with comparisons disabled. All 21 trials completed. The diagnoses
+matched 7 of 15 scenario labels: healthy 3/3, saturation 2/3, drain 0/3,
+backpressure 0/3, and idle 2/3. The drain and backpressure cases all reported
+`no-bottleneck` on this host. Reanalysis of the saved evidence reproduced
+the diagnoses. These results describe sensitivity to the local workload and
+host environment. The frozen thresholds were retained.
 
 ### Proposal outcomes
 

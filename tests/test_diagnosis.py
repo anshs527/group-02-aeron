@@ -237,6 +237,18 @@ class RecordTest(unittest.TestCase):
         self.assertEqual(record["runIds"], ["S2-drain-41"])
         self.assertIn("uncontrolled-release", record["runLabel"])
 
+    def test_offline_report_preserves_proposal_without_marking_it_submitted(self):
+        record = self.record(self.starved())
+        with tempfile.TemporaryDirectory() as directory:
+            output = Path(directory)
+            with mock.patch.object(diagnosis, "diagnose", return_value=[record]), mock.patch("builtins.print"):
+                summary = diagnosis.finish(output, "training", {}, [])
+            saved = json.loads((output / "records.jsonl").read_text())
+        self.assertEqual(saved["status"], "not-submitted")
+        self.assertIsNotNone(saved["proposal"])
+        self.assertEqual(summary["statuses"]["submitted"], 0)
+        self.assertEqual(summary["statuses"]["not-submitted"], 1)
+
     def test_failed_launch_is_inconclusive(self):
         record = self.record(self.starved(), exit_status=1)
         diagnosis.check_record(record)
