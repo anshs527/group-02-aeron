@@ -117,7 +117,7 @@ target_include_directories(metrics_export PRIVATE cpp/common/include)
 hft_target(metrics_export)
 
 add_executable(local_exchange cpp/tools/local_exchange/main.cpp)
-target_link_libraries(local_exchange PRIVATE hft_transport hft_scripted_client hft_gateway hft_matching hft_market_data_publisher hft_market_data_transport hft_event_tap)
+target_link_libraries(local_exchange PRIVATE hft_latency hft_transport hft_scripted_client hft_gateway hft_matching hft_market_data_publisher hft_market_data_transport hft_event_tap)
 hft_target(local_exchange)
 add_executable(event_tap_reader cpp/tools/event_tap_reader/main.cpp)
 target_link_libraries(event_tap_reader PRIVATE hft_event_tap)

@@ -142,7 +142,7 @@ run() {
     exec 8<>"$runtime/control"
     [[ $commit =~ ^[0-9a-f]{40}$ ]] || { echo "Clean commit required" >&2; exit 1; }
     [[ $("${remote[@]}" "cat /opt/hft/source-revision.txt") == "$commit" ]] || exit 1
-    "${remote[@]}" "timeout -k 3s 48s bash /opt/hft/infra/vagrant/guest.sh exchange workload $run_id host-guest $view" \
+    "${remote[@]}" "timeout -k 3s 48s bash /opt/hft/infra/vagrant/guest.sh exchange session $run_id host-guest $view" \
       <"$runtime/control" 8>&- >"$logs/$tag-exchange.log" 2>&1 &
   else
     "$build/bin/local_exchange" "${args[@]}" >"$logs/$tag-exchange.log" 2>&1 &

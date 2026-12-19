@@ -104,6 +104,8 @@ def run(directory, state, hub, stop):
             data = json.loads(line)
             data['receivedMs'] = round(time.time() * 1000)
             state[role] = data
+            if data['service']:
+                state[role + 'Active'] = data
 
         for role, interface in interfaces.items():
             sample = ['python3', 'scripts/session_sample.py', interface, metrics]
@@ -133,6 +135,10 @@ def run(directory, state, hub, stop):
             raise RuntimeError('See launcher.err')
         data = experiment.read_metadata(directory / 'trial/first-metadata.txt')
         state['summary'] = experiment.validate(data, experiment.BASELINE)
+        exchange = (directory / 'trial/first-exchange.log').read_text()
+        stages = re.findall(r'^STAGE (\w+) count=(\d+) p99Ns=(\d+)$', exchange, re.MULTILINE)
+        state['stages'] = {label: dict(count=int(count), p99Ns=int(ns))
+                           for label, count, ns in stages}
         state['state'] = 'completed'
         save(directory / 'session.json', state)
         stop.wait(1.5)

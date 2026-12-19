@@ -2,7 +2,15 @@
 set -euo pipefail
 cd "$(dirname "$0")"
 scenario=${1:-happy}
-case "$scenario" in happy|no-peer|disconnect-after-command|slow-consumer|stalled-consumer|loss|reorder) ;; *) exit 2 ;; esac
+case "$scenario" in happy|no-peer|disconnect-after-command|slow-consumer|stalled-consumer|loss|reorder|workload) ;; *) exit 2 ;; esac
+guest_args=
+if [[ $scenario == workload ]]; then
+  seed=${2:-22} idle=${3:-yield} drain=${4:-64}
+  [[ $seed =~ ^(22|23|24|25|26|27)$ && $idle =~ ^(yield|spin)$ ]]
+  [[ $drain =~ ^([1-9]|[1-5][0-9]|6[0-4])$ ]]
+  guest_args=" $seed $idle $drain"
+fi
+export PYTHONDONTWRITEBYTECODE=1
 host_logs=$(mktemp -d "${TMPDIR:-/tmp}/hft-vm.XXXXXXXX")
 run=${host_logs##*/}
 echo "VM acceptance logs: $host_logs"
@@ -35,7 +43,12 @@ elif [[ ${HFT_GCP:-0} == 1 ]]; then
     gcloud compute instances describe "$HFT_EXPERIMENT-$role" --zone=us-central1-a \
       --project="$HFT_PROJECT" --format='yaml(name,zone,machineType,disks,networkInterfaces)' >>"$host_logs/host.log"
   done
-  remote exchange 'cat /opt/hft/source-revision.txt' >>"$host_logs/host.log"
+  remote exchange 'cat /opt/hft/source-revision.txt' >"$host_logs/exchange-source.txt"
+  if [[ $scenario == workload ]]; then
+    remote trader 'cat /opt/hft/source-revision.txt' >"$host_logs/trader-source.txt"
+    cmp "$host_logs/exchange-source.txt" "$host_logs/trader-source.txt"
+  fi
+  cat "$host_logs/exchange-source.txt" >>"$host_logs/host.log"
 else
 {
   date -u
@@ -61,6 +74,7 @@ trader_script=/opt/hft/infra/vagrant/guest.sh
 if [[ $topology == host-guest ]]; then
   exchange_command+=" host-guest"
   trader_script=./guest.sh
+  guest_args=" host-guest$guest_args"
 fi
 run_exchange() {
   if [[ $scenario == slow-consumer || $scenario == stalled-consumer ]]; then
@@ -79,11 +93,11 @@ run_exchange &
 exchange=$!
 trader_status=0
 if [[ $scenario != no-peer ]]; then
-  remote trader "timeout --kill-after=5s 50s bash $trader_script trader $scenario $run $topology" \
+  remote trader "timeout --kill-after=5s 50s bash $trader_script trader $scenario $run$guest_args" \
     >"$host_logs/trader.log" 2>&1 || trader_status=$?
 fi
 stop_status=0
-if [[ $scenario =~ ^(happy|loss|reorder|slow-consumer)$ ]]; then
+if [[ $scenario =~ ^(happy|loss|reorder|slow-consumer|workload)$ ]]; then
   remote exchange "touch /tmp/$run/stop" >>"$host_logs/host.log" 2>&1 || stop_status=$?
 fi
 exchange_status=0
@@ -97,6 +111,31 @@ for role in exchange trader; do
 done
 [[ $collect_status == 0 ]]
 case "$scenario" in
+  workload)
+    [[ $exchange_status == 0 && $trader_status == 0 && $stop_status == 0 ]]
+    remote trader "tar -C /tmp/$run -cf - workload.spec results" >"$host_logs/workload.tar" 2>"$host_logs/archive.log"
+    tar -xOf "$host_logs/workload.tar" results/metadata.txt >"$host_logs/metadata.txt"
+    PYTHONPATH=../../scripts python3 - "$host_logs/metadata.txt" "$host_logs/exchange.log" "$host_logs/workload.tar" "$idle" "$drain" <<'PYTHON'
+from pathlib import Path
+import sys
+import tarfile
+from experiment import read_metadata, validate
+
+metadata, exchange, archive, idle, drain = sys.argv[1:]
+data = validate(read_metadata(Path(metadata)), (idle, int(drain)))
+histograms = ["histograms.txt", "sendLag.hgrm", "offer.hgrm"]
+histograms.extend(f"{kind}.{outcome}.hgrm" for kind in ("response", "service")
+                  for outcome in ("all", "accepted", "cancelled", "rejected"))
+with tarfile.open(archive) as evidence:
+    for name in histograms:
+        member = evidence.getmember(f"results/{name}")
+        if not member.isfile() or member.size == 0:
+            raise SystemExit(f"missing histogram evidence: {name}")
+expected = f"EXCHANGE STOP commands={data['total.sent']} events={data['events']} resting=0"
+if expected not in Path(exchange).read_text().splitlines():
+    raise SystemExit("exchange totals differ from workload metadata")
+PYTHON
+    ;;
   happy|loss|reorder)
     [[ $exchange_status == 0 && $trader_status == 0 && $stop_status == 0 ]]
     grep -qx 'TRADER OK commands=3 events=5' "$host_logs/trader.log"

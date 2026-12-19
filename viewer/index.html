@@ -756,10 +756,11 @@ if (params.has("demo")) {
       rows.replaceChildren();
       const format = (n, divisor = 1) => Number.isFinite(n) ? (n / divisor).toFixed(1) : "—";
       for (const role of ["host", "guest"]) {
-        const s = data[role] || {};
+        const finished = data.state === "completed";
+        const s = (finished && data[role + "Active"]) || data[role] || {};
         const stale = data.state === "running" && Date.now() - s.receivedMs > 3500;
         const row = rows.insertRow();
-        const values = [role + (stale ? " (stale)" : ""), format(s.cpuPct) + "%",
+        const values = [role + (stale ? " (stale)" : finished ? " (last active)" : ""), format(s.cpuPct) + "%",
           format(s.availableKiB, 1024), format(s.service?.VmRSS, 1024), format(s.rx_bytesPerSecond, 1024),
           format(s.tx_bytesPerSecond, 1024), format(s.hft_commands_totalPerSecond),
           format(s.hft_events_totalPerSecond), s.counters?.hft_backpressure_total ?? "—",
@@ -776,6 +777,11 @@ if (params.has("demo")) {
         result.textContent = "Accepted order RTT (µs) · " + count + " samples · " +
           quantiles.join(" · ") + " · " + m.offeredRate + " offered / " + m.achievedAnswerRate +
           " answers/s" + (count < 10000 ? " · Sparse p99.9 tail" : "");
+      }
+      if (data.stages) {
+        const stages = Object.entries(data.stages).map(([key, stat]) =>
+          key + " " + format(stat.p99Ns, 1000) + " (" + stat.count + ")");
+        if (stages.length) result.textContent += " · Guest p99 µs including warmup · " + stages.join(" · ");
       }
       if (["completed", "failed", "stopped"].includes(data.state)) return;
     } catch {
