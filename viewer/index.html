@@ -869,9 +869,12 @@ if (params.has("demo")) {
     $("comparison-result").textContent =
       run.summary.planDigest !== currentSummary.planDigest || !Number.isFinite(previous + current)
         ? "These runs need a matching workload plan and accepted-order RTT."
-        : run.topology + " · " + run.summary["latency.ack.accepted.count"] +
-          " samples · saved p99 " + (previous / 1000).toFixed(3) +
-          " µs · current p99 " + (current / 1000).toFixed(3) + " µs";
+        : [
+          "Saved " + run.topology + " · " + run.summary["client.idle"] + "/" + run.summary["client.drainCap"] +
+            " · " + run.summary["latency.ack.accepted.count"] + " samples · p99 " + (previous / 1000).toFixed(3) + " µs",
+          "Current host-guest · " + currentSummary["client.idle"] + "/" + currentSummary["client.drainCap"] +
+            " · " + currentSummary["latency.ack.accepted.count"] + " samples · p99 " + (current / 1000).toFixed(3) + " µs",
+        ].join(" | ");
   });
   async function loadEvidence(run) {
     if (loadedRun === run) return;

@@ -143,7 +143,15 @@ run() {
     exec 8<>"$runtime/control"
     [[ $commit =~ ^[0-9a-f]{40}$ ]] || { echo "Clean commit required" >&2; exit 1; }
     revision=$("${remote[@]}" "cat /opt/hft/source-revision.txt")
-    [[ $revision == "$commit" ]] || { echo "Guest revision differs. Run bash infra/vagrant/refresh.sh" >&2; exit 1; }
+    if [[ $revision != "$commit" ]]; then
+      local runtime_digest guest_digest
+      runtime_digest=$(git -C "$root" ls-tree -r HEAD -- CMakeLists.txt CMakePresets.json cmake cpp schemas scripts infra/vagrant requirements-ubuntu.txt | sha256sum | cut -d' ' -f1)
+      guest_digest=$("${remote[@]}" "cat /opt/hft/source-runtime.txt 2>/dev/null" || true)
+      [[ $guest_digest == "$runtime_digest" ]] || {
+        echo "Guest runtime differs. Run bash infra/vagrant/refresh.sh" >&2
+        exit 1
+      }
+    fi
     printf '%s\n' "$revision" >"$logs/guest-revision.txt"
     sha256sum "$spec" >"$logs/workload.sha256"
     "${remote[@]}" "timeout -k 3s 48s bash /opt/hft/infra/vagrant/guest.sh exchange session $run_id host-guest $view" \

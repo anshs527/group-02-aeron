@@ -52,7 +52,7 @@ def saved_runs():
             summary = state["summary"]
             run = {key: state.get(key) for key in ("run", "topology", "workload", "startMs")}
             run["summary"] = {key: summary.get(key) for key in
-                              ("planDigest", "offeredRate", "achievedAnswerRate",
+                              ("planDigest", "offeredRate", "achievedAnswerRate", "client.idle", "client.drainCap",
                                "latency.ack.accepted.count", "latency.ack.accepted.p99")}
             runs.append(run)
     runs.sort(key=lambda state: state["startMs"] or 0, reverse=True)
