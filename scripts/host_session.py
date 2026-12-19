@@ -1,0 +1,204 @@
+"""Bounded single-guest demo. Use the CLI for process control."""
+import argparse
+import contextlib
+import fcntl
+import json
+import os
+from pathlib import Path
+import re
+import signal
+import subprocess
+import tempfile
+import threading
+import time
+
+import experiment
+import replay_live
+
+ROOT = Path(__file__).resolve().parents[1]
+VM = ROOT / 'infra/vagrant'
+SESSIONS = ROOT / 'build/sessions'
+ACTIVE = SESSIONS / 'active'
+
+
+def save(path, value):
+    tmp = path.with_suffix('.new')
+    tmp.write_text(json.dumps(value, indent=2) + '\n')
+    tmp.replace(path)
+
+
+def stream(process, destination, receive):
+    with destination.open('x') as output:
+        for line in process.stdout:
+            json.loads(line)
+            output.write(line)
+            output.flush()
+            receive(line.rstrip())
+
+
+def serve(state, hub):
+    class Handler(replay_live.handler_for(hub, 1, 5)):
+        def do_GET(self):
+            if self.path == '/session':
+                self.send_body(200, json.dumps(state.copy()).encode(), 'application/json')
+            else:
+                super().do_GET()
+
+    server = replay_live.Server(('127.0.0.1', 8072), Handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    return server
+
+
+def route(command, peer, local):
+    words = subprocess.check_output(command + ['ip', '-4', 'route', 'get', peer],
+                                    text=True, timeout=6).split()
+    interface = words[words.index('dev') + 1]
+    if words[words.index('src') + 1] != local or not re.fullmatch('[a-zA-Z0-9_.-]+', interface):
+        raise ValueError('Unexpected private route')
+    return interface
+
+
+def terminate(process):
+    if process.poll() is None:
+        process.terminate()
+        try:
+            process.wait(4)
+        except subprocess.TimeoutExpired:
+            process.kill()
+            process.wait()
+
+
+def run(directory, state, hub, stop):
+    name = directory.name
+    config = directory / 'ssh'
+    config.write_bytes(subprocess.check_output(['vagrant', 'ssh-config', 'exchange'],
+                                               cwd=VM, timeout=15))
+    ssh = ['ssh', '-T', '-F', str(config), '-oBatchMode=yes', '-oConnectTimeout=5',
+           '-oStrictHostKeyChecking=yes', f'-oUserKnownHostsFile={VM}/.vagrant/known_hosts',
+           'exchange']
+    host, guest = '192.168.249.1', '192.168.249.11'
+    interfaces = {'host': route([], guest, host), 'guest': route(ssh, host, guest)}
+    state['interfaces'] = interfaces
+    metrics = '/dev/shm/' + name
+    with contextlib.ExitStack() as stack:
+        Path(metrics).mkdir(mode=0o700)
+        stack.callback(Path(metrics).rmdir)
+        stack.callback((Path(metrics) / 'service.pid').unlink, missing_ok=True)
+        stack.callback((Path(metrics) / 'workload_trader.v1').unlink, missing_ok=True)
+
+        def launch(command, log, **kwargs):
+            errors = stack.enter_context((directory / log).open('x'))
+            process = subprocess.Popen(command, stdin=subprocess.DEVNULL, stderr=errors,
+                                       cwd=ROOT, text=True, **kwargs)
+            return process
+
+        def observe(command, role, receive):
+            process = launch(command, role + '.err', stdout=subprocess.PIPE)
+            thread = threading.Thread(target=stream, args=(process, directory / (role + '.jsonl'),
+                                                           receive), daemon=True)
+            thread.start()
+            stack.callback(thread.join, 2)
+            stack.callback(terminate, process)
+
+        def update(role, line):
+            data = json.loads(line)
+            data['receivedMs'] = round(time.time() * 1000)
+            state[role] = data
+
+        for role, interface in interfaces.items():
+            sample = ['python3', 'scripts/session_sample.py', interface, metrics]
+            command = sample if role == 'host' else ssh + ['cd /opt/hft && timeout 55s', *sample]
+            observe(command, role, lambda line, role=role: update(role, line))
+        observe(ssh + ['cd /opt/hft && timeout 55s build/release/bin/event_tap_reader',
+                       '--open-timeout-ms', '25000', '--tap', metrics + '/exchange.tap'],
+                'events', hub.publish)
+        env = dict(os.environ, HFT_TOPOLOGY='host-guest', HFT_VIEW_SESSION=name,
+                   HFT_METRICS_DIR=metrics, HFT_BASELINE_SPEC=str(ROOT / 'scripts/baseline.spec'))
+        command = ['bash', 'scripts/local_workload.sh', 'build/release', 'baseline',
+                   str(directory / 'trial'), '--idle-strategy', 'yield', '--drain-cap', '64']
+        log = stack.enter_context((directory / 'launcher.log').open('x'))
+        trial = launch(command, 'launcher.err', env=env, stdout=log)
+        stack.callback(terminate, trial)
+        state['state'] = 'starting'
+        while trial.poll() is None:
+            if stop.wait(.2) or (directory / 'stop').exists():
+                state['state'] = 'stopped'
+                return
+            ready = directory / 'trial/first-trader.log'
+            if ready.exists() and 'WORKLOAD READY' in ready.read_text():
+                state['state'] = 'running'
+            save(directory / 'session.json', state)
+        state['exit'] = trial.returncode
+        if trial.returncode:
+            raise RuntimeError('See launcher.err')
+        data = experiment.read_metadata(directory / 'trial/first-metadata.txt')
+        state['summary'] = experiment.validate(data, experiment.BASELINE)
+        state['state'] = 'completed'
+        save(directory / 'session.json', state)
+        stop.wait(1.5)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('action', choices=['start', 'stop', 'status', 'view'])
+    parser.add_argument('session', nargs='?')
+    args = parser.parse_args()
+    SESSIONS.mkdir(parents=True, exist_ok=True)
+    hub = replay_live.Hub(30000, 30000, None)
+    if args.action != 'start':
+        if not args.session and not ACTIVE.exists():
+            print('stopped')
+            return
+        name = args.session or ACTIVE.read_text()
+        if not re.fullmatch('hft-[a-z0-9_]{8}', name):
+            parser.error('Invalid session')
+        directory = SESSIONS / name
+        state = json.loads((directory / 'session.json').read_text())
+        if state['state'] in ('starting', 'running', 'preflight'):
+            with (SESSIONS / 'lock').open('a') as lock:
+                try:
+                    fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    state['state'] = 'interrupted'
+                except BlockingIOError:
+                    if ACTIVE.read_text() != name:
+                        state['state'] = 'interrupted'
+        if args.action == 'status':
+            print(name, state['state'])
+        elif args.action == 'stop':
+            (directory / 'stop').touch()
+        else:
+            events = directory / 'events.jsonl'
+            if events.exists():
+                with events.open() as lines:
+                    for line in lines:
+                        hub.publish(line.strip())
+            with serve(state, hub):
+                print('http://127.0.0.1:8072/', flush=True)
+                try:
+                    signal.pause()
+                except KeyboardInterrupt:
+                    pass
+        return
+    with (SESSIONS / 'lock').open('a') as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        directory = Path(tempfile.mkdtemp(prefix='hft-', dir=SESSIONS))
+        state = dict(schema=1, run=directory.name, topology='host-guest', state='preflight')
+        save(directory / 'session.json', state)
+        ACTIVE.write_text(directory.name)
+        stop = threading.Event()
+        for sig in (signal.SIGINT, signal.SIGTERM):
+            signal.signal(sig, lambda *_: stop.set())
+        try:
+            with serve(state, hub) as server:
+                print(directory.name, 'http://127.0.0.1:8072/', flush=True)
+                run(directory, state, hub, stop)
+        except Exception:
+            state['state'] = 'failed'
+            raise
+        finally:
+            save(directory / 'session.json', state)
+            print(directory.name, state['state'], flush=True)
+
+
+if __name__ == '__main__':
+    main()

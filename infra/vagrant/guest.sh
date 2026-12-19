@@ -14,6 +14,7 @@ fi
 state="/tmp/$run"
 mkdir -p "$state"
 runtime=$(mktemp -d "/dev/shm/hft-$role.XXXXXXXX")
+demo_dir=
 driver= service= monitor= impaired_nic=
 cleanup() {
   local status=$?
@@ -35,6 +36,10 @@ cleanup() {
     fi
   fi
   wait || true
+  if [[ -n $demo_dir ]]; then
+    rm -f -- "$demo_dir/service.pid" "$demo_dir/exchange.tap" "$demo_dir/local_exchange.v1"
+    rmdir "$demo_dir"
+  fi
   rm -rf -- "$runtime"
   exit "$status"
 }
@@ -96,6 +101,13 @@ args=(--aeron-dir "$runtime" --startup-timeout-ms "$startup_ms" --timeout-ms "$t
 printf '%s\n' "${args[@]}"
 case "$role:$scenario" in
   exchange:workload)
+    if [[ -n ${5:-} ]]; then
+      [[ $5 =~ ^hft-[a-z0-9_]{8}$ ]] || exit 2
+      mkdir -m 700 "/dev/shm/$5"
+      demo_dir="/dev/shm/$5"
+      export HFT_METRICS_DIR="$demo_dir"
+      args+=(--event-tap "$demo_dir/exchange.tap")
+    fi
     echo "DRIVER READY"
     "$build/local_exchange" "${args[@]}" &
     ;;
@@ -122,6 +134,7 @@ case "$role:$scenario" in
     ;;
 esac
 if [[ -z $service ]]; then service=$!; fi
+if [[ -n $demo_dir ]]; then echo "$service" >"$demo_dir/service.pid"; fi
 if [[ $role:$scenario == exchange:workload ]]; then
   while kill -0 "$service" 2>/dev/null; do
     if read -r -t .2 instruction; then

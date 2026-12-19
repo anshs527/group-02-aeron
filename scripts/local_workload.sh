@@ -135,12 +135,14 @@ value() { sed -n "s/^$2=//p" "$1"; }
 run() {
   local tag=$1
   if [[ $topology == host-guest ]]; then
+    local view=${HFT_VIEW_SESSION:-}
+    [[ -z $view || $view =~ ^hft-[a-z0-9_]{8}$ ]] || exit 2
     local run_id=${runtime##*/}
     mkfifo "$runtime/control"
     exec 8<>"$runtime/control"
     [[ $commit =~ ^[0-9a-f]{40}$ ]] || { echo "Clean commit required" >&2; exit 1; }
     [[ $("${remote[@]}" "cat /opt/hft/source-revision.txt") == "$commit" ]] || exit 1
-    "${remote[@]}" "timeout -k 3s 48s bash /opt/hft/infra/vagrant/guest.sh exchange workload $run_id host-guest" \
+    "${remote[@]}" "timeout -k 3s 48s bash /opt/hft/infra/vagrant/guest.sh exchange workload $run_id host-guest $view" \
       <"$runtime/control" 8>&- >"$logs/$tag-exchange.log" 2>&1 &
   else
     "$build/bin/local_exchange" "${args[@]}" >"$logs/$tag-exchange.log" 2>&1 &
@@ -158,6 +160,7 @@ run() {
     --metadata-out "$logs/$tag-metadata.txt" --results-dir "$logs/$tag-results" \
     --commit "$commit" --commit-diff "$commit_diff" >"$logs/$tag-trader.log" 2>&1 &
   local trader=$!; pids+=("$trader")
+  if [[ -n ${view:-} ]]; then echo "$trader" >"$HFT_METRICS_DIR/service.pid"; fi
   if [[ $scenario == overload ]]; then
     for ((i=0;i<100;++i)); do
       grep -q '^WORKLOAD READY' "$logs/$tag-trader.log" && break
@@ -192,7 +195,9 @@ run() {
   fi
   [[ $status == 0 ]] || { echo "$tag: exchange status $status (resting orders?)" >&2; exit 1; }
   # Measured runs never stream: the event tap (issue #72) must be off.
-  if grep -q '^EXCHANGE EVENT TAP' "$logs/$tag-exchange.log"; then
+  if [[ -n ${view:-} ]]; then
+    grep -q '^EXCHANGE EVENT TAP' "$logs/$tag-exchange.log"
+  elif grep -q '^EXCHANGE EVENT TAP' "$logs/$tag-exchange.log"; then
     echo "$tag: event tap enabled in a workload run" >&2; exit 1
   fi
   # Every published command was processed and every event was received.

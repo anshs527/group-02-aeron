@@ -92,6 +92,15 @@
   <span id="writer" class="badge muted">writer: unknown</span>
   <span id="counts" class="muted"></span>
 </header>
+<section id="session-panel" hidden style="padding:12px 16px;border-bottom:1px solid #8884">
+  <strong id="session-title"></strong>
+  <div class="scroll-x">
+    <table><thead><tr><th>Role</th><th>CPU</th><th>Available MiB</th><th>Service RSS MiB</th><th>RX KiB/s</th>
+      <th>TX KiB/s</th><th>Commands/s</th><th>Events/s</th><th>Backpressure</th><th>Timeouts</th>
+    </tr></thead><tbody id="resources"></tbody></table>
+  </div>
+  <div id="session-result"></div>
+</section>
 <div id="recording" class="recording"></div>
 <div id="load-error" class="load-error" role="alert" hidden></div>
 <ul id="warnings" class="warnings" aria-live="polite"></ul>
@@ -733,6 +742,48 @@ if (params.has("demo")) {
     }
   });
 } else if (location.protocol === "http:" || location.protocol === "https:") {
+  async function refreshSession() {
+    const panel = $("session-panel");
+    try {
+      const response = await fetch("/session", {cache: "no-store", signal: AbortSignal.timeout(2500)});
+      if (response.status === 404) return;
+      if (!response.ok) throw new Error("session unavailable");
+      const data = await response.json();
+      if (data.schema !== 1) return;
+      panel.hidden = false;
+      $("session-title").textContent = data.run + " · Host → guest UDP · " + data.state;
+      const rows = $("resources");
+      rows.replaceChildren();
+      const format = (n, divisor = 1) => Number.isFinite(n) ? (n / divisor).toFixed(1) : "—";
+      for (const role of ["host", "guest"]) {
+        const s = data[role] || {};
+        const stale = data.state === "running" && Date.now() - s.receivedMs > 3500;
+        const row = rows.insertRow();
+        const values = [role + (stale ? " (stale)" : ""), format(s.cpuPct) + "%",
+          format(s.availableKiB, 1024), format(s.service?.VmRSS, 1024), format(s.rx_bytesPerSecond, 1024),
+          format(s.tx_bytesPerSecond, 1024), format(s.hft_commands_totalPerSecond),
+          format(s.hft_events_totalPerSecond), s.counters?.hft_backpressure_total ?? "—",
+          s.counters?.hft_timeouts_total ?? "—"];
+        for (const value of values) row.insertCell().textContent = value;
+      }
+      const m = data.summary;
+      const result = $("session-result");
+      result.textContent = "Whole-run RTT available after a validated finish";
+      if (m) {
+        const count = Number(m["latency.ack.accepted.count"]);
+        const quantiles = ["50", "95", "99", "999"].map(q =>
+          "p" + (q === "999" ? "99.9" : q) + " " + format(Number(m["latency.ack.accepted.p" + q]), 1000));
+        result.textContent = "Accepted order RTT (µs) · " + count + " samples · " +
+          quantiles.join(" · ") + " · " + m.offeredRate + " offered / " + m.achievedAnswerRate +
+          " answers/s" + (count < 10000 ? " · Sparse p99.9 tail" : "");
+      }
+      if (["completed", "failed", "stopped"].includes(data.state)) return;
+    } catch {
+      if (!panel.hidden) $("session-title").textContent = "Session disconnected · retrying";
+    }
+    setTimeout(refreshSession, 1000);
+  }
+  refreshSession();
   const source = new EventSource("events"); // reconnects with Last-Event-ID
   session.attach(source);
   // Ignore anything from a stream the session has closed (offline playback).
