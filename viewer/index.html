@@ -93,17 +93,58 @@
   .load-error[hidden] { display: none; }
   #play { min-width: 6.5em; }
   kbd { font: 11px ui-monospace, monospace; border: 1px solid #8886; border-radius: 3px; padding: 0 3px; }
+  :root { color-scheme: dark; --ok: #6ae4cb; --warn: #f4c17b; --bad: #ff939c; --muted: #a2b4c7; }
+  html { scroll-padding-top: 88px; }
+  body { background: #0b1321; color: #edf5ff; }
+  header { position: sticky; top: 0; z-index: 4; background: #101c2d; padding: 14px 24px; }
+  h1 { font-size: 19px; letter-spacing: -.035em; }
+  nav { display: flex; flex-wrap: wrap; gap: 4px; margin-inline-start: auto; }
+  nav a { color: #c0d3e7; text-decoration: none; padding: 5px 10px; border-radius: 5px; }
+  nav a:hover, nav a:focus-visible { background: #22344b; color: #fff; }
+  :focus-visible { outline: 2px solid #70e9e0; outline-offset: 3px; }
+  main, .controls, #session-panel, .recording, .warnings { max-width: 1500px; margin-inline: auto; }
+  main { padding: 16px 24px; gap: 14px; }
+  main > section, #session-panel { background: #101c2d; border: 1px solid #283b52; border-radius: 10px; padding: 16px; }
+  #session-panel { margin: 16px auto 0; max-width: calc(1500px - 48px); }
+  #session-panel table { margin-block: 10px; }
+  .controls { padding-inline: 24px; }
+  .controls button, .controls select { background: #19293e; color: #edf5ff; border: 1px solid #435972; padding: 5px 9px; border-radius: 5px; }
+  #demo { background: #72e0d3; color: #10232b; border-color: #72e0d3; font-weight: 700; }
+  h2 { font-size: 18px; letter-spacing: -.025em; margin-block: 8px; }
+  #diagram { background: #0c1727; border-radius: 8px; }
+  #quantile-profile { display: grid; gap: 6px; max-width: 580px; margin-block: 12px; }
+  .quantile { display: grid; grid-template-columns: 42px minmax(0, 1fr) 105px; align-items: center; gap: 8px; }
+  .quantile meter { width: 100%; accent-color: #72e0d3; }
+  .quantile output { text-align: right; font-variant-numeric: tabular-nums; }
+  #timeline th { color: #b9cce1; }
+  #diagram .kind-new { --kind: #68dff6; }
+  #diagram .kind-cancel { --kind: #c4a5ff; }
+  #diagram .kind-replace { --kind: #91a3ff; }
+  #diagram .kind-accepted { --kind: #6ae4cb; }
+  #diagram .kind-executed { --kind: #ffc686; }
+  @media (max-width: 800px) {
+    header { position: static; padding: 12px; }
+    nav { margin-inline-start: 0; }
+    main, .controls { padding-inline: 12px; }
+    #session-panel { margin-inline: 12px; }
+  }
 </style>
 </head>
 <body>
 <header>
-  <h1>Exchange replay</h1>
+  <h1>Exchange Workbench</h1>
   <span id="connection" class="badge muted">offline</span>
   <span id="mode" class="badge ok">live</span>
   <span id="writer" class="badge muted">writer: unknown</span>
   <span id="counts" class="muted"></span>
+  <nav aria-label="Workbench">
+    <a href="#flow">Flow</a>
+    <a href="#market">Market</a>
+    <a id="performance-nav" href="#performance" hidden>Performance</a>
+  </nav>
 </header>
-<section id="session-panel" hidden>
+<section id="session-panel" hidden aria-labelledby="performance">
+  <h2 id="performance">Run performance</h2>
   <strong id="session-title"></strong>
   <div class="scroll-x">
     <table><thead><tr><th>Role</th><th>CPU</th><th>Available MiB</th><th>Service RSS MiB</th><th>RX KiB/s</th>
@@ -115,6 +156,12 @@
     <div>Host (blue) and guest (orange) · 0–100% · last 30 samples</div>
   </details>
   <div id="session-result"></div>
+  <details id="comparison">
+    <summary>Compare with saved run metadata</summary>
+    <label>Trial metadata <input id="comparison-file" type="file" accept=".txt"></label>
+    <p id="comparison-result" role="status"></p>
+  </details>
+  <div id="quantile-profile" role="group" aria-label="Accepted order RTT quantiles"></div>
 </section>
 <div id="recording" class="recording"></div>
 <div id="load-error" class="load-error" role="alert" hidden></div>
@@ -132,7 +179,7 @@
 </div>
 <div class="controls">
   <label>Open replay file <input id="file" type="file" accept=".jsonl,.json,.txt"></label>
-  <button id="demo" type="button" title="viewer/recordings/partial_fill_then_cancel.jsonl">Load bundled demo</button>
+  <button id="demo" type="button" title="viewer/recordings/partial_fill_then_cancel.jsonl">Play example order</button>
   <button id="synthetic" type="button" title="tests/fixtures/replay/synthetic_partial_fill_then_cancel.jsonl">Load synthetic example</button>
   <button id="synthetic-hops" type="button" title="tests/fixtures/replay/synthetic_gateway_hops.jsonl">Load synthetic gateway hops</button>
   <button id="md-demo" type="button" title="viewer/recordings/md_gap_recovery.jsonl (captured, issue #71)">Load market-data recovery</button>
@@ -141,7 +188,7 @@
 </div>
 <main>
   <section>
-    <h2>Order flow</h2>
+    <h2 id="flow">Order flow</h2>
     <svg id="diagram" viewBox="0 0 640 200" role="img" aria-label="Messages between participants and the exchange"></svg>
     <div id="legend" class="legend"></div>
     <h2>Timeline</h2>
@@ -151,6 +198,7 @@
     </table></div>
   </section>
   <section>
+    <h2 id="market">Market state</h2>
     <div id="md-panel" hidden>
       <h2>Market data (#71)</h2>
       <div id="md-summary"></div>
@@ -766,6 +814,37 @@ if (params.has("demo")) {
     }
   });
 } else if (location.protocol === "http:" || location.protocol === "https:") {
+  let currentSummary;
+  $("comparison-file").addEventListener("change", async (event) => {
+    const file = event.target.files[0];
+    const result = $("comparison-result");
+    if (!file) return;
+    if (file.size > 128 * 1024 || !currentSummary) {
+      result.textContent = "Select a metadata file under 128 KiB after the current run completes.";
+      return;
+    }
+    try {
+      const entries = (await file.text()).split(/\r?\n/).filter(line => line.includes("="));
+      const old = new Map(entries.map(line => {
+        const split = line.indexOf("=");
+        return [line.slice(0, split), line.slice(split + 1)];
+      }));
+      const key = "latency.ack.accepted.p99";
+      if (old.get("latency.unit") !== "ns" || old.get("result") !== "ok" ||
+          old.get("invariants") !== "ok" || old.get("planDigest") !== currentSummary.planDigest ||
+          !/^\d+$/.test(old.get(key)) || !/^\d+$/.test(currentSummary[key])) {
+        result.textContent = "Comparison requires valid accepted-order RTT from the same workload plan.";
+        return;
+      }
+      const previous = Number(old.get(key)) / 1000;
+      const current = Number(currentSummary[key]) / 1000;
+      result.textContent = "Accepted-order p99 · current " + current.toFixed(3) +
+        " µs · imported " + previous.toFixed(3) + " µs · difference " +
+        (current - previous).toFixed(3) + " µs";
+    } catch {
+      result.textContent = "Could not read trial metadata.";
+    }
+  });
   async function refreshSession() {
     const panel = $("session-panel");
     try {
@@ -775,6 +854,7 @@ if (params.has("demo")) {
       const data = await response.json();
       if (data.schema !== 1) return;
       panel.hidden = false;
+      $("performance-nav").hidden = false;
       $("session-title").textContent = [data.run, "Host → guest UDP", data.workload, data.state].filter(Boolean).join(" · ");
       const rows = $("resources");
       rows.replaceChildren();
@@ -802,14 +882,29 @@ if (params.has("demo")) {
         });
       }
       const m = data.summary;
+      currentSummary = m;
       const result = $("session-result");
       result.textContent = "Whole-run RTT available after a validated finish";
       if (m) {
         const count = Number(m["latency.ack.accepted.count"]);
-        const quantiles = ["50", "95", "99", "999"].map(q =>
-          "p" + (q === "999" ? "99.9" : q) + " " + format(Number(m["latency.ack.accepted.p" + q]), 1000));
-        result.textContent = "Accepted order RTT (µs) · " + count + " samples · " +
-          quantiles.join(" · ") + " · " + m.offeredRate + " offered / " + m.achievedAnswerRate +
+        const quantiles = ["50", "95", "99", "999"].map(q => ({
+          label: "p" + (q === "999" ? "99.9" : q),
+          value: Number(m["latency.ack.accepted.p" + q]),
+        }));
+        const profile = $("quantile-profile");
+        profile.replaceChildren();
+        const max = Math.max(1, ...quantiles.filter(q => Number.isFinite(q.value)).map(q => q.value));
+        for (const {label, value} of quantiles) {
+          const row = element("div", {class: "quantile"});
+          row.append(element("span", {}, label));
+          row.append(Number.isFinite(value)
+            ? element("meter", {min: 0, max, value, "aria-label": label + " latency"})
+            : element("span", {}));
+          row.append(element("output", {}, Number.isFinite(value) ? format(value, 1000) + " µs" : "Unavailable"));
+          profile.append(row);
+        }
+        result.textContent = "Accepted order RTT · " + count + " samples · " +
+          m.offeredRate + " offered / " + m.achievedAnswerRate +
           " answers/s" + (count < 10000 ? " · Sparse p99.9 tail" : "");
       }
       if (data.stages) {
