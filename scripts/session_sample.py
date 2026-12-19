@@ -6,6 +6,24 @@ import sys
 import time
 
 
+def positions(metrics):
+    try:
+        driver = (metrics / "driver.path").read_text().strip()
+        text = subprocess.check_output(["build/release/bin/aeron_positions", driver],
+                                       text=True, timeout=1)
+    except (OSError, subprocess.SubprocessError):
+        return []
+    records = []
+    for line in text.splitlines():
+        kind, counter, registration, session, stream_id, position, channel = line.split("\t")
+        parts = dict(option.split("=", 1) for option in channel[10:].split("|") if "=" in option)
+        if "endpoint" in parts:
+            records.append(dict(kind=int(kind), counter=int(counter), registration=registration,
+                                session=session, stream=int(stream_id), position=int(position),
+                                endpoint=parts["endpoint"]))
+    return records
+
+
 def sample(interface, metrics):
     cpu = list(map(int, Path('/proc/stat').read_text().splitlines()[0].split()[1:9]))
     available = next(line for line in Path('/proc/meminfo').read_text().splitlines()
@@ -38,7 +56,7 @@ def sample(interface, metrics):
             sensors[key] = int(Path(path).read_text())
         except (OSError, ValueError):
             pass
-    return dict(sensors=sensors, service=service, cpu=cpu, availableKiB=int(available.split()[1]), network=network,
+    return dict(positions=positions(metrics), sensors=sensors, service=service, cpu=cpu, availableKiB=int(available.split()[1]), network=network,
                 counters=counters, monotonic=time.monotonic())
 
 

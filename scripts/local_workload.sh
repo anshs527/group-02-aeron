@@ -137,6 +137,7 @@ run() {
   if [[ $topology == host-guest ]]; then
     view=${HFT_VIEW_SESSION:-}
     [[ -z $view || $view =~ ^hft-[a-z0-9_]{8}$ ]] || exit 2
+    if [[ -n $view ]]; then printf '%s\n' "$runtime/aeron" >"$HFT_METRICS_DIR/driver.path"; fi
     local run_id=${runtime##*/}
     mkfifo "$runtime/control"
     exec 8<>"$runtime/control"

@@ -36,11 +36,87 @@ def stream(process, destination, receive):
             receive(line.rstrip())
 
 
+def saved_runs():
+    runs = []
+    for path in sorted(SESSIONS.glob("hft-*/session.json"),
+                       key=lambda candidate: candidate.parent.name):
+        if path.is_symlink() or path.parent.is_symlink():
+            continue
+        try:
+            state = json.loads(path.read_text())
+        except (ValueError, OSError):
+            continue
+        if state.get("state") == "completed" and state.get("summary"):
+            runs.append({key: state.get(key) for key in
+                         ("run", "topology", "workload", "startMs", "summary")})
+    runs.sort(key=lambda state: state["startMs"] or 0, reverse=True)
+    return runs[:30]
+
+
+def ack_distribution(run):
+    if not re.fullmatch(r"hft-[a-z0-9_]{8}", run):
+        return None
+    path = (SESSIONS / run / "trial/first-results/histograms.txt").resolve()
+    if not path.is_relative_to(SESSIONS.resolve()):
+        return None
+    counts = {}
+    try:
+        with path.open() as histogram:
+            for line in histogram:
+                if line.startswith("histogram=ack.accepted "):
+                    break
+            else:
+                return None
+            for line in histogram:
+                if line.strip() == "end":
+                    return [[1 << band, 1 << (band + 1), count]
+                            for band, count in sorted(counts.items())]
+                lower, count = map(int, line.split())
+                band = max(0, lower.bit_length() - 1)
+                counts[band] = counts.get(band, 0) + count
+    except (OSError, ValueError):
+        return None
+    return None
+
+
+def transport_positions(host, guest):
+    if not host or not guest or abs(host["receivedMs"] - guest["receivedMs"]) > 1200:
+        return []
+    links = []
+    for sender, receiver in ((host, guest), (guest, host)):
+        for send in sender.get("positions", []):
+            if send["kind"] != 2:
+                continue
+            identity = ("endpoint", "stream", "session")
+            matches = [recv for recv in receiver.get("positions", []) if recv["kind"] == 5
+                       and all(recv[key] == send[key] for key in identity)]
+            duplicates = sum(item["kind"] == 2 and
+                             all(item[key] == send[key] for key in identity)
+                             for item in sender["positions"])
+            if len(matches) == duplicates == 1:
+                receive = matches[0]
+                delta = send["position"] - receive["position"]
+                links.append(dict(stream=send["stream"], endpoint=send["endpoint"],
+                                  session=send["session"], sent=send["position"],
+                                  received=receive["position"], sampledMs=max(
+                                      host["receivedMs"], guest["receivedMs"]),
+                                  backlogBytes=delta if delta >= 0 else None))
+    return links
+
+
 def serve(state, hub, port=8072):
     class Handler(replay_live.handler_for(hub, 1, 5)):
         def do_GET(self):
             if self.path == '/session':
-                self.send_body(200, json.dumps(state.copy()).encode(), 'application/json')
+                snapshot = state.copy()
+                snapshot["transport"] = transport_positions(snapshot.get("host"), snapshot.get("guest"))
+                self.send_body(200, json.dumps(snapshot).encode(), 'application/json')
+            elif self.path == '/runs':
+                self.send_body(200, json.dumps(saved_runs()).encode(), 'application/json')
+            elif self.path.startswith('/distribution/'):
+                bins = ack_distribution(self.path.removeprefix('/distribution/'))
+                self.send_body(404 if bins is None else 200, json.dumps(bins).encode(),
+                               'application/json')
             else:
                 super().do_GET()
 
@@ -88,6 +164,7 @@ def run(directory, state, hub, stop):
     with contextlib.ExitStack() as stack:
         Path(metrics).mkdir(mode=0o700)
         stack.callback(Path(metrics).rmdir)
+        stack.callback((Path(metrics) / 'driver.path').unlink, missing_ok=True)
         stack.callback((Path(metrics) / 'service.pid').unlink, missing_ok=True)
         stack.callback((Path(metrics) / 'workload_trader.v1').unlink, missing_ok=True)
 

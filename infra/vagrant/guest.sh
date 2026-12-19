@@ -39,7 +39,7 @@ cleanup() {
   fi
   wait || true
   if [[ -n $demo_dir ]]; then
-    rm -f -- "$demo_dir/service.pid" "$demo_dir/exchange.tap" "$demo_dir/local_exchange.v1"
+    rm -f -- "$demo_dir/driver.path" "$demo_dir/service.pid" "$demo_dir/exchange.tap" "$demo_dir/local_exchange.v1"
     rmdir "$demo_dir"
   fi
   rm -rf -- "$runtime"
@@ -112,6 +112,7 @@ case "$role:$scenario" in
       [[ $5 =~ ^hft-[a-z0-9_]{8}$ ]] || exit 2
       mkdir -m 700 "/dev/shm/$5"
       demo_dir="/dev/shm/$5"
+      printf '%s\n' "$runtime" >"$demo_dir/driver.path"
       export HFT_STAGE_TIMING=1
       export HFT_METRICS_DIR="$demo_dir"
       args+=(--event-tap "$demo_dir/exchange.tap")

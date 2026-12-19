@@ -12,7 +12,7 @@ preset=debug
 targets=(local_exchange scripted_trader local_trading_peer aeronmd_s)
 if [[ ${1:-} == host-guest ]]; then
   preset=release
-  targets+=(event_tap_reader metrics_export)
+  targets+=(event_tap_reader metrics_export aeron_positions)
 fi
 cmake --preset "$preset"
 cmake --build --preset "$preset" --parallel 2 --target "${targets[@]}"

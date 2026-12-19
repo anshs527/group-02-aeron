@@ -18,5 +18,5 @@ revision=$(git rev-parse HEAD)
 git -C ../.. ls-files -z | rsync -rc --from0 --files-from=- \
   -e "ssh -F $config -oBatchMode=yes -oConnectTimeout=5 -oStrictHostKeyChecking=yes -oUserKnownHostsFile=.vagrant/known_hosts" \
   ../../ exchange:/opt/hft/
-"${remote[@]}" 'cd /opt/hft && .tools/cmake-3.31.6-linux-x86_64/bin/cmake --build --preset release --parallel 2 --target local_exchange scripted_trader local_trading_peer aeronmd_s event_tap_reader metrics_export'
+"${remote[@]}" 'cd /opt/hft && .tools/cmake-3.31.6-linux-x86_64/bin/cmake --build --preset release --parallel 2 --target local_exchange scripted_trader local_trading_peer aeronmd_s event_tap_reader metrics_export aeron_positions'
 printf '%s\n' "$revision" | "${remote[@]}" 'cat > /opt/hft/source-revision.txt'

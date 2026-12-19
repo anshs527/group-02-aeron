@@ -155,11 +155,21 @@
     <canvas id="usage" width="600" height="100" style="max-width:100%"></canvas>
     <div>Host (blue) and guest (orange) · 0–100% · last 30 samples</div>
   </details>
+  <details><summary>Aeron transport positions</summary>
+    <p>Sender and receiver positions are sampled independently. The byte difference is approximate.</p>
+    <table><thead><tr><th>Stream</th><th>Receiver</th><th>Sent bytes</th><th>Received bytes</th><th>Difference</th></tr></thead>
+    <tbody id="transport-positions"></tbody></table>
+  </details>
   <div id="session-result"></div>
   <details id="comparison">
     <summary>Compare with saved run metadata</summary>
+    <label>Saved run <select id="saved-run"><option value="">Select a run</option></select></label>
     <label>Trial metadata <input id="comparison-file" type="file" accept=".txt"></label>
     <p id="comparison-result" role="status"></p>
+  </details>
+  <details><summary>Accepted-order distribution</summary>
+    <table><thead><tr><th>Bucket lower bound range (µs)</th><th>Samples</th></tr></thead>
+    <tbody id="distribution"></tbody></table>
   </details>
   <div id="quantile-profile" role="group" aria-label="Accepted order RTT quantiles"></div>
 </section>
@@ -845,6 +855,47 @@ if (params.has("demo")) {
       result.textContent = "Could not read trial metadata.";
     }
   });
+  let savedRuns = [];
+  let loadedRun;
+  $("saved-run").addEventListener("change", () => {
+    const run = savedRuns.find(candidate => candidate.run === $("saved-run").value);
+    const key = "latency.ack.accepted.p99";
+    if (!run || !currentSummary) return;
+    const previous = Number(run.summary[key]);
+    const current = Number(currentSummary[key]);
+    $("comparison-result").textContent =
+      run.summary.planDigest !== currentSummary.planDigest || !Number.isFinite(previous + current)
+        ? "These runs need a matching workload plan and accepted-order RTT."
+        : run.topology + " · " + run.summary["latency.ack.accepted.count"] +
+          " samples · saved p99 " + (previous / 1000).toFixed(3) +
+          " µs · current p99 " + (current / 1000).toFixed(3) + " µs";
+  });
+  async function loadEvidence(run) {
+    if (loadedRun === run) return;
+    const [runs, histogram] = await Promise.all([
+      fetch("/runs").then(response => response.ok ? response.json() : []),
+      fetch("/distribution/" + encodeURIComponent(run)).then(response => response.ok ? response.json() : []),
+    ]);
+    savedRuns = runs.filter(item => item.run !== run);
+    const select = $("saved-run");
+    select.replaceChildren(element("option", {value: ""}, "Select a run"));
+    for (const item of savedRuns) {
+      select.append(element("option", {value: item.run}, item.run + " · " + item.topology));
+    }
+    $("distribution").replaceChildren(...histogram.map(([lower, upper, count]) => {
+      const row = element("tr", {});
+      cell(row, lower / 1000 + "–<" + upper / 1000);
+      cell(row, count);
+      return row;
+    }));
+    if (!histogram.length) {
+      const row = element("tr", {});
+      cell(row, "Unavailable");
+      cell(row, "");
+      $("distribution").append(row);
+    }
+    loadedRun = run;
+  }
   async function refreshSession() {
     const panel = $("session-panel");
     try {
@@ -881,6 +932,18 @@ if (params.has("demo")) {
           }
         });
       }
+      const transport = $("transport-positions");
+      transport.replaceChildren();
+      const links = data.state === "running" ? (data.transport || []).filter(
+        link => Date.now() - link.sampledMs < 3500
+      ) : [];
+      for (const link of links) {
+        const row = transport.insertRow();
+        for (const value of [link.stream, link.endpoint, link.sent, link.received, link.backlogBytes ?? "—"]) {
+          row.insertCell().textContent = value;
+        }
+      }
+      if (!links.length) transport.insertRow().insertCell().textContent = "No matched live positions";
       const m = data.summary;
       currentSummary = m;
       const result = $("session-result");
@@ -907,6 +970,7 @@ if (params.has("demo")) {
           m.offeredRate + " offered / " + m.achievedAnswerRate +
           " answers/s" + (count < 10000 ? " · Sparse p99.9 tail" : "");
       }
+      if (data.state === "completed") void loadEvidence(data.run).catch(console.error);
       if (data.stages) {
         const stages = Object.entries(data.stages).map(([key, stat]) =>
           key + " " + format(stat.p99Ns, 1000) + " (" + stat.count + ")");

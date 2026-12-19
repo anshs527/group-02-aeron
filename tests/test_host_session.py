@@ -23,7 +23,7 @@ class SessionTest(unittest.TestCase):
                     state["state"] = phase
                     with urlopen(endpoint, timeout=2) as response:
                         self.assertEqual(response.headers["Cache-Control"], "no-store")
-                        self.assertEqual(json.load(response), state)
+                        self.assertEqual(json.load(response), dict(state, transport=[]))
             finally:
                 server.shutdown()
 
