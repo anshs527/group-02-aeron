@@ -27,6 +27,32 @@ class SessionTest(unittest.TestCase):
             finally:
                 server.shutdown()
 
+    def test_position_matching_requires_current_unique_identity(self):
+        send = dict(kind=2, endpoint="192.0.2.1:18001", stream=2001, session="42", position=4096)
+        receive = dict(send, kind=5, position=3072)
+        host = dict(receivedMs=5000, positions=[send])
+        guest = dict(receivedMs=5050, positions=[receive])
+        match = host_session.transport_positions(host, guest)
+        self.assertEqual(match[0]["backlogBytes"], 1024)
+        self.assertEqual(host_session.transport_positions(host, dict(guest, receivedMs=7000)), [])
+        self.assertEqual(host_session.transport_positions(
+            host, dict(guest, positions=[dict(receive, session="43")])), [])
+        self.assertEqual(host_session.transport_positions(host, dict(guest, positions=[receive] * 2)), [])
+        self.assertIsNone(host_session.transport_positions(
+            host, dict(guest, positions=[dict(receive, position=8192)]))[0]["backlogBytes"])
+
+    def test_saved_distribution_validates_path_and_keeps_bucket_counts(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            sessions = Path(tmp)
+            result = sessions / "hft-12345678/trial/first-results"
+            result.mkdir(parents=True)
+            (result / "histograms.txt").write_text(
+                "histogram=ack.accepted totalCount=5\n5 2\n6 3\nend\n")
+            with patch.object(host_session, "SESSIONS", sessions):
+                self.assertEqual(host_session.ack_distribution("hft-12345678"), [[4, 8, 5]])
+                self.assertIsNone(host_session.ack_distribution("../outside"))
+                self.assertIsNone(host_session.ack_distribution("hft-87654321"))
+
     def test_stop_scoped_to_selected_run_and_idempotent(self):
         with tempfile.TemporaryDirectory() as tmp:
             sessions = Path(tmp)
