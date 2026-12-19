@@ -17,3 +17,7 @@ and two untracked task documents. No cloud resources or host system changes.
 
 Fetched main. Verified d2e3805 tree matches f2481bd. Isolated worktree
 includes viewer and diagnosis updates. Next verify baseline and guest.
+
+T01/T02 passed at ffacf5a. T03 d78696d boots and passes UDP echo.
+Guest package installation in progress. T04/T05 backend on
+task-12-18-acceptance awaits guest release build and validation.

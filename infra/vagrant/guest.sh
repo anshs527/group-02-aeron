@@ -1,8 +1,16 @@
 #!/usr/bin/env bash
 set -euo pipefail
 umask 077
-cd /opt/hft
 role=$1 scenario=$2 run=$3
+preset=debug
+if [[ ${4:-} == host-guest ]]; then
+  preset=release
+fi
+if [[ $preset == release && $role == trader ]]; then
+  cd "$(dirname "$0")/../.."
+else
+  cd /opt/hft
+fi
 state="/tmp/$run"
 mkdir -p "$state"
 runtime=$(mktemp -d "/dev/shm/hft-$role.XXXXXXXX")
@@ -34,6 +42,7 @@ trap cleanup EXIT
 trap 'exit 143' TERM
 trap 'exit 130' INT
 exchange=192.168.249.11 trader=192.168.249.12
+if [[ $preset == release ]]; then trader=192.168.249.1; fi
 local_ip=$exchange peer_ip=$trader
 if [[ $role == trader ]]; then local_ip=$trader peer_ip=$exchange; fi
 route=$(ip route get "$peer_ip" from "$local_ip")
@@ -59,15 +68,15 @@ ip -br address
 uname -a
 nproc
 free -m
-df -h /opt/hft /dev/shm
+df -h . /dev/shm
 timedatectl show -p NTPSynchronized || true
 fixture=tests/fixtures/acceptance/partial_fill_then_cancel.txt
 sha256sum "$fixture"
-cat build/debug/dependency-manifest.txt
+cat build/$preset/dependency-manifest.txt
 echo "AERON_DIR=$runtime"
 export AERON_DIR="$runtime" AERON_THREADING_MODE=SHARED AERON_SPIES_SIMULATE_CONNECTION=false
 export AERON_TERM_BUFFER_LENGTH=65536 AERON_RCV_INITIAL_WINDOW_LENGTH=16384
-build=build/debug/bin
+build=build/$preset/bin
 "$build/aeronmd_s" >"$state/driver.log" 2>&1 &
 driver=$!
 for ((i=0; i<100; i++)); do
@@ -86,6 +95,10 @@ args=(--aeron-dir "$runtime" --startup-timeout-ms "$startup_ms" --timeout-ms "$t
   --b-event-channel "aeron:udp?endpoint=$trader:18004|interface=$local_ip")
 printf '%s\n' "${args[@]}"
 case "$role:$scenario" in
+  exchange:workload)
+    echo "DRIVER READY"
+    "$build/local_exchange" "${args[@]}" &
+    ;;
   exchange:no-peer)
     "$build/local_exchange" "${args[@]}" &
     ;;
@@ -109,6 +122,17 @@ case "$role:$scenario" in
     ;;
 esac
 if [[ -z $service ]]; then service=$!; fi
+if [[ $role:$scenario == exchange:workload ]]; then
+  while kill -0 "$service" 2>/dev/null; do
+    if read -r -t .2 instruction; then
+      [[ $instruction == stop ]] || exit 1
+      kill -TERM "$service"
+      break
+    else
+      (( $? > 128 )) || exit 1
+    fi
+  done
+fi
 if [[ $role == exchange && $scenario =~ ^(happy|loss|reorder|slow-consumer)$ ]]; then
   while kill -0 "$service" 2>/dev/null && [[ ! -e $state/stop ]]; do sleep .1; done
   if [[ -e $state/stop ]]; then kill -TERM "$service"; fi

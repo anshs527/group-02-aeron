@@ -6,10 +6,10 @@ Baseline ffacf5a, clean before build. GitHub issue inventory via
 
 |Task|Needs|Gate and component|State|
 |---|---|---|---|
-|T01|—|Release unit/integration and IPC smoke|Running|
+|T01|—|Release unit/integration and IPC smoke|Passed|
 |T02|—|Host capacity and private subnet|Passed|
-|T03|1,2|Vagrant one guest, SSH, native release, UDP both ways|Pending|
-|T04|3|Bounded lifecycle and cleanup|Pending|
+|T03|1,2|Vagrant one guest, SSH, native release, UDP both ways|Provisioning|
+|T04|3|Bounded lifecycle and cleanup|In progress|
 |T05|4|UDP acceptance, failure and restart|Pending|
 |T06|4|Viewer live tap and reconnect|Pending|
 |T07|1|Timing dictionary and correlation|Pending|
@@ -47,3 +47,18 @@ passed (build/audit/config and build). bash scripts/ipc_smoke.sh build/release
 happy passed, 1,100 replies (build/audit/smoke). ctest --preset release
 started before source changes (build/audit/tests). Baseline spec seed 22,
 two clients, 500/s, 2 s warmup, 10 s measurement and 2 s drain.
+
+Baseline result 77/77 passed (28 unit and 49 integration, 147.13 s).
+At d78696d both Vagrant configurations validated. Ran bash prepare.sh,
+then HFT_TOPOLOGY=host-guest vagrant up exchange --provider=libvirt
+from infra/vagrant. Logs in build/audit/up. Domain vagrant_exchange,
+40 GiB virtual disk, Ubuntu 24.04.5 x86_64, 2 GiB /dev/shm.
+Host virbr2 .1 and guest ens6 .11 on isolated 192.168.249.0/24
+exchanged a random UDP token with Python sockets (.11:38051 to
+.1:60353 and back). Management via vagrant-libvirt. SSH trust on
+first use with subsequent strict verification. No host packages changed.
+After adding the backend, bash -n exposed quoting in remote revision
+check. Moved comparison to host and rechecked syntax. Default bash
+scripts/local_workload.sh build/release steady passed (677 sent,
+1307 events, build/audit/ipc-regression2). Next sync committed scripts
+after provisioning and run host-guest acceptance.

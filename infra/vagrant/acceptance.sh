@@ -8,7 +8,22 @@ run=${host_logs##*/}
 echo "VM acceptance logs: $host_logs"
 exec 9<Vagrantfile
 flock -n 9
-if [[ ${HFT_GCP:-0} == 1 ]]; then
+topology=${HFT_TOPOLOGY:-two-guest}
+[[ $topology == two-guest || $topology == host-guest ]] || exit 2
+if [[ $topology == host-guest ]]; then
+  [[ ${HFT_GCP:-0} == 0 && -s .vagrant/known_hosts ]]
+  timeout 15s vagrant ssh-config exchange >"$host_logs/exchange.ssh"
+  remote() {
+    if [[ $1 == trader ]]; then
+      timeout --kill-after=3s 65s bash -c "$2"
+    else
+      timeout --kill-after=3s 65s ssh -F "$host_logs/exchange.ssh" -o BatchMode=yes \
+        -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$PWD/.vagrant/known_hosts" -T exchange "$2"
+    fi
+  }
+  ip -4 route get 192.168.249.11 | grep -F 'src 192.168.249.1 '
+  remote exchange "ip -4 route get 192.168.249.1" | grep -F 'src 192.168.249.11 '
+elif [[ ${HFT_GCP:-0} == 1 ]]; then
   : "${HFT_PROJECT:?}" "${HFT_EXPERIMENT:?}"
   gcp_ssh() {
     timeout --kill-after=3s 65s gcloud compute ssh "$HFT_EXPERIMENT-$1" --project="$HFT_PROJECT" \
@@ -42,6 +57,11 @@ remote() {
 }
 fi
 exchange_command="timeout --kill-after=5s 55s bash /opt/hft/infra/vagrant/guest.sh exchange $scenario $run"
+trader_script=/opt/hft/infra/vagrant/guest.sh
+if [[ $topology == host-guest ]]; then
+  exchange_command+=" host-guest"
+  trader_script=./guest.sh
+fi
 run_exchange() {
   if [[ $scenario == slow-consumer || $scenario == stalled-consumer ]]; then
     local -a statuses
@@ -59,7 +79,7 @@ run_exchange &
 exchange=$!
 trader_status=0
 if [[ $scenario != no-peer ]]; then
-  remote trader "timeout --kill-after=5s 50s bash /opt/hft/infra/vagrant/guest.sh trader $scenario $run" \
+  remote trader "timeout --kill-after=5s 50s bash $trader_script trader $scenario $run $topology" \
     >"$host_logs/trader.log" 2>&1 || trader_status=$?
 fi
 stop_status=0

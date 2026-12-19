@@ -91,6 +91,27 @@ for ((i=0;i<100;++i)); do
 done
 [[ -s $runtime/aeron/cnc.dat ]] || { echo 'Driver readiness timeout' >&2; exit 1; }
 args=(--aeron-dir "$runtime/aeron" --startup-timeout-ms 10000 --timeout-ms 5000)
+topology=${HFT_TOPOLOGY:-ipc}
+case $topology in
+  ipc) ;;
+  host-guest)
+    [[ $scenario == baseline || $scenario == steady ]] || exit 2
+    vm="$root/infra/vagrant"
+    exec 9<"$vm/Vagrantfile"
+    flock -n 9 || { echo "VM session already active" >&2; exit 1; }
+    (cd "$vm" && timeout 12s vagrant ssh-config exchange) >"$runtime/ssh"
+    remote=(ssh -T -F "$runtime/ssh" -o ConnectTimeout=5 -o BatchMode=yes
+      -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$vm/.vagrant/known_hosts" exchange)
+    host=192.168.249.1 guest=192.168.249.11
+    ip -4 route get "$guest" | grep -F "src $host " >"$logs/route.log"
+    "${remote[@]}" "ip -4 route get $host" | grep -F "src $guest " >>"$logs/route.log"
+    args+=(--a-command-channel "aeron:udp?endpoint=$guest:18001|interface=$host"
+      --a-event-channel "aeron:udp?endpoint=$host:18002|interface=$host"
+      --b-command-channel "aeron:udp?endpoint=$guest:18003|interface=$host"
+      --b-event-channel "aeron:udp?endpoint=$host:18004|interface=$host")
+    ;;
+  *) echo "Unknown topology" >&2; exit 2 ;;
+esac
 # Identity of uncommitted tracked changes; untracked files are not included.
 # clean: no diff; a SHA-256: a diff; unknown: no usable Git metadata (for example
 # a source archive without .git, or one unpacked inside another repository).
@@ -113,8 +134,26 @@ value() { sed -n "s/^$2=//p" "$1"; }
 # run <tag>: one exchange and one trader. Leaves $logs/<tag>-*.log and metadata.
 run() {
   local tag=$1
-  "$build/bin/local_exchange" "${args[@]}" >"$logs/$tag-exchange.log" 2>&1 &
+  if [[ $topology == host-guest ]]; then
+    local run_id=${runtime##*/}
+    mkfifo "$runtime/control"
+    exec 8<>"$runtime/control"
+    [[ $commit =~ ^[0-9a-f]{40}$ ]] || { echo "Clean commit required" >&2; exit 1; }
+    [[ $("${remote[@]}" "cat /opt/hft/source-revision.txt") == "$commit" ]] || exit 1
+    "${remote[@]}" "timeout -k 3s 48s bash /opt/hft/infra/vagrant/guest.sh exchange workload $run_id host-guest" \
+      <"$runtime/control" 8>&- >"$logs/$tag-exchange.log" 2>&1 &
+  else
+    "$build/bin/local_exchange" "${args[@]}" >"$logs/$tag-exchange.log" 2>&1 &
+  fi
   local exchange=$!; pids+=("$exchange")
+  if [[ $topology == host-guest ]]; then
+    for ((i=0; i<100; ++i)); do
+      grep -qx 'DRIVER READY' "$logs/$tag-exchange.log" && break
+      kill -0 "$exchange" || exit 1
+      sleep .1
+    done
+    grep -qx 'DRIVER READY' "$logs/$tag-exchange.log"
+  fi
   "$build/bin/workload_trader" "${args[@]}" --workload "$spec" "${tuning[@]}" \
     --metadata-out "$logs/$tag-metadata.txt" --results-dir "$logs/$tag-results" \
     --commit "$commit" --commit-diff "$commit_diff" >"$logs/$tag-trader.log" 2>&1 &
@@ -141,8 +180,16 @@ run() {
   local status=0
   wait "$trader" || status=$?
   [[ $status == 0 ]] || { echo "$tag: trader status $status" >&2; exit 1; }
-  kill -TERM "$exchange"
+  if [[ $topology == host-guest ]]; then
+    echo stop >&8
+    exec 8>&-
+  else
+    kill -TERM "$exchange"
+  fi
   status=0; wait "$exchange" || status=$?
+  if [[ $topology == host-guest ]]; then
+    "${remote[@]}" "cat /tmp/$run_id/driver.log" >"$logs/guest-driver.log"
+  fi
   [[ $status == 0 ]] || { echo "$tag: exchange status $status (resting orders?)" >&2; exit 1; }
   # Measured runs never stream: the event tap (issue #72) must be off.
   if grep -q '^EXCHANGE EVENT TAP' "$logs/$tag-exchange.log"; then
