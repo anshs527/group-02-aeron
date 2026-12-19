@@ -184,7 +184,18 @@ run() {
     echo "resumed exchange at $(date +%s%N)" >>"$logs/$tag-pause.log"
   fi
   local status=0
-  wait "$trader" || status=$?
+  if [[ $topology == host-guest ]]; then
+    local finished
+    wait -n -p finished "$trader" "$exchange" || status=$?
+    if [[ ${finished:-} != "$trader" ]]; then
+      pids=("$driver" "$trader")
+      echo "$tag: guest exchange ended before trader (status $status)" >&2
+      exit 1
+    fi
+  else
+    wait "$trader" || status=$?
+  fi
+  pids=("$driver" "$exchange")
   [[ $status == 0 ]] || { echo "$tag: trader status $status" >&2; exit 1; }
   if [[ $topology == host-guest ]]; then
     echo stop >&8
@@ -193,6 +204,7 @@ run() {
     kill -TERM "$exchange"
   fi
   status=0; wait "$exchange" || status=$?
+  pids=("$driver")
   if [[ $topology == host-guest ]]; then
     "${remote[@]}" "cat /tmp/$run_id/driver.log" >"$logs/guest-driver.log"
   fi

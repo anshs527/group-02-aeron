@@ -31,7 +31,14 @@ def sample(interface, metrics):
                 service[field] = int(value.split()[0])
     except (FileNotFoundError, ProcessLookupError, ValueError):
         pass
-    return dict(service=service, cpu=cpu, availableKiB=int(available.split()[1]), network=network,
+    sensors = {}
+    for key, path in [('frequencyKHz', '/sys/devices/system/cpu/cpu0/cpufreq/scaling_cur_freq'),
+                      ('zone0MilliC', '/sys/class/thermal/thermal_zone0/temp')]:
+        try:
+            sensors[key] = int(Path(path).read_text())
+        except (OSError, ValueError):
+            pass
+    return dict(sensors=sensors, service=service, cpu=cpu, availableKiB=int(available.split()[1]), network=network,
                 counters=counters, monotonic=time.monotonic())
 
 

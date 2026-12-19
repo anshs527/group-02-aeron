@@ -79,6 +79,11 @@ def run(directory, state, hub, stop):
     host, guest = '192.168.249.1', '192.168.249.11'
     interfaces = {'host': route([], guest, host), 'guest': route(ssh, host, guest)}
     state['interfaces'] = interfaces
+    state['state'] = 'vm ready'
+    state['workload'] = 'steady · seed 22 · 500 commands/s'
+    state['units'] = dict(latency='ns', memory='KiB', cpu='%', time='ms UTC')
+    state['commit'] = subprocess.check_output(['git', 'rev-parse', 'HEAD'], cwd=ROOT,
+                                              text=True).strip()
     metrics = '/dev/shm/' + name
     with contextlib.ExitStack() as stack:
         Path(metrics).mkdir(mode=0o700)
@@ -103,6 +108,7 @@ def run(directory, state, hub, stop):
         def update(role, line):
             data = json.loads(line)
             data['receivedMs'] = round(time.time() * 1000)
+            data['run'] = name
             state[role] = data
             history = role + 'History'
             state[history] = (state.get(history, []) + [data])[-30:]
@@ -151,7 +157,9 @@ def run(directory, state, hub, stop):
                            for label, count, ns in stages}
         if not all(key in state for key in ('hostActive', 'guestActive')):
             raise RuntimeError('Missing service telemetry. Check host.err and guest.err')
-        if not stages or not hub.history:
+        if (set(state['stages']) != {'matching', 'dispatch', 'publish'} or
+                state['stages']['publish']['count'] != int(data['events']) or
+                not (directory / 'events.jsonl').exists() or hub.next_id <= 3):
             raise RuntimeError('Guest stages or replay unavailable')
         state['state'] = 'completed'
         save(directory / 'session.json', state)

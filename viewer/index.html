@@ -755,7 +755,7 @@ if (params.has("demo")) {
       const data = await response.json();
       if (data.schema !== 1) return;
       panel.hidden = false;
-      $("session-title").textContent = data.run + " · Host → guest UDP · " + data.state;
+      $("session-title").textContent = [data.run, "Host → guest UDP", data.workload, data.state].filter(Boolean).join(" · ");
       const rows = $("resources");
       rows.replaceChildren();
       const format = (n, divisor = 1) => Number.isFinite(n) ? (n / divisor).toFixed(1) : "—";
