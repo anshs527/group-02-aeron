@@ -2,6 +2,7 @@
 #include "hft/event_tap.hpp"
 #include "hft/feed_session.hpp"
 #include "hft/gateway.hpp"
+#include "hft/latency_histogram.hpp"
 #include "hft/market_data_publisher.hpp"
 #include "hft/market_data_transport.hpp"
 #include "hft/order_book.hpp"
@@ -18,14 +19,56 @@
 #include <vector>
 
 namespace {
+struct StageTimes {
+    hft::LatencyHistogram dispatch, matching, publish;
+    hft::Clock::time_point received;
+
+    static void record(hft::LatencyHistogram& histogram, hft::Clock::time_point start,
+                       hft::Clock::time_point end) {
+        const auto ns = std::chrono::duration_cast<std::chrono::nanoseconds>(end - start);
+        histogram.record(static_cast<std::uint64_t>(ns.count()));
+    }
+    void report() const {
+        for (const auto& [name, histogram] :
+             {std::pair{"dispatch", &dispatch}, {"matching", &matching}, {"publish", &publish}}) {
+            histogram->write_raw(std::cout, name);
+            if (histogram->count())
+                std::cout << "STAGE " << name << " count=" << histogram->count()
+                          << " p99Ns=" << histogram->percentile(hft::p99) << '\n';
+        }
+    }
+};
+
 class MatchingSink final : public hft::CommandSink {
   public:
     hft::OrderBook book{1};
     std::vector<hft::OrderEvent> events;
-    MatchingSink() { events.reserve(16); }
-    void submit(const hft::NewOrder& order) override { book.submit(order, events); }
-    void cancel(const hft::CancelOrder& order) override { book.cancel(order, events); }
-    void replace(const hft::ReplaceOrder& order) override { book.replace(order, events); }
+    std::optional<StageTimes> stages;
+    MatchingSink() {
+        events.reserve(16);
+        if (std::getenv("HFT_STAGE_TIMING"))
+            stages.emplace();
+    }
+    template <class Operation> void measure(Operation operation) {
+        if (!stages) {
+            operation();
+            return;
+        }
+        const auto start = hft::Clock::now();
+        operation();
+        const auto end = hft::Clock::now();
+        StageTimes::record(stages->dispatch, stages->received, start);
+        StageTimes::record(stages->matching, start, end);
+    }
+    void submit(const hft::NewOrder& order) override {
+        measure([&] { book.submit(order, events); });
+    }
+    void cancel(const hft::CancelOrder& order) override {
+        measure([&] { book.cancel(order, events); });
+    }
+    void replace(const hft::ReplaceOrder& order) override {
+        measure([&] { book.replace(order, events); });
+    }
 };
 std::uint64_t wall_ns() {
     return static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(
@@ -134,6 +177,8 @@ int main(int argc, char** argv) {
                 if (!length)
                     continue;
                 progress = true;
+                if (engine.stages)
+                    engine.stages->received = hft::Clock::now();
                 engine.events.clear();
                 const auto outcome =
                     sessions[route]->on_frame(std::span<char>(storage).first(length));
@@ -184,7 +229,11 @@ int main(int argc, char** argv) {
                                           << std::endl;
                             };
                         }
+                        const auto start =
+                            engine.stages ? hft::Clock::now() : hft::Clock::time_point{};
                         routes[recipient - 1]->send_event(event, deadline, on_backpressure);
+                        if (engine.stages)
+                            StageTimes::record(engine.stages->publish, start, hft::Clock::now());
                     } catch (const std::exception& error) {
                         const auto frame = std::span<char>(storage).first(length);
                         const auto id =
@@ -224,6 +273,8 @@ int main(int argc, char** argv) {
             if (!progress)
                 std::this_thread::yield();
         }
+        if (engine.stages)
+            engine.stages->report();
         std::cout << "EXCHANGE STOP commands=" << commands << " events=" << sent
                   << " resting=" << engine.book.live_order_count() << '\n';
         if (scenario) {

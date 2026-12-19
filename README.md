@@ -1,5 +1,7 @@
 # hft-infra-optimizer
 
+[Run the host-to-guest exchange and view measured sessions](docs/host-guest.md)
+
 [![CI](https://github.com/anshs527/group-02-aeron/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/anshs527/group-02-aeron/actions/workflows/ci.yml)
 
 Developed by: Ansh Shah, Bhanu Kunam, Keshav Varma, William Hubbe
