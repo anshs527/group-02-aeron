@@ -26,6 +26,17 @@
   main { display: grid; grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); gap: 16px; }
   table { border-collapse: collapse; width: 100%; font: 12px ui-monospace, monospace; }
   .scroll-x { overflow-x: auto; }
+  #timeline { max-height: 44vh; position: relative; }
+  #timeline thead { position: sticky; top: 0; background: Canvas; z-index: 1; }
+  main > section { min-width: 0; overflow-x: auto; }
+  #session-panel { padding: 12px 16px; border-bottom: 1px solid #8884; }
+  #session-result { margin-top: 6px; font-variant-numeric: tabular-nums; }
+  @media (max-width: 800px) {
+    main { grid-template-columns: minmax(0, 1fr); }
+    .controls input { max-width: 100%; }
+    #session-title { overflow-wrap: anywhere; }
+    #timeline { max-height: 32vh; }
+  }
   th, td { text-align: left; padding: 2px 6px; border-bottom: 1px solid #8882; white-space: nowrap; }
   tr.current td { background: #8883; }
   tr.marker td { color: var(--bad); }
@@ -92,7 +103,7 @@
   <span id="writer" class="badge muted">writer: unknown</span>
   <span id="counts" class="muted"></span>
 </header>
-<section id="session-panel" hidden style="padding:12px 16px;border-bottom:1px solid #8884">
+<section id="session-panel" hidden>
   <strong id="session-title"></strong>
   <div class="scroll-x">
     <table><thead><tr><th>Role</th><th>CPU</th><th>Available MiB</th><th>Service RSS MiB</th><th>RX KiB/s</th>
@@ -134,7 +145,7 @@
     <svg id="diagram" viewBox="0 0 640 200" role="img" aria-label="Messages between participants and the exchange"></svg>
     <div id="legend" class="legend"></div>
     <h2>Timeline</h2>
-    <div class="scroll-x"><table>
+    <div class="scroll-x" id="timeline"><table>
       <thead><tr><th>seq</th><th>route</th><th>msg</th><th>client</th><th>ids</th><th>side</th><th>price</th><th>qty</th><th>leaves</th><th>resting</th><th>recorded</th></tr></thead>
       <tbody id="rows"></tbody>
     </table></div>
@@ -594,7 +605,16 @@ function render() {
   renderInspector(s.position, selected);
   if (refocus) { const again = document.querySelector("#" + refocus[0] + " [data-index='" + refocus[1] + "']"); if (again) again.focus(); }
   const currentRow = rows.querySelector("tr.current");
-  if (currentRow) currentRow.scrollIntoView({ block: "nearest" });
+  // Follow the current event inside the timeline without moving the page.
+  if (currentRow) {
+    const timeline = $("timeline");
+    const top = currentRow.getBoundingClientRect().top - timeline.getBoundingClientRect().top;
+    const header = timeline.querySelector("thead").offsetHeight;
+    if (top < header) timeline.scrollTop += top - header;
+    else if (top + currentRow.offsetHeight > timeline.clientHeight) {
+      timeline.scrollTop += top + currentRow.offsetHeight - timeline.clientHeight;
+    }
+  }
 }
 function schedule() { if (!pending) { pending = true; requestAnimationFrame(render); } }
 

@@ -65,6 +65,32 @@ traffic on the selected private interface. Service totals are the existing
 Prometheus counters. Missing readings are unavailable. Whole-run accepted
 RTT uses [the timing contract](measurement.md). Samples include startup
 and cleanup, while the final summary excludes warmup. No cross-clock
-subtraction. Aeron lag, thermal attribution, dedicated internal stages and
-one-way latency remain unavailable. Cloud and independent-machine validation,
+subtraction. The demo includes dispatch, matching and event publication histograms
+from the guest steady clock. CPU0 frequency and thermal zone 0 are optional
+raw Linux readings. Treat physically impossible temperatures as invalid.
+Aeron lag, thermal attribution and one-way latency remain unavailable. Cloud and independent-machine validation,
 Azure and autonomous optimization are deferred.
+
+## Acceptance and troubleshooting
+
+Run from the repository root with the guest running and no other session.
+The loss and reorder cases temporarily apply netem on the guest data NIC.
+
+```bash
+for scenario in happy no-peer disconnect-after-command slow-consumer stalled-consumer loss reorder; do
+  HFT_TOPOLOGY=host-guest bash infra/vagrant/acceptance.sh "$scenario" || break
+done
+HFT_TOPOLOGY=host-guest bash infra/vagrant/acceptance.sh workload 22 yield 64
+HFT_TOPOLOGY=host-guest bash scripts/local_workload.sh build/release steady
+bash scripts/local_workload.sh build/release steady
+```
+
+A host-guest session checks the host key, routes and source revision before
+launch. A driver readiness failure leaves driver.log in the trial directory.
+For an early guest exit inspect first-exchange.log and launcher.err. The
+launcher watches both children and bounds the remote lifetime with timeout.
+A new invocation has a fresh driver directory and order state. Use the
+session ID printed at startup to open a specific historical session.
+The viewer displays last active samples on completion. The two sides
+sample independently, including cleanup. Their instantaneous rates may differ.
+Final command and event totals come from the reconciled workload metadata.

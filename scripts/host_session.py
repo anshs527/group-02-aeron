@@ -36,7 +36,7 @@ def stream(process, destination, receive):
             receive(line.rstrip())
 
 
-def serve(state, hub):
+def serve(state, hub, port=8072):
     class Handler(replay_live.handler_for(hub, 1, 5)):
         def do_GET(self):
             if self.path == '/session':
@@ -44,7 +44,7 @@ def serve(state, hub):
             else:
                 super().do_GET()
 
-    server = replay_live.Server(('127.0.0.1', 8072), Handler)
+    server = replay_live.Server(('127.0.0.1', port), Handler)
     threading.Thread(target=server.serve_forever, daemon=True).start()
     return server
 

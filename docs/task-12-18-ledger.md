@@ -8,17 +8,17 @@ Baseline ffacf5a, clean before build. GitHub issue inventory via
 |---|---|---|---|
 |T01|—|Release unit/integration and IPC smoke|Passed|
 |T02|—|Host capacity and private subnet|Passed|
-|T03|1,2|Vagrant one guest, SSH, native release, UDP both ways|Provisioning|
-|T04|3|Bounded lifecycle and cleanup|In progress|
-|T05|4|UDP acceptance, failure and restart|Pending|
-|T06|4|Viewer live tap and reconnect|Pending|
-|T07|1|Timing dictionary and correlation|Pending|
-|T08|7|Histogram accounting and overhead|Pending|
-|T09|4,7|Both roles sampled and reconciled|Pending|
-|T10|4,8,9|Experiment backend and regression|Pending|
-|T11|6,10|Live and saved metrics|Pending|
-|T12|5,10,11|Repeated release trials and sweep|Pending|
-|T13|1–12|CI presets, demo, review and report|Pending|
+|T03|1,2|Vagrant one guest, SSH, native release, UDP both ways|Passed · d78696d, 6743660|
+|T04|3|Bounded lifecycle and cleanup|Passed · 05a8a34, a1b5a31|
+|T05|4|UDP acceptance, failure and restart|Seven UDP cases and fault tests passed · 9ecfa6b, a1b5a31. MD transport coverage limited to IPC|
+|T06|4|Viewer live tap and reconnect|Passed · fcd900b and viewer follow-up|
+|T07|1|Timing dictionary and correlation|Reviewed · 9ecfa6b, 6743660|
+|T08|7|Histogram accounting and overhead|Passed · 6743660. Guest stages optional|
+|T09|4,7|Both roles sampled and reconciled|Sampled · fcd900b, 6743660. Aeron lag unavailable|
+|T10|4,8,9|Experiment backend and regression|Passed · 05a8a34, a1b5a31|
+|T11|6,10|Live and saved metrics|Verified · 6743660 and viewer follow-up|
+|T12|5,10,11|Repeated release trials and sweep|See report · a1b5a31|
+|T13|1–12|CI presets, demo, review and report|See report and EXTENSIONS.md|
 
 ## Inventory
 
@@ -62,3 +62,38 @@ check. Moved comparison to host and rechecked syntax. Default bash
 scripts/local_workload.sh build/release steady passed (677 sent,
 1307 events, build/audit/ipc-regression2). Next sync committed scripts
 after provisioning and run host-guest acceptance.
+
+## Verification and repairs
+
+Evidence paths are relative to build/audit unless specified. Commands and
+setup are in [the demo guide](host-guest.md). All GitHub actions were reads.
+
+- T03. Vagrant up returned zero (up). Host GCC 15.2 and guest GCC 13.3,
+  same Java and pinned dependency manifest. Repeated guest refresh passed
+  (refresh3, refresh4). Management and data NICs are separate.
+- T04–T05. HFT_TOPOLOGY=host-guest bash infra/vagrant/acceptance.sh
+  with all seven scenarios passed (happy, scenarios, per-scenario logs).
+  The merged workload 22 yield 64 case passed (final-acceptance). Preserved
+  both original shell workflows using separate session and workload cases.
+  Power and cloud operations remain outside the browser.
+- T04. lifecycle1 and lifecycle2 show explicit stop, post-stop shows a fresh
+  happy run. SSH and driver failure stubs exercised startup cleanup. Forced
+  service exits used pidfds checked against the test run and executable.
+  After early exit detection was added, recheck-results captured both failures.
+  Reproduction harnesses in build/audit are local evidence only.
+- T06, T09, T11. build/sessions/hft-gb3j3iaj contains the full event stream,
+  host and guest resource series, state and workload evidence. Bounded replay
+  trims earlier events at the browser. Guest stages reconcile at 6649
+  dispatches and matches, 13573 publications. The saved viewer retains
+  last active RSS. The launcher rejects missing demo telemetry.
+- T07–T08. Synthetic publication boundaries, repeated and partial fill
+  tests, histogram round trip and allocation checks passed. Added new
+  histograms alongside the original scheduled-cohort distributions.
+- T10–T12. Initial campaign 9ecfa6b (results, campaign-1_r31gj_) preceded
+  fill instrumentation. Reported campaign uses a1b5a31, with the dashboard
+  disabled. See the report for quantiles and paired diagnostics.
+- T13. ASan initially used an older binary with the 13-histogram launcher,
+  failing four workload tests and diagnosis smoke. Rebuilt the three presets
+  and reran ctest --preset PRESET -j3 (review-asan, review-debug,
+  review-release). 78/78 passed on each before adding session API tests.
+  No tests were loosened.
