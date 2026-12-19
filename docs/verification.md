@@ -1110,7 +1110,7 @@ New tests:
   `--commit-diff`.
 - `local_workload_{steady,burst,repeat,overload}` (IPC integration,
   extended). Each also checks:
-  - `metadata.txt`, `histograms.txt` (11 histograms) and 11 `.hgrm` files;
+  - `metadata.txt`, `histograms.txt` (13 histograms) and 13 `.hgrm` files;
   - overflow is 0 and raw headers match the metadata;
   - counts reconcile with `measurement.responses` and `measurement.sent`;
   - p50 ≤ p95 ≤ p99 ≤ max;

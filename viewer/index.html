@@ -99,6 +99,10 @@
       <th>TX KiB/s</th><th>Commands/s</th><th>Events/s</th><th>Backpressure</th><th>Timeouts</th>
     </tr></thead><tbody id="resources"></tbody></table>
   </div>
+  <details><summary>Recent CPU usage · 1 second samples</summary>
+    <canvas id="usage" width="600" height="100" style="max-width:100%"></canvas>
+    <div>Host (blue) and guest (orange) · 0–100% · last 30 samples</div>
+  </details>
   <div id="session-result"></div>
 </section>
 <div id="recording" class="recording"></div>
@@ -760,12 +764,22 @@ if (params.has("demo")) {
         const s = (finished && data[role + "Active"]) || data[role] || {};
         const stale = data.state === "running" && Date.now() - s.receivedMs > 3500;
         const row = rows.insertRow();
-        const values = [role + (stale ? " (stale)" : finished ? " (last active)" : ""), format(s.cpuPct) + "%",
+        const values = [role + (stale ? " (stale)" : finished ? " (last active)" : ""), Number.isFinite(s.cpuPct) ? format(s.cpuPct) + "%" : "—",
           format(s.availableKiB, 1024), format(s.service?.VmRSS, 1024), format(s.rx_bytesPerSecond, 1024),
           format(s.tx_bytesPerSecond, 1024), format(s.hft_commands_totalPerSecond),
           format(s.hft_events_totalPerSecond), s.counters?.hft_backpressure_total ?? "—",
           s.counters?.hft_timeouts_total ?? "—"];
         for (const value of values) row.insertCell().textContent = value;
+      }
+      const plot = $("usage").getContext("2d");
+      plot.clearRect(0, 0, 600, 100);
+      for (const role of ["host", "guest"]) {
+        plot.fillStyle = role === "host" ? "#2980c2" : "#d67822";
+        (data[role + "History"] || []).forEach((sample, index) => {
+          if (Number.isFinite(sample.cpuPct)) {
+            plot.fillRect(20 * index + (role === "host" ? 0 : 9), 100 - sample.cpuPct, 8, sample.cpuPct);
+          }
+        });
       }
       const m = data.summary;
       const result = $("session-result");

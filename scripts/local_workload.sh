@@ -133,15 +133,18 @@ value() { sed -n "s/^$2=//p" "$1"; }
 
 # run <tag>: one exchange and one trader. Leaves $logs/<tag>-*.log and metadata.
 run() {
-  local tag=$1
+  local tag=$1 view=
   if [[ $topology == host-guest ]]; then
-    local view=${HFT_VIEW_SESSION:-}
+    view=${HFT_VIEW_SESSION:-}
     [[ -z $view || $view =~ ^hft-[a-z0-9_]{8}$ ]] || exit 2
     local run_id=${runtime##*/}
     mkfifo "$runtime/control"
     exec 8<>"$runtime/control"
     [[ $commit =~ ^[0-9a-f]{40}$ ]] || { echo "Clean commit required" >&2; exit 1; }
-    [[ $("${remote[@]}" "cat /opt/hft/source-revision.txt") == "$commit" ]] || exit 1
+    revision=$("${remote[@]}" "cat /opt/hft/source-revision.txt")
+    [[ $revision == "$commit" ]] || { echo "Guest revision differs. Run bash infra/vagrant/refresh.sh" >&2; exit 1; }
+    printf '%s\n' "$revision" >"$logs/guest-revision.txt"
+    sha256sum "$spec" >"$logs/workload.sha256"
     "${remote[@]}" "timeout -k 3s 48s bash /opt/hft/infra/vagrant/guest.sh exchange session $run_id host-guest $view" \
       <"$runtime/control" 8>&- >"$logs/$tag-exchange.log" 2>&1 &
   else
@@ -221,10 +224,10 @@ check_histograms() {
   [[ $(value "$meta" format) == 2 && $(value "$meta" latency.unit) == ns &&
      $(value "$meta" runClass) =~ ^(functional-validation|uncontrolled-release)$ ]] ||
     { echo "$tag: metadata format, unit or runClass missing" >&2; exit 1; }
-  [[ $(grep -c '^histogram=' "$results/histograms.txt") == 11 ]] ||
-    { echo "$tag: histograms.txt does not hold 11 histograms" >&2; exit 1; }
+  [[ $(grep -c '^histogram=' "$results/histograms.txt") == 13 ]] ||
+    { echo "$tag: histograms.txt does not hold 13 histograms" >&2; exit 1; }
   for name in response.all service.all response.accepted response.cancelled response.rejected \
-              service.accepted service.cancelled service.rejected ack.accepted sendLag offer; do
+              service.accepted service.cancelled service.rejected ack.accepted fill.partial fill.final sendLag offer; do
     [[ -s $results/$name.hgrm ]] || { echo "$tag: missing $name.hgrm" >&2; exit 1; }
     [[ $(value "$meta" "latency.$name.overflow") == 0 ]] || { echo "$tag: $name overflow" >&2; exit 1; }
     grep -q "^histogram=$name unit=ns lowest=1 highest=3600000000000 significantDigits=3 totalCount=$(value "$meta" "latency.$name.count") overflow=0 " \

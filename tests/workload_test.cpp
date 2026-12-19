@@ -604,6 +604,9 @@ TEST(WorkloadRunner, ProtocolViolationsFailTheRun) {
     });
     EXPECT_FALSE(ok.failed()) << ok.diagnostic();
     EXPECT_EQ(ok.counters(Phase::measurement).fills, 1U);
+    EXPECT_EQ(ok.latencies().final_fill.count(), 1U);
+    EXPECT_EQ(ok.latencies().final_fill.min(), 2U);
+    EXPECT_EQ(ok.latencies().partial_fill.count(), 0U);
     const auto fill = [](std::uint64_t trade, std::uint64_t quantity, std::uint64_t leaves) {
         return hft::OrderExecuted{1,     1,   1,        1,      hft::Side::buy,
                                   trade, 100, quantity, leaves, hft::Liquidity::maker};
@@ -619,7 +622,10 @@ TEST(WorkloadRunner, ProtocolViolationsFailTheRun) {
     EXPECT_TRUE(duplicate.failed()) << "a repeated trade ID is a duplicate fill";
     EXPECT_EQ(duplicate.counters(Phase::measurement).fills, 1U) << "not counted twice";
     EXPECT_TRUE(partial_fills(3).failed()) << "an older trade ID is a duplicate fill";
+    EXPECT_EQ(duplicate.latencies().partial_fill.count(), 1U);
     const auto distinct = partial_fills(7);
+    EXPECT_EQ(distinct.latencies().partial_fill.count(), 2U);
+    EXPECT_EQ(distinct.latencies().final_fill.count(), 0U);
     EXPECT_FALSE(distinct.failed()) << distinct.diagnostic();
     EXPECT_EQ(distinct.counters(Phase::measurement).fills, 2U);
     // Nothing fills once the order is done, and fills never exceed its quantity (5).
@@ -879,7 +885,7 @@ TEST(WorkloadLatency, HistogramFilesRoundTrip) {
         const auto h = hft::LatencyHistogram::read_raw(raw, &name);
         counts[name] = h.count();
     }
-    EXPECT_EQ(counts.size(), 11U);
+    EXPECT_EQ(counts.size(), 13U);
     EXPECT_EQ(counts["ack.accepted"], 1U);
     EXPECT_EQ(counts["response.all"], 1U);
     EXPECT_EQ(counts["service.accepted"], 1U);

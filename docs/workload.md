@@ -183,7 +183,7 @@ the whole loop:
 | `overload` | the exchange is paused with SIGSTOP for 1.5 s; failed sends, timeouts, late responses and late sends are all nonzero, and the accounting still reconciles |
 
 Every scenario also checks the section 8 outputs:
-- All eleven histograms exist and have no overflow.
+- All thirteen histograms exist and have no overflow.
 - The raw headers match the metadata counts.
 - Histogram counts reconcile with `measurement.responses` and `measurement.sent`.
 - p50 ≤ p95 ≤ p99 ≤ max.
@@ -306,7 +306,7 @@ default output path.
 | File | Content |
 | --- | --- |
 | `metadata.txt` | the same `key=value` text as `--metadata-out` (format 2) |
-| `histograms.txt` | raw and lossless: for each of the 11 histograms (including ack.accepted per measurement.md), a header `histogram=<name> unit=ns lowest=1 highest=3600000000000 significantDigits=3 totalCount=N overflow=O overflowMaxNs=M`, one `<lowestEquivalentValueNs> <count>` line per non-empty bucket, then `end` |
+| `histograms.txt` | raw and lossless: for each of the 13 histograms (including fill.partial, fill.final and ack.accepted per measurement.md), a header `histogram=<name> unit=ns lowest=1 highest=3600000000000 significantDigits=3 totalCount=N overflow=O overflowMaxNs=M`, one `<lowestEquivalentValueNs> <count>` line per non-empty bucket, then `end` |
 | `<name>.hgrm` | HdrHistogram's classic percentile distribution (`hdr_percentiles_print`, 5 ticks per half distance, scale 1), with values in ns |
 
 Replaying `histograms.txt` with `LatencyHistogram::read_raw` rebuilds

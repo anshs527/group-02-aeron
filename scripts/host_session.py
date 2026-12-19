@@ -104,6 +104,8 @@ def run(directory, state, hub, stop):
             data = json.loads(line)
             data['receivedMs'] = round(time.time() * 1000)
             state[role] = data
+            history = role + 'History'
+            state[history] = (state.get(history, []) + [data])[-30:]
             if data['service']:
                 state[role + 'Active'] = data
 
@@ -121,11 +123,19 @@ def run(directory, state, hub, stop):
         log = stack.enter_context((directory / 'launcher.log').open('x'))
         trial = launch(command, 'launcher.err', env=env, stdout=log)
         stack.callback(terminate, trial)
+        state['launcherPid'] = trial.pid
         state['state'] = 'starting'
         while trial.poll() is None:
             if stop.wait(.2) or (directory / 'stop').exists():
                 state['state'] = 'stopped'
                 return
+            exchange_log = directory / 'trial/first-exchange.log'
+            if exchange_log.exists():
+                lines = exchange_log.read_text()
+                if 'DRIVER READY' in lines:
+                    state['state'] = 'driver ready'
+                if 'EXCHANGE READY' in lines:
+                    state['state'] = 'exchange ready'
             ready = directory / 'trial/first-trader.log'
             if ready.exists() and 'WORKLOAD READY' in ready.read_text():
                 state['state'] = 'running'
@@ -139,6 +149,10 @@ def run(directory, state, hub, stop):
         stages = re.findall(r'^STAGE (\w+) count=(\d+) p99Ns=(\d+)$', exchange, re.MULTILINE)
         state['stages'] = {label: dict(count=int(count), p99Ns=int(ns))
                            for label, count, ns in stages}
+        if not all(key in state for key in ('hostActive', 'guestActive')):
+            raise RuntimeError('Missing service telemetry. Check host.err and guest.err')
+        if not stages or not hub.history:
+            raise RuntimeError('Guest stages or replay unavailable')
         state['state'] = 'completed'
         save(directory / 'session.json', state)
         stop.wait(1.5)
@@ -160,7 +174,7 @@ def main():
             parser.error('Invalid session')
         directory = SESSIONS / name
         state = json.loads((directory / 'session.json').read_text())
-        if state['state'] in ('starting', 'running', 'preflight'):
+        if state['state'] not in ('stopped', 'failed', 'completed'):
             with (SESSIONS / 'lock').open('a') as lock:
                 try:
                     fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -188,7 +202,8 @@ def main():
     with (SESSIONS / 'lock').open('a') as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         directory = Path(tempfile.mkdtemp(prefix='hft-', dir=SESSIONS))
-        state = dict(schema=1, run=directory.name, topology='host-guest', state='preflight')
+        state = dict(schema=1, run=directory.name, topology='host-guest', state='preflight',
+                     startMs=round(time.time() * 1000))
         save(directory / 'session.json', state)
         ACTIVE.write_text(directory.name)
         stop = threading.Event()
@@ -202,6 +217,7 @@ def main():
             state['state'] = 'failed'
             raise
         finally:
+            state['endMs'] = round(time.time() * 1000)
             save(directory / 'session.json', state)
             print(directory.name, state['state'], flush=True)
 

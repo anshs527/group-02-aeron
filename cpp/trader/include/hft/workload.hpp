@@ -88,6 +88,8 @@ enum class Outcome : std::uint8_t { accepted = 0, cancelled = 1, rejected = 2 };
 inline constexpr std::size_t outcome_count = 3;
 const char* outcome_name(Outcome outcome);
 struct Latencies {
+    LatencyHistogram partial_fill;
+    LatencyHistogram final_fill;
     LatencyHistogram accepted_ack;                        // publication cohort, new orders only
     std::array<LatencyHistogram, outcome_count> response; // scheduled send -> answer
     std::array<LatencyHistogram, outcome_count> service;  // published send -> answer
@@ -207,6 +209,10 @@ class Runner {
     std::vector<Record> records_;
     std::unordered_map<Key, std::size_t, KeyHash> index_;
     std::array<Counters, phase_count> counters_{};
+    bool measured_send(Nanos sent) const {
+        return sent >= spec_.warmup_ms * 1'000'000 &&
+               sent < (spec_.warmup_ms + spec_.measure_ms) * 1'000'000;
+    }
     Latencies latencies_;
     CensoringBounds censoring_{};
     std::array<std::array<std::uint64_t, reject_reason_slots>, phase_count> reject_reasons_{};

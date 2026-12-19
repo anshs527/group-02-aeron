@@ -118,8 +118,18 @@ The existing service.accepted uses scheduled phase. response.accepted
 also includes generator lag and offer retries. The service and response
 cancelled/rejected series each count their own terminal answers.
 OrderExecuted contributes to fills, never acknowledgements. Multiple
-partial fills can refer to one order. Fill timing, causal market-data
-delay, one-way transport and unavailable internal stages have no estimate.
+partial fills can refer to one order. fill.partial and fill.final measure publication to each validated
+OrderExecuted in the send cohort, partitioned by whether quantity remains.
+Resting time is included. A fill never replaces a terminal answer. No estimate
+is available for causal market-data delay or one-way transport.
+
+In demo mode HFT_STAGE_TIMING enables three guest steady-clock histograms
+covering the full session including warmup and cleanup. Dispatch spans
+successful frame poll to matching sink entry for forwarded commands.
+Matching spans the book call. Publish spans each successful event send,
+including retries. Gateway rejections bypass matching. Raw ns buckets and
+p99 appear in first-exchange.log after shutdown. Each distribution has its
+own sample count and the percentiles cannot be added to recover RTT.
 
 Use raw compatible HdrHistogram buckets for merging. Report ns count,
 overflow, min, max, mean and p50/95/99/99.9 for observed samples only.
