@@ -60,3 +60,13 @@ and saved sessions at desktop and phone widths, verify keyboard navigation,
 and validate values against run artifacts. Record evidence in the Nocturnal
 ledger and review the architecture in EXTENSIONS.md after the queue.
 Depends on FE-01 through FE-06.
+
+## Demo and verification
+
+From this worktree, build the Release preset and refresh the existing guest
+after a revision change. Run python3 scripts/host_session.py start and open
+http://127.0.0.1:8072/. After completion, run python3 scripts/host_session.py
+view. Open Performance to compare a saved run and inspect the acknowledgement
+distribution. Flow and Market retain the same replay position. Aeron positions
+are available during the live run; phase offset between samplers can affect
+the byte difference. Verification results are in NOCTURNAL_LOG.md.

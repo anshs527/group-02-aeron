@@ -19,16 +19,27 @@ the reader output. A sequence gap and a UI trim have distinct meanings.
 
 ## Aeron counter correlation
 
-**Proposed · Medium priority · Medium complexity**
+**Completed · Medium priority · Medium complexity**
 
-Interface bytes and application totals cannot identify transport lag.
-Associate driver counters with a single session, channel and stream before
-reporting publisher versus subscriber positions. Read the pinned driver's
-counter metadata out of band, validate session identity and report unavailable
-when either side is missing. Reuse the one-second role sampler and versioned
-session payload. Validate rollover, counter reuse, peer restart and retransmit
-cases with the fault scenarios. The principal risk is subtracting unrelated
-positions. This proposal depends on stable counter identities in Aeron 1.48.0.
+The host and guest samplers read the pinned Aeron CnC counter metadata through
+a separate executable. The session API pairs sender and receiver positions by
+endpoint, stream and Aeron session. Missing, duplicate and stale matches yield
+no position difference. A receiver ahead of the sampled sender also yields
+an unavailable difference. The two samplers have independent phases, so a
+positive difference is an approximate byte delta, not a synchronized queue
+depth or a transport latency. Live validation observed all four streams and
+fresh session identities after restart.
+
+## Frontend architecture checkpoint
+
+The Workbench keeps playback, trace correlation and market recovery in the
+existing replay modules. The loopback session server exposes bounded saved
+run summaries and distributions from validated run identifiers. The browser
+reads evidence independently of SSE and retains the same playback position
+when navigating between panels. Historical latency bars use log-spaced
+buckets of recorded lower-equivalent values. Run comparison checks workload
+identity before comparing accepted-order p99. The mobile layout keeps
+horizontal scrolling inside wide data panels.
 
 ## Independent-host timing
 

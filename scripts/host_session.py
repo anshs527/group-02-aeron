@@ -46,9 +46,15 @@ def saved_runs():
             state = json.loads(path.read_text())
         except (ValueError, OSError):
             continue
-        if state.get("state") == "completed" and state.get("summary"):
-            runs.append({key: state.get(key) for key in
-                         ("run", "topology", "workload", "startMs", "summary")})
+        if (isinstance(state, dict) and state.get("state") == "completed" and
+                isinstance(state.get("summary"), dict) and state.get("run") == path.parent.name and
+                (state.get("startMs") is None or isinstance(state["startMs"], int))):
+            summary = state["summary"]
+            run = {key: state.get(key) for key in ("run", "topology", "workload", "startMs")}
+            run["summary"] = {key: summary.get(key) for key in
+                              ("planDigest", "offeredRate", "achievedAnswerRate",
+                               "latency.ack.accepted.count", "latency.ack.accepted.p99")}
+            runs.append(run)
     runs.sort(key=lambda state: state["startMs"] or 0, reverse=True)
     return runs[:30]
 

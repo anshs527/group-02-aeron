@@ -38,3 +38,18 @@ the first pass. A real UDP session hft-vq6hzwun completed at b1fccb7.
 The saved viewer rendered at 1440 and 412 px; see build/audit/workbench-ui
 and workbench1440.png and workbench412.png. The architecture checkpoint
 remains due after the remaining work.
+
+### Frontend closeout
+
+FE-05 and FE-06 implemented at 97f6b9e with regression tests at 9a8daf0.
+The evidence API lists completed runs and returns the recorded acceptance
+distribution in log-spaced buckets. Live session hft-5wzbzx0g matched all
+four trading streams. The slow-consumer acceptance case passed. Restart
+hft-su4yf01x completed with distinct Aeron sessions for all four streams.
+Release 79/79 passed (build/audit/workbench-release). The browser
+review found horizontal overflow when opening the distribution on a
+412 px viewport. Repair prompt: keep wide evidence in its own scroll
+container, constrain the selector and recheck both viewport widths.
+The repaired browser run reconciled 3744 samples, compared two real
+sessions and passed at 1440 and 412 px (build/audit/evidence-fixed).
+Architecture reviewed in EXTENSIONS.md. Local delivery only.

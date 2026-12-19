@@ -30,6 +30,8 @@
   #timeline thead { position: sticky; top: 0; background: Canvas; z-index: 1; }
   main > section { min-width: 0; overflow-x: auto; }
   #session-panel { padding: 12px 16px; border-bottom: 1px solid #8884; }
+  #session-panel select, #session-panel input { max-width: 100%; }
+  #session-panel details { overflow-x: auto; }
   #session-result { margin-top: 6px; font-variant-numeric: tabular-nums; }
   @media (max-width: 800px) {
     main { grid-template-columns: minmax(0, 1fr); }
@@ -112,6 +114,7 @@
   #demo { background: #72e0d3; color: #10232b; border-color: #72e0d3; font-weight: 700; }
   h2 { font-size: 18px; letter-spacing: -.025em; margin-block: 8px; }
   #diagram { background: #0c1727; border-radius: 8px; }
+  #distribution meter { width: min(28vw, 180px); }
   #quantile-profile { display: grid; gap: 6px; max-width: 580px; margin-block: 12px; }
   .quantile { display: grid; grid-template-columns: 42px minmax(0, 1fr) 105px; align-items: center; gap: 8px; }
   .quantile meter { width: 100%; accent-color: #72e0d3; }
@@ -168,7 +171,7 @@
     <p id="comparison-result" role="status"></p>
   </details>
   <details><summary>Accepted-order distribution</summary>
-    <table><thead><tr><th>Bucket lower bound range (µs)</th><th>Samples</th></tr></thead>
+    <table><thead><tr><th>Bucket lower bound range (µs)</th><th>Samples</th><th>Distribution</th></tr></thead>
     <tbody id="distribution"></tbody></table>
   </details>
   <div id="quantile-profile" role="group" aria-label="Accepted order RTT quantiles"></div>
@@ -861,8 +864,8 @@ if (params.has("demo")) {
     const run = savedRuns.find(candidate => candidate.run === $("saved-run").value);
     const key = "latency.ack.accepted.p99";
     if (!run || !currentSummary) return;
-    const previous = Number(run.summary[key]);
-    const current = Number(currentSummary[key]);
+    const previous = Number(run.summary[key] ?? NaN);
+    const current = Number(currentSummary[key] ?? NaN);
     $("comparison-result").textContent =
       run.summary.planDigest !== currentSummary.planDigest || !Number.isFinite(previous + current)
         ? "These runs need a matching workload plan and accepted-order RTT."
@@ -882,10 +885,13 @@ if (params.has("demo")) {
     for (const item of savedRuns) {
       select.append(element("option", {value: item.run}, item.run + " · " + item.topology));
     }
+    const peak = Math.max(1, ...histogram.map(([, , count]) => count));
     $("distribution").replaceChildren(...histogram.map(([lower, upper, count]) => {
       const row = element("tr", {});
       cell(row, lower / 1000 + "–<" + upper / 1000);
       cell(row, count);
+      const plot = row.insertCell();
+      plot.append(element("meter", {min: 0, max: peak, value: count, "aria-label": count + " samples"}));
       return row;
     }));
     if (!histogram.length) {
