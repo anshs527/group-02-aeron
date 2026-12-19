@@ -849,6 +849,16 @@ TEST(WorkloadLatency, OverflowIsCountedAndFailsTheInvariants) {
               std::string::npos);
 }
 
+TEST(WorkloadLatency, AcceptanceUsesPublicationWindow) {
+    for (const auto published : {9U, 10U, 19U, 20U}) {
+        Runner runner(spec({{"warmupMs", "10"}, {"measureMs", "10"}}), small_plan());
+        runner.start(t0);
+        runner.mark_sent(at(0), at(published * ms));
+        runner.on_event(1, accepted(1, 1), at((published + 1) * ms));
+        EXPECT_EQ(runner.latencies().accepted_ack.count(), published >= 10 && published < 20);
+    }
+}
+
 TEST(WorkloadLatency, HistogramFilesRoundTrip) {
     Runner runner(spec(), small_plan());
     runner.start(t0);
@@ -869,7 +879,8 @@ TEST(WorkloadLatency, HistogramFilesRoundTrip) {
         const auto h = hft::LatencyHistogram::read_raw(raw, &name);
         counts[name] = h.count();
     }
-    EXPECT_EQ(counts.size(), 10U);
+    EXPECT_EQ(counts.size(), 11U);
+    EXPECT_EQ(counts["ack.accepted"], 1U);
     EXPECT_EQ(counts["response.all"], 1U);
     EXPECT_EQ(counts["service.accepted"], 1U);
     EXPECT_EQ(counts["service.rejected"], 0U);

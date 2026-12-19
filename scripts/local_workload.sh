@@ -216,10 +216,10 @@ check_histograms() {
   [[ $(value "$meta" format) == 2 && $(value "$meta" latency.unit) == ns &&
      $(value "$meta" runClass) =~ ^(functional-validation|uncontrolled-release)$ ]] ||
     { echo "$tag: metadata format, unit or runClass missing" >&2; exit 1; }
-  [[ $(grep -c '^histogram=' "$results/histograms.txt") == 10 ]] ||
-    { echo "$tag: histograms.txt does not hold 10 histograms" >&2; exit 1; }
+  [[ $(grep -c '^histogram=' "$results/histograms.txt") == 11 ]] ||
+    { echo "$tag: histograms.txt does not hold 11 histograms" >&2; exit 1; }
   for name in response.all service.all response.accepted response.cancelled response.rejected \
-              service.accepted service.cancelled service.rejected sendLag offer; do
+              service.accepted service.cancelled service.rejected ack.accepted sendLag offer; do
     [[ -s $results/$name.hgrm ]] || { echo "$tag: missing $name.hgrm" >&2; exit 1; }
     [[ $(value "$meta" "latency.$name.overflow") == 0 ]] || { echo "$tag: $name overflow" >&2; exit 1; }
     grep -q "^histogram=$name unit=ns lowest=1 highest=3600000000000 significantDigits=3 totalCount=$(value "$meta" "latency.$name.count") overflow=0 " \

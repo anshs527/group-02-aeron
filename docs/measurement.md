@@ -101,3 +101,30 @@ Evidence directory: `build/release/baselines/run.vCZLewt0`. All five trials pass
 | 5 | 1102 | 2377 | 5011 | 10839 | 70655 | 190079 |
 
 Across trials, response p99 had a median of 9,103 ns and ranged from 8,719 to 10,839 ns. The reported integer completed rate was 500 commands/s in every trial.
+
+## Host-to-guest timing contract (v1)
+
+```text
+trader steady clock    schedule → attempt → published ───────→ correlated answer
+guest steady clock                           receive → match → publish
+```
+
+Primary latency.ack.accepted is the host interval in ns from successful
+publication to an on-time OrderAccepted. Include publications in
+[warmup end, measurement end), including delayed warmup sends. Drain
+through the configured deadline. Each run owns its correlation table,
+keyed by client and command identity. Count once per accepted new order.
+The existing service.accepted uses scheduled phase. response.accepted
+also includes generator lag and offer retries. The service and response
+cancelled/rejected series each count their own terminal answers.
+OrderExecuted contributes to fills, never acknowledgements. Multiple
+partial fills can refer to one order. Fill timing, causal market-data
+delay, one-way transport and unavailable internal stages have no estimate.
+
+Use raw compatible HdrHistogram buckets for merging. Report ns count,
+overflow, min, max, mean and p50/95/99/99.9 for observed samples only.
+Empty quantiles are none. At 5,000 samples the top 0.1% represents only
+about five observations. Report outstanding, timeouts, late replies,
+send failures and overflow alongside results. Reject invalid trials.
+Use workload.md section 8 for scheduled-cohort denominators and censoring.
+Never combine timestamps across machines. A host and guest share hardware.

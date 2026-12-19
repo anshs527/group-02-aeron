@@ -88,6 +88,7 @@ enum class Outcome : std::uint8_t { accepted = 0, cancelled = 1, rejected = 2 };
 inline constexpr std::size_t outcome_count = 3;
 const char* outcome_name(Outcome outcome);
 struct Latencies {
+    LatencyHistogram accepted_ack;                        // publication cohort, new orders only
     std::array<LatencyHistogram, outcome_count> response; // scheduled send -> answer
     std::array<LatencyHistogram, outcome_count> service;  // published send -> answer
     LatencyHistogram send_lag;                            // scheduled -> send attempt

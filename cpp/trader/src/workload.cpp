@@ -512,7 +512,9 @@ void Runner::answer(std::size_t position, State outcome, Nanos at, RejectReason 
             const auto slot = static_cast<std::size_t>(reason);
             ++reject_reasons_[phase][slot < reject_reason_slots ? slot : 0];
         }
-        // The one place a latency sample is recorded: an on-time terminal answer.
+        if (outcome == State::accepted && record.sent_at >= spec_.warmup_ms * ns_per_ms &&
+            record.sent_at < (spec_.warmup_ms + spec_.measure_ms) * ns_per_ms)
+            latencies_.accepted_ack.record(response);
         if (phase_of(position) == Phase::measurement) {
             const auto kind =
                 static_cast<std::size_t>(outcome == State::accepted    ? Outcome::accepted
@@ -932,6 +934,7 @@ std::string metadata(const Runner& runner, const std::vector<std::string>& extra
         put_histogram(out, "response." + name, l.response[o]);
         put_histogram(out, "service." + name, l.service[o]);
     }
+    put_histogram(out, "ack.accepted", l.accepted_ack);
     put_histogram(out, "sendLag", l.send_lag);
     put_histogram(out, "offer", l.offer);
     const auto invariants = runner.check_invariants();
@@ -954,6 +957,7 @@ void write_histograms(const Runner& runner, const std::string& directory) {
         all.emplace_back("response." + name, &l.response[o]);
         all.emplace_back("service." + name, &l.service[o]);
     }
+    all.emplace_back("ack.accepted", &l.accepted_ack);
     all.emplace_back("sendLag", &l.send_lag);
     all.emplace_back("offer", &l.offer);
     std::ostringstream raw;
