@@ -22,3 +22,19 @@ Sixteen validated release trials and paired diagnostics are documented
 in report-2026-12-18.md. Guest vagrant_exchange remains running with
 services stopped. T13 architecture review recorded in EXTENSIONS.md.
 The original main worktree retains its pre-existing edits.
+
+## Frontend redesign
+
+Local work on nocturnal/frontend-redesign from 75034cb. The user approved
+local commits and a verified demo, with architecture review after delivery
+and Aeron counter correlation included. FRONTEND.md defines seven issues.
+
+FE-01 to FE-04 have a first implementation at b1fccb7. FE-05 has a
+metadata import for same-workload p99 comparison. The saved-run evidence
+browser and full histogram visualization are pending. FE-06 is pending
+Aeron counter collection and identity verification. FE-07 is partial.
+The replay relay, viewer model and browser checks passed (3/3) during
+the first pass. A real UDP session hft-vq6hzwun completed at b1fccb7.
+The saved viewer rendered at 1440 and 412 px; see build/audit/workbench-ui
+and workbench1440.png and workbench412.png. The architecture checkpoint
+remains due after the remaining work.
