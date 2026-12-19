@@ -10,7 +10,7 @@ Baseline ffacf5a, clean before build. GitHub issue inventory via
 |T02|—|Host capacity and private subnet|Passed|
 |T03|1,2|Vagrant one guest, SSH, native release, UDP both ways|Passed · d78696d, 6743660|
 |T04|3|Bounded lifecycle and cleanup|Passed · 05a8a34, a1b5a31|
-|T05|4|UDP acceptance, failure and restart|Seven UDP cases and fault tests passed · 9ecfa6b, a1b5a31. MD transport coverage limited to IPC|
+|T05|4|UDP acceptance, failure and restart|Seven UDP cases and fault tests passed · 9ecfa6b, a1b5a31. Guest market-data IPC 3/3 passed|
 |T06|4|Viewer live tap and reconnect|Passed · fcd900b and viewer follow-up|
 |T07|1|Timing dictionary and correlation|Reviewed · 9ecfa6b, 6743660|
 |T08|7|Histogram accounting and overhead|Passed · 6743660. Guest stages optional|
@@ -60,8 +60,7 @@ first use with subsequent strict verification. No host packages changed.
 After adding the backend, bash -n exposed quoting in remote revision
 check. Moved comparison to host and rechecked syntax. Default bash
 scripts/local_workload.sh build/release steady passed (677 sent,
-1307 events, build/audit/ipc-regression2). Next sync committed scripts
-after provisioning and run host-guest acceptance.
+1307 events, build/audit/ipc-regression2). Subsequent guest synchronization and acceptance are recorded below.
 
 ## Verification and repairs
 
@@ -97,3 +96,19 @@ setup are in [the demo guide](host-guest.md). All GitHub actions were reads.
   and reran ctest --preset PRESET -j3 (review-asan, review-debug,
   review-release). 78/78 passed on each before adding session API tests.
   No tests were loosened.
+
+## Final checkpoint
+
+The guest release build ran ipc_market_data, ipc_market_data_consumer and
+md_recovery_capture. All three passed (guest-md). Host browser verification
+at 4e361f2 used session hft-ltje7sm4. verified-ui and saved-ui captured
+both widths. Process fault logs are under exit-host, exit-guest, recheck-host
+and recheck-guest. Reproduction and per-trial results are in
+[the report](../report-2026-12-18.md). T13 architecture review is in
+[EXTENSIONS.md](../EXTENSIONS.md). No extension is approved for implementation.
+
+Release, debug and ASan each passed 79/79 at 4e361f2. The seven
+host-to-guest acceptance scenarios passed again at that revision.
+Evidence is in build/audit/verified-* and build/audit/last-udp.
+The guest remains running with the tested source revision. No task
+exchange, tap reader or native driver remained active at closeout.

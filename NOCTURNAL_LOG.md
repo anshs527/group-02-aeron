@@ -15,9 +15,10 @@ and two untracked task documents. No cloud resources or host system changes.
 
 ## Session history
 
-Fetched main. Verified d2e3805 tree matches f2481bd. Isolated worktree
-includes viewer and diagnosis updates. Next verify baseline and guest.
-
-T01/T02 passed at ffacf5a. T03 d78696d boots and passes UDP echo.
-Guest package installation in progress. T04/T05 backend on
-task-12-18-acceptance awaits guest release build and validation.
+Baseline ffacf5a. Task changes delivered on task-12-18-viewer.
+Implementation verified at 4e361f2. The release, debug and ASan
+presets each passed 79 tests. All seven UDP acceptance cases passed.
+Sixteen validated release trials and paired diagnostics are documented
+in report-2026-12-18.md. Guest vagrant_exchange remains running with
+services stopped. T13 architecture review recorded in EXTENSIONS.md.
+The original main worktree retains its pre-existing edits.
