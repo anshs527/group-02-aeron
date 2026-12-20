@@ -1,0 +1,4 @@
+# The image holds tools only; sources are mounted at run time.
+*
+!requirements-ubuntu.txt
+!scripts/local_cmake.sh
