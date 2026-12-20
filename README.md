@@ -26,12 +26,13 @@ an opt-in exchange event tap, off by default and in benchmarks.
 To present the verified partial-fill-then-cancel recording offline (no build,
 exchange, network or GCP), follow the [exchange replay demo](docs/replay-demo.md).
 Replay traces follow the versioned [replay trace format](docs/replay-format.md).
-The [aggregated market-data contract](docs/market-data.md) provides schema 422,
-validated codecs, and snapshot/recovery semantics. Live market-data publishing,
-workloads, the autonomous controller, monitoring, VM provisioning, and cloud
-deployment remain planned work. See [architecture](docs/architecture.md),
-[protocol](docs/protocol.md), [measurement](docs/measurement.md), and the
-[ordered roadmap](docs/roadmap.md).
+The exchange also supports [live market data and snapshot recovery](docs/market-data.md),
+[seeded workloads](docs/workload.md), [paired experiments](docs/experiments.md),
+a [host-to-guest demo](docs/host-guest.md),
+and [Prometheus/Grafana monitoring](monitoring/README.md). See the
+[architecture guide](docs/architecture.md) for the order lifecycle, code map,
+deployment layouts, and optimizer workflow. The [roadmap](docs/roadmap.md)
+records the original implementation plan.
 No project license has been selected; that is a team decision.
 
 ## Prerequisites
@@ -168,3 +169,11 @@ record dependency/protocol decisions. Format handwritten changes with
 `bash scripts/format.sh --fix`. Keep matching logic transport-independent and
 use integer ticks/quantities. Do not check in credentials, build trees, generated
 code, or large measurement outputs. Select a license together before publishing.
+
+## Experimental research
+
+The local Release IPC workflow includes preflight, frozen campaign plans,
+checksummed trial evidence and deterministic CSV/SVG export. Start with
+[the research workflow](docs/research.md) and use
+[the measurement dictionary](docs/measurement.md#local-workload-metric-dictionary)
+to interpret its timings.
