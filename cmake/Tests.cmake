@@ -196,7 +196,7 @@ set_tests_properties(local_workload_overload PROPERTIES ENVIRONMENT "HFT_TEST_OV
 
 # Python experiment controller (#30-#32) and bottleneck diagnosis (#35).
 # Pure logic runs as unit tests; anything that starts processes is integration.
-foreach(suite IN ITEMS experiment experiment_search diagnosis)
+foreach(suite IN ITEMS experiment experiment_search diagnosis session_sample host_session)
   add_test(NAME python_${suite}
     COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_${suite}.py")
   set_tests_properties(python_${suite} PROPERTIES LABELS "unit;experiment" TIMEOUT 30

@@ -26,6 +26,19 @@
   main { display: grid; grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); gap: 16px; }
   table { border-collapse: collapse; width: 100%; font: 12px ui-monospace, monospace; }
   .scroll-x { overflow-x: auto; }
+  #timeline { max-height: 44vh; position: relative; }
+  #timeline thead { position: sticky; top: 0; background: Canvas; z-index: 1; }
+  main > section { min-width: 0; overflow-x: auto; }
+  #session-panel { padding: 12px 16px; border-bottom: 1px solid #8884; }
+  #session-panel select, #session-panel input { max-width: 100%; }
+  #session-panel details { overflow-x: auto; }
+  #session-result { margin-top: 6px; font-variant-numeric: tabular-nums; }
+  @media (max-width: 800px) {
+    main { grid-template-columns: minmax(0, 1fr); }
+    .controls input { max-width: 100%; }
+    #session-title { overflow-wrap: anywhere; }
+    #timeline { max-height: 32vh; }
+  }
   th, td { text-align: left; padding: 2px 6px; border-bottom: 1px solid #8882; white-space: nowrap; }
   tr.current td { background: #8883; }
   tr.marker td { color: var(--bad); }
@@ -82,16 +95,87 @@
   .load-error[hidden] { display: none; }
   #play { min-width: 6.5em; }
   kbd { font: 11px ui-monospace, monospace; border: 1px solid #8886; border-radius: 3px; padding: 0 3px; }
+  :root { color-scheme: dark; --ok: #6ae4cb; --warn: #f4c17b; --bad: #ff939c; --muted: #a2b4c7; }
+  html { scroll-padding-top: 88px; }
+  body { background: #0b1321; color: #edf5ff; }
+  header { position: sticky; top: 0; z-index: 4; background: #101c2d; padding: 14px 24px; }
+  h1 { font-size: 19px; letter-spacing: -.035em; }
+  nav { display: flex; flex-wrap: wrap; gap: 4px; margin-inline-start: auto; }
+  nav a { color: #c0d3e7; text-decoration: none; padding: 5px 10px; border-radius: 5px; }
+  nav a:hover, nav a:focus-visible { background: #22344b; color: #fff; }
+  :focus-visible { outline: 2px solid #70e9e0; outline-offset: 3px; }
+  main, .controls, #session-panel, .recording, .warnings { max-width: 1500px; margin-inline: auto; }
+  main { padding: 16px 24px; gap: 14px; }
+  main > section, #session-panel { background: #101c2d; border: 1px solid #283b52; border-radius: 10px; padding: 16px; }
+  #session-panel { margin: 16px auto 0; max-width: calc(1500px - 48px); }
+  #session-panel table { margin-block: 10px; }
+  .controls { padding-inline: 24px; }
+  .controls button, .controls select { background: #19293e; color: #edf5ff; border: 1px solid #435972; padding: 5px 9px; border-radius: 5px; }
+  #demo { background: #72e0d3; color: #10232b; border-color: #72e0d3; font-weight: 700; }
+  h2 { font-size: 18px; letter-spacing: -.025em; margin-block: 8px; }
+  #diagram { background: #0c1727; border-radius: 8px; }
+  #distribution meter { width: min(28vw, 180px); }
+  #quantile-profile { display: grid; gap: 6px; max-width: 580px; margin-block: 12px; }
+  .quantile { display: grid; grid-template-columns: 42px minmax(0, 1fr) 105px; align-items: center; gap: 8px; }
+  .quantile meter { width: 100%; accent-color: #72e0d3; }
+  .quantile output { text-align: right; font-variant-numeric: tabular-nums; }
+  #timeline th { color: #b9cce1; }
+  #diagram .kind-new { --kind: #68dff6; }
+  #diagram .kind-cancel { --kind: #c4a5ff; }
+  #diagram .kind-replace { --kind: #91a3ff; }
+  #diagram .kind-accepted { --kind: #6ae4cb; }
+  #diagram .kind-executed { --kind: #ffc686; }
+  @media (max-width: 800px) {
+    header { position: static; padding: 12px; }
+    nav { margin-inline-start: 0; }
+    main, .controls { padding-inline: 12px; }
+    #session-panel { margin-inline: 12px; }
+  }
 </style>
 </head>
 <body>
 <header>
-  <h1>Exchange replay</h1>
+  <h1>Exchange Workbench</h1>
   <span id="connection" class="badge muted">offline</span>
   <span id="mode" class="badge ok">live</span>
   <span id="writer" class="badge muted">writer: unknown</span>
   <span id="counts" class="muted"></span>
+  <nav aria-label="Workbench">
+    <a href="#flow">Flow</a>
+    <a href="#market">Market</a>
+    <a id="performance-nav" href="#performance" hidden>Performance</a>
+  </nav>
 </header>
+<section id="session-panel" hidden aria-labelledby="performance">
+  <h2 id="performance">Run performance</h2>
+  <strong id="session-title"></strong>
+  <div class="scroll-x">
+    <table><thead><tr><th>Role</th><th>CPU</th><th>Available MiB</th><th>Service RSS MiB</th><th>RX KiB/s</th>
+      <th>TX KiB/s</th><th>Commands/s</th><th>Events/s</th><th>Backpressure</th><th>Timeouts</th>
+    </tr></thead><tbody id="resources"></tbody></table>
+  </div>
+  <details><summary>Recent CPU usage · 1 second samples</summary>
+    <canvas id="usage" width="600" height="100" style="max-width:100%"></canvas>
+    <div>Host (blue) and guest (orange) · 0–100% · last 30 samples</div>
+  </details>
+  <details><summary>Aeron transport positions</summary>
+    <p>Sender and receiver positions are sampled independently. The byte difference is approximate.</p>
+    <table><thead><tr><th>Stream</th><th>Receiver</th><th>Sent bytes</th><th>Received bytes</th><th>Difference</th></tr></thead>
+    <tbody id="transport-positions"></tbody></table>
+  </details>
+  <div id="session-result"></div>
+  <details id="comparison">
+    <summary>Compare with saved run metadata</summary>
+    <label>Saved run <select id="saved-run"><option value="">Select a run</option></select></label>
+    <label>Trial metadata <input id="comparison-file" type="file" accept=".txt"></label>
+    <p id="comparison-result" role="status"></p>
+  </details>
+  <details><summary>Accepted-order distribution</summary>
+    <table><thead><tr><th>Bucket lower bound range (µs)</th><th>Samples</th><th>Distribution</th></tr></thead>
+    <tbody id="distribution"></tbody></table>
+  </details>
+  <div id="quantile-profile" role="group" aria-label="Accepted order RTT quantiles"></div>
+</section>
 <div id="recording" class="recording"></div>
 <div id="load-error" class="load-error" role="alert" hidden></div>
 <ul id="warnings" class="warnings" aria-live="polite"></ul>
@@ -108,7 +192,7 @@
 </div>
 <div class="controls">
   <label>Open replay file <input id="file" type="file" accept=".jsonl,.json,.txt"></label>
-  <button id="demo" type="button" title="viewer/recordings/partial_fill_then_cancel.jsonl">Load bundled demo</button>
+  <button id="demo" type="button" title="viewer/recordings/partial_fill_then_cancel.jsonl">Play example order</button>
   <button id="synthetic" type="button" title="tests/fixtures/replay/synthetic_partial_fill_then_cancel.jsonl">Load synthetic example</button>
   <button id="synthetic-hops" type="button" title="tests/fixtures/replay/synthetic_gateway_hops.jsonl">Load synthetic gateway hops</button>
   <button id="md-demo" type="button" title="viewer/recordings/md_gap_recovery.jsonl (captured, issue #71)">Load market-data recovery</button>
@@ -117,16 +201,17 @@
 </div>
 <main>
   <section>
-    <h2>Order flow</h2>
+    <h2 id="flow">Order flow</h2>
     <svg id="diagram" viewBox="0 0 640 200" role="img" aria-label="Messages between participants and the exchange"></svg>
     <div id="legend" class="legend"></div>
     <h2>Timeline</h2>
-    <div class="scroll-x"><table>
+    <div class="scroll-x" id="timeline"><table>
       <thead><tr><th>seq</th><th>route</th><th>msg</th><th>client</th><th>ids</th><th>side</th><th>price</th><th>qty</th><th>leaves</th><th>resting</th><th>recorded</th></tr></thead>
       <tbody id="rows"></tbody>
     </table></div>
   </section>
   <section>
+    <h2 id="market">Market state</h2>
     <div id="md-panel" hidden>
       <h2>Market data (#71)</h2>
       <div id="md-summary"></div>
@@ -581,7 +666,16 @@ function render() {
   renderInspector(s.position, selected);
   if (refocus) { const again = document.querySelector("#" + refocus[0] + " [data-index='" + refocus[1] + "']"); if (again) again.focus(); }
   const currentRow = rows.querySelector("tr.current");
-  if (currentRow) currentRow.scrollIntoView({ block: "nearest" });
+  // Follow the current event inside the timeline without moving the page.
+  if (currentRow) {
+    const timeline = $("timeline");
+    const top = currentRow.getBoundingClientRect().top - timeline.getBoundingClientRect().top;
+    const header = timeline.querySelector("thead").offsetHeight;
+    if (top < header) timeline.scrollTop += top - header;
+    else if (top + currentRow.offsetHeight > timeline.clientHeight) {
+      timeline.scrollTop += top + currentRow.offsetHeight - timeline.clientHeight;
+    }
+  }
 }
 function schedule() { if (!pending) { pending = true; requestAnimationFrame(render); } }
 
@@ -733,6 +827,171 @@ if (params.has("demo")) {
     }
   });
 } else if (location.protocol === "http:" || location.protocol === "https:") {
+  let currentSummary;
+  $("comparison-file").addEventListener("change", async (event) => {
+    const file = event.target.files[0];
+    const result = $("comparison-result");
+    if (!file) return;
+    if (file.size > 128 * 1024 || !currentSummary) {
+      result.textContent = "Select a metadata file under 128 KiB after the current run completes.";
+      return;
+    }
+    try {
+      const entries = (await file.text()).split(/\r?\n/).filter(line => line.includes("="));
+      const old = new Map(entries.map(line => {
+        const split = line.indexOf("=");
+        return [line.slice(0, split), line.slice(split + 1)];
+      }));
+      const key = "latency.ack.accepted.p99";
+      if (old.get("latency.unit") !== "ns" || old.get("result") !== "ok" ||
+          old.get("invariants") !== "ok" || old.get("planDigest") !== currentSummary.planDigest ||
+          !/^\d+$/.test(old.get(key)) || !/^\d+$/.test(currentSummary[key])) {
+        result.textContent = "Comparison requires valid accepted-order RTT from the same workload plan.";
+        return;
+      }
+      const previous = Number(old.get(key)) / 1000;
+      const current = Number(currentSummary[key]) / 1000;
+      result.textContent = "Accepted-order p99 · current " + current.toFixed(3) +
+        " µs · imported " + previous.toFixed(3) + " µs · difference " +
+        (current - previous).toFixed(3) + " µs";
+    } catch {
+      result.textContent = "Could not read trial metadata.";
+    }
+  });
+  let savedRuns = [];
+  let loadedRun;
+  $("saved-run").addEventListener("change", () => {
+    const run = savedRuns.find(candidate => candidate.run === $("saved-run").value);
+    const key = "latency.ack.accepted.p99";
+    if (!run || !currentSummary) return;
+    const previous = Number(run.summary[key] ?? NaN);
+    const current = Number(currentSummary[key] ?? NaN);
+    $("comparison-result").textContent =
+      run.summary.planDigest !== currentSummary.planDigest || !Number.isFinite(previous + current)
+        ? "These runs need a matching workload plan and accepted-order RTT."
+        : [
+          "Saved " + run.topology + " · " + run.summary["client.idle"] + "/" + run.summary["client.drainCap"] +
+            " · " + run.summary["latency.ack.accepted.count"] + " samples · p99 " + (previous / 1000).toFixed(3) + " µs",
+          "Current host-guest · " + currentSummary["client.idle"] + "/" + currentSummary["client.drainCap"] +
+            " · " + currentSummary["latency.ack.accepted.count"] + " samples · p99 " + (current / 1000).toFixed(3) + " µs",
+        ].join(" | ");
+  });
+  async function loadEvidence(run) {
+    if (loadedRun === run) return;
+    const [runs, histogram] = await Promise.all([
+      fetch("/runs").then(response => response.ok ? response.json() : []),
+      fetch("/distribution/" + encodeURIComponent(run)).then(response => response.ok ? response.json() : []),
+    ]);
+    savedRuns = runs.filter(item => item.run !== run);
+    const select = $("saved-run");
+    select.replaceChildren(element("option", {value: ""}, "Select a run"));
+    for (const item of savedRuns) {
+      select.append(element("option", {value: item.run}, item.run + " · " + item.topology));
+    }
+    const peak = Math.max(1, ...histogram.map(([, , count]) => count));
+    $("distribution").replaceChildren(...histogram.map(([lower, upper, count]) => {
+      const row = element("tr", {});
+      cell(row, lower / 1000 + "–<" + upper / 1000);
+      cell(row, count);
+      const plot = row.insertCell();
+      plot.append(element("meter", {min: 0, max: peak, value: count, "aria-label": count + " samples"}));
+      return row;
+    }));
+    if (!histogram.length) {
+      const row = element("tr", {});
+      cell(row, "Unavailable");
+      cell(row, "");
+      $("distribution").append(row);
+    }
+    loadedRun = run;
+  }
+  async function refreshSession() {
+    const panel = $("session-panel");
+    try {
+      const response = await fetch("/session", {cache: "no-store", signal: AbortSignal.timeout(2500)});
+      if (response.status === 404) return;
+      if (!response.ok) throw new Error("session unavailable");
+      const data = await response.json();
+      if (data.schema !== 1) return;
+      panel.hidden = false;
+      $("performance-nav").hidden = false;
+      $("session-title").textContent = [data.run, "Host → guest UDP", data.workload, data.state].filter(Boolean).join(" · ");
+      const rows = $("resources");
+      rows.replaceChildren();
+      const format = (n, divisor = 1) => Number.isFinite(n) ? (n / divisor).toFixed(1) : "—";
+      for (const role of ["host", "guest"]) {
+        const finished = data.state === "completed";
+        const s = (finished && data[role + "Active"]) || data[role] || {};
+        const stale = data.state === "running" && Date.now() - s.receivedMs > 3500;
+        const row = rows.insertRow();
+        const values = [role + (stale ? " (stale)" : finished ? " (last active)" : ""), Number.isFinite(s.cpuPct) ? format(s.cpuPct) + "%" : "—",
+          format(s.availableKiB, 1024), format(s.service?.VmRSS, 1024), format(s.rx_bytesPerSecond, 1024),
+          format(s.tx_bytesPerSecond, 1024), format(s.hft_commands_totalPerSecond),
+          format(s.hft_events_totalPerSecond), s.counters?.hft_backpressure_total ?? "—",
+          s.counters?.hft_timeouts_total ?? "—"];
+        for (const value of values) row.insertCell().textContent = value;
+      }
+      const plot = $("usage").getContext("2d");
+      plot.clearRect(0, 0, 600, 100);
+      for (const role of ["host", "guest"]) {
+        plot.fillStyle = role === "host" ? "#2980c2" : "#d67822";
+        (data[role + "History"] || []).forEach((sample, index) => {
+          if (Number.isFinite(sample.cpuPct)) {
+            plot.fillRect(20 * index + (role === "host" ? 0 : 9), 100 - sample.cpuPct, 8, sample.cpuPct);
+          }
+        });
+      }
+      const transport = $("transport-positions");
+      transport.replaceChildren();
+      const links = data.state === "running" ? (data.transport || []).filter(
+        link => Date.now() - link.sampledMs < 3500
+      ) : [];
+      for (const link of links) {
+        const row = transport.insertRow();
+        for (const value of [link.stream, link.endpoint, link.sent, link.received, link.backlogBytes ?? "—"]) {
+          row.insertCell().textContent = value;
+        }
+      }
+      if (!links.length) transport.insertRow().insertCell().textContent = "No matched live positions";
+      const m = data.summary;
+      currentSummary = m;
+      const result = $("session-result");
+      result.textContent = "Whole-run RTT available after a validated finish";
+      if (m) {
+        const count = Number(m["latency.ack.accepted.count"]);
+        const quantiles = ["50", "95", "99", "999"].map(q => ({
+          label: "p" + (q === "999" ? "99.9" : q),
+          value: Number(m["latency.ack.accepted.p" + q]),
+        }));
+        const profile = $("quantile-profile");
+        profile.replaceChildren();
+        const max = Math.max(1, ...quantiles.filter(q => Number.isFinite(q.value)).map(q => q.value));
+        for (const {label, value} of quantiles) {
+          const row = element("div", {class: "quantile"});
+          row.append(element("span", {}, label));
+          row.append(Number.isFinite(value)
+            ? element("meter", {min: 0, max, value, "aria-label": label + " latency"})
+            : element("span", {}));
+          row.append(element("output", {}, Number.isFinite(value) ? format(value, 1000) + " µs" : "Unavailable"));
+          profile.append(row);
+        }
+        result.textContent = "Accepted order RTT · " + count + " samples · " +
+          m.offeredRate + " offered / " + m.achievedAnswerRate +
+          " answers/s" + (count < 10000 ? " · Sparse p99.9 tail" : "");
+      }
+      if (data.state === "completed") void loadEvidence(data.run).catch(console.error);
+      if (data.stages) {
+        const stages = Object.entries(data.stages).map(([key, stat]) =>
+          key + " " + format(stat.p99Ns, 1000) + " (" + stat.count + ")");
+        if (stages.length) result.textContent += " · Guest p99 µs including warmup · " + stages.join(" · ");
+      }
+      if (["completed", "failed", "stopped"].includes(data.state)) return;
+    } catch {
+      if (!panel.hidden) $("session-title").textContent = "Session disconnected · retrying";
+    }
+    setTimeout(refreshSession, 1000);
+  }
+  refreshSession();
   const source = new EventSource("events"); // reconnects with Last-Event-ID
   session.attach(source);
   // Ignore anything from a stream the session has closed (offline playback).
