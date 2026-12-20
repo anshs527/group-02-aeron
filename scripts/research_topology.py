@@ -43,7 +43,8 @@ def compare(root, seeds):
             with TextIOWrapper(bundle.extractfile(member)) as raw:
                 validate_histograms(udp_data, parse_histograms(raw))
         sources = [local / "first-metadata.txt", local / "first-resources.jsonl",
-                   guest / "metadata.txt", guest / "status.log", archive,
+                   local / "first-exchange.log", local / "first-results/histograms.txt",
+                   guest / "metadata.txt", guest / "status.log", guest / "exchange.log", archive,
                    guest / "exchange-resources.jsonl", guest / "trader-resources.jsonl"]
         for path in sources:
             require(path.stat().st_size > 0, f"empty required evidence: {path.name}")

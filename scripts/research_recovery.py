@@ -85,9 +85,12 @@ def compare(control, treatment):
         spec = dict(line.split("=", 1) for line in manifest["spec"].splitlines())
         ref_spec = dict(line.split("=", 1) for line in reference["spec"].splitlines())
         demand = {"name", "profile", "rate", "burstRate", "burstPeriodMs", "burstLengthMs", "maxCommands"}
-        require({k: v for k, v in spec.items() if k not in demand} ==
+        require(ref_spec["profile"] == "steady" and spec["profile"] == "burst"
+                and {k: v for k, v in spec.items() if k not in demand} ==
                 {k: v for k, v in ref_spec.items() if k not in demand}
                 and manifest["settings"] == reference["settings"]
+                and manifest["affinity"] == reference["affinity"]
+                and manifest.get("transport", "ipc") == reference.get("transport", "ipc")
                 and manifest["rate"] == reference["rate"], "incompatible control conditions")
         warmup = int(spec["warmupMs"]) * 10**6
         end_of_measurement = warmup + int(spec["measureMs"]) * 10**6
