@@ -101,3 +101,40 @@ destroy.tfplan and apply the approved destroy plan. Verify terraform state list
 is empty and compare project inventory for instances, disks, addresses, routers,
 NAT, firewalls, subnets and networks against the pre-run inventory. Investigate
 any surviving experiment-prefixed resources before retiring local state.
+
+## Cloud validation checkpoint
+
+Before running any project command, record written approval for the project
+ID, allowed resources and zones, spending ceiling, maximum run duration, and
+the scope of teardown. The current topology proposes the 11 additions above
+in `us-central1` with both guests in `us-central1-a`. The dated cost model above
+is for planning. Capture current rates and quota for the authorized project.
+
+After the UDP fixture and fault scenarios pass, configure and build the
+Release preset on both guests from the same staged snapshot. Preserve both
+build logs and the snapshot digest. Run paired examples from the repository
+root, alternating order by seed, with the same staging, firewall, and guest
+settings.
+
+```bash
+HFT_GCP=1 bash infra/vagrant/acceptance.sh workload 22 yield 64
+HFT_GCP=1 bash infra/vagrant/acceptance.sh workload 22 spin 32
+HFT_GCP=1 bash infra/vagrant/acceptance.sh workload 23 spin 32
+HFT_GCP=1 bash infra/vagrant/acceptance.sh workload 23 yield 64
+HFT_GCP=1 bash infra/vagrant/acceptance.sh workload 24 yield 64
+HFT_GCP=1 bash infra/vagrant/acceptance.sh workload 24 spin 32
+```
+
+The local search retained `yield/64`. Here `spin/32` is the same manual
+comparison used in the local experiment. Check each pair's plan digest and
+apply the response and service latency gates from the local runner to the
+archived metadata. The host launcher records resolved workload metadata,
+histograms, exchange/trader/driver logs, VM inventory, and source identity.
+Keep each trial's archive before teardown. Report client RTT measured on
+the trader's monotonic clock. Guest UTC, NTP status, and chrony tracking
+when available provide clock context. If offset uncertainty is unavailable,
+record that limitation and leave one-way latency unreported.
+
+Record apply and destroy timestamps, actual resource lifetimes, billing
+evidence when available, and the final state and inventory checks. Use the
+reviewed destroy plan only for resources created for this run.

@@ -6,6 +6,7 @@
 #include "hft/workload.hpp"
 #include "hft_build/build_info.hpp"
 
+#include <algorithm>
 #include <array>
 #include <cstdlib>
 #include <filesystem>
@@ -20,6 +21,60 @@
 
 namespace {
 using hft::workload::Runner;
+
+class Timeline {
+  public:
+    explicit Timeline(const hft::workload::Spec& spec) {
+        const auto duration = spec.warmup_ms + spec.measure_ms + spec.drain_ms;
+        if (duration > 60'000)
+            throw std::invalid_argument("timeline duration must not exceed 60 seconds");
+        samples_.reserve(static_cast<std::size_t>(duration + 2));
+    }
+
+    void sample(const Runner& runner, Runner::TimePoint started, Runner::TimePoint now) {
+        const auto ns = static_cast<std::uint64_t>(
+            std::chrono::duration_cast<std::chrono::nanoseconds>(now - started).count());
+        if (ns < next_ns_ || samples_.size() == samples_.capacity())
+            return;
+        next_ns_ = ns + 1'000'000;
+        const auto& commands = runner.plan().commands;
+        const auto due = std::upper_bound(
+            commands.begin(), commands.end(), ns,
+            [](auto time, const auto& command) { return time < command.scheduled; });
+        const auto counts = runner.total();
+        samples_.push_back({ns, static_cast<std::uint64_t>(due - commands.begin()), counts.sent,
+                            counts.responses, counts.outstanding, counts.send_failed, counts.unsent,
+                            counts.timed_out, counts.late_responses});
+    }
+
+    void write(const std::string& directory, Runner::TimePoint started) const {
+        std::ofstream out(directory + "/timeline.csv");
+        out << "elapsedNs,offered,sent,responses,outstanding,sendFailed,unsent,timedOut,"
+               "lateResponses\n";
+        for (const auto& s : samples_)
+            out << s.elapsed << ',' << s.offered << ',' << s.sent << ',' << s.responses << ','
+                << s.outstanding << ',' << s.failed << ',' << s.unsent << ',' << s.timed_out << ','
+                << s.late << '\n';
+        out.close();
+        if (!out)
+            throw std::runtime_error("could not write workload timeline");
+        std::ofstream origin(directory + "/timeline-origin-ns.txt");
+        origin << std::chrono::duration_cast<std::chrono::nanoseconds>(started.time_since_epoch())
+                      .count()
+               << '\n';
+        origin.close();
+        if (!origin)
+            throw std::runtime_error("could not write workload timeline origin");
+    }
+
+  private:
+    struct Sample {
+        std::uint64_t elapsed, offered, sent, responses, outstanding, failed, unsent, timed_out,
+            late;
+    };
+    std::vector<Sample> samples_;
+    std::uint64_t next_ns_{};
+};
 
 std::string host_name() {
     std::array<char, 256> name{};
@@ -176,6 +231,13 @@ int main(int argc, char** argv) {
         if (spec.symbol_id != 1)
             throw std::invalid_argument("demo supports symbol 1");
         Runner runner(spec, hft::workload::generate(spec));
+        std::optional<Timeline> timeline;
+        if (const auto* mode = std::getenv("HFT_RESEARCH_TIMELINE");
+            mode && std::string_view(mode) == "1") {
+            if (config.results_dir.empty())
+                throw std::invalid_argument("timeline requires --results-dir");
+            timeline.emplace(spec);
+        }
         std::signal(SIGINT, hft::local::stop);
         std::signal(SIGTERM, hft::local::stop);
         hft::TradingEndpoint a(config.a, hft::TradingRole::client, hft::ConnectionMode::deferred);
@@ -189,11 +251,16 @@ int main(int argc, char** argv) {
         const auto started_at = std::chrono::duration_cast<std::chrono::nanoseconds>(
                                     std::chrono::system_clock::now().time_since_epoch())
                                     .count();
-        runner.start(hft::Clock::now());
+        const auto started = hft::Clock::now();
+        runner.start(started);
+        if (timeline)
+            timeline->sample(runner, started, started);
         // Warm-up and measurement, then the bounded drain.
         while (!hft::local::stopping && !runner.failed() && !runner.settled(hft::Clock::now())) {
             if (!step(runner, routes, first, config.drain_cap) && config.yield_when_idle)
                 std::this_thread::yield();
+            if (timeline)
+                timeline->sample(runner, started, hft::Clock::now());
         }
         // Cleanup: cancel every order that may still rest, so the book ends empty.
         if (!hft::local::stopping && !runner.failed()) {
@@ -240,6 +307,8 @@ int main(int argc, char** argv) {
                 std::filesystem::create_directories(config.results_dir);
                 write_text(config.results_dir + "/metadata.txt", text);
                 hft::workload::write_histograms(runner, config.results_dir);
+                if (timeline)
+                    timeline->write(config.results_dir, started);
             }
         }
         if (!failure.empty())
