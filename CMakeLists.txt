@@ -13,6 +13,7 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 set(CMAKE_RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
 option(HFT_SANITIZERS "ASan/UBSan on handwritten targets (not the driver)" OFF)
+option(HFT_REQUIRE_REPLAY_TESTS "Fail configure if Node.js or Chrome is missing, so replay tests cannot silently drop out (CI)" OFF)
 include(CTest)
 include(cmake/Dependencies.cmake)
 

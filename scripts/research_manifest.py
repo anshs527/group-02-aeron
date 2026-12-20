@@ -44,8 +44,9 @@ def relative_file(root, name):
 def artifacts(root):
     files = {}
     for path in sorted(root.rglob("*")):
+        name = path.relative_to(root).as_posix()
+        require(not path.is_symlink(), f"symlinked artifact: {name}")
         if path.is_file():
-            name = path.relative_to(root).as_posix()
             if name != MANIFEST:
                 files[name] = digest(relative_file(root, name))
     return files

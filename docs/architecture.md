@@ -70,8 +70,8 @@ publication of its reconstructed book. Snapshot state and recovery checks cover
 the market-data view. The matching book lives separately in the exchange.
 
 The opt-in event tap records trading observations for replay. The relay and
-browser viewer support live observation and recorded traces. The distributed session launcher adds saved-run evidence browsing and live
-Aeron position views. Keep the tap and relay outside baseline latency
+browser viewer support live observation and recorded traces. The distributed
+session launcher adds saved-run evidence browsing and live Aeron position views. Keep the tap and relay outside baseline latency
 measurements unless the experiment explicitly measures observation overhead.
 
 [Market-data protocol and recovery](market-data.md) · [Live replay](live-replay.md) ·
