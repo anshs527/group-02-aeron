@@ -1,5 +1,5 @@
 {
-  "description": "Conformance cases for the replay trace contract (docs/replay-format.md). Each case edits a base fixture (\"base\", default the top-level base) with ops, applied in order to its lines (1-based, after earlier ops), then expects {ok: true} or the first error's code and line. tests/replay_contract_test.py and tests/replay_contract_test.js run every case.",
+  "description": "Conformance cases for the replay trace contract (docs/architecture/replay-format.md). Each case edits a base fixture (\"base\", default the top-level base) with ops, applied in order to its lines (1-based, after earlier ops), then expects {ok: true} or the first error's code and line. tests/replay_contract_test.py and tests/replay_contract_test.js run every case.",
   "base": "synthetic_partial_fill_then_cancel.jsonl",
   "cases": [
     {"name": "the synthetic fixture is valid", "ops": [], "expect": {"ok": true}},

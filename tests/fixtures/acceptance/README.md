@@ -109,7 +109,7 @@ names it.
 ## Open questions
 
 Each item below is pending. The fixture uses the stated current value, and the
-listed decision will settle it. Protocol blockers are in `docs/protocol.md`
+listed decision will settle it. Protocol blockers are in `docs/architecture/protocol.md`
 section 12 and questions in section 11. Matching questions are settled by the
 Matching Rules Specification (issue #5), which does not exist yet, jointly with
 the protocol owner. The fixture's `requires:` lines cover B-1, B-2, B-4, Q-6,

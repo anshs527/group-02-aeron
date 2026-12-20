@@ -4,8 +4,8 @@ import tempfile
 from unittest.mock import patch
 import unittest
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
-from research_resources import host_environment, host_interval, interval, loopback_counters, process, scheduler_migrations
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from research.resources import host_environment, host_interval, interval, loopback_counters, process, scheduler_migrations
 
 
 class ResourceTest(unittest.TestCase):

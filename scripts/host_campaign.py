@@ -7,7 +7,9 @@ import subprocess
 import tempfile
 import time
 
-import experiment
+import sys
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from optimizer import experiment
 
 
 def main():
@@ -15,7 +17,7 @@ def main():
     build = root / "build/release"
     output = Path(tempfile.mkdtemp(prefix="campaign-", dir=build))
     print(output, flush=True)
-    base = (root / "scripts/baseline.spec").read_text()
+    base = (root / "configs/baseline.spec").read_text()
     revision = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=root, text=True).strip()
     failures = 0
     with (output / "results.jsonl").open("x") as report:

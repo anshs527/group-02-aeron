@@ -214,7 +214,7 @@ set_tests_properties(python_experiment_recovery PROPERTIES LABELS "integration;e
 # Three short real trials (control, spin reference, healthy case); checks the
 # record format and cited evidence only. Never submits a proposal.
 add_test(NAME diagnosis_smoke
-  COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/scripts/diagnosis.py" smoke
+  COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/optimizer/diagnosis.py" smoke
     --build "${CMAKE_BINARY_DIR}")
 set_tests_properties(diagnosis_smoke PROPERTIES LABELS "integration;experiment" TIMEOUT 120
   ENVIRONMENT "PYTHONDONTWRITEBYTECODE=1")

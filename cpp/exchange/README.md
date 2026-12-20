@@ -2,11 +2,11 @@
 
 The exchange contains the single-symbol order book and gateway validation.
 Issue #16 connects them in the `local_exchange` process over separate client IPC
-routes. See [local trading](../../docs/local-trading.md) for the launch command,
+routes. See [local trading](../../docs/operations/local-trading.md) for the launch command,
 routing, deadlines, and failure behavior. With `--md-session-state`,
 `local_exchange` also publishes market data (`src/market_data_publisher.cpp`,
 `src/feed_session.cpp`); the wire contract is in
-[market data](../../docs/market-data.md). A live recovery service is future work.
+[market data](../../docs/architecture/market-data.md). A live recovery service is future work.
 
 ## Order book (issue #9)
 
@@ -85,10 +85,10 @@ are allocated before any state changes and rolled back if allocation fails.
 
 ### Matching rules specification
 
-The book implements [docs/matching-rules.md](../../docs/matching-rules.md),
+The book implements [docs/architecture/matching-rules.md](../../docs/architecture/matching-rules.md),
 which defines priority, execution price, events, ID handling and worked
 examples. That specification is still pending joint review. It answers the
-open questions of docs/protocol.md section 11 that the book depends on:
+open questions of docs/architecture/protocol.md section 11 that the book depends on:
 
 | Question | Behavior | Rule |
 | --- | --- | --- |

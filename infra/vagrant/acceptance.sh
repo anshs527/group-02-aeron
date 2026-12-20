@@ -115,11 +115,11 @@ case "$scenario" in
     [[ $exchange_status == 0 && $trader_status == 0 && $stop_status == 0 ]]
     remote trader "tar -C /tmp/$run -cf - workload.spec results" >"$host_logs/workload.tar" 2>"$host_logs/archive.log"
     tar -xOf "$host_logs/workload.tar" results/metadata.txt >"$host_logs/metadata.txt"
-    PYTHONPATH=../../scripts python3 - "$host_logs/metadata.txt" "$host_logs/exchange.log" "$host_logs/workload.tar" "$idle" "$drain" <<'PYTHON'
+    PYTHONPATH=../.. python3 - "$host_logs/metadata.txt" "$host_logs/exchange.log" "$host_logs/workload.tar" "$idle" "$drain" <<'PYTHON'
 from pathlib import Path
 import sys
 import tarfile
-from experiment import read_metadata, validate
+from optimizer.experiment import read_metadata, validate
 
 metadata, exchange, archive, idle, drain = sys.argv[1:]
 data = validate(read_metadata(Path(metadata)), (idle, int(drain)))

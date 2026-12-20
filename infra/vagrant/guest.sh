@@ -128,7 +128,7 @@ case "$role:$scenario" in
     seed=$4 idle=$5 drain=$6
     [[ $seed =~ ^(22|23|24|25|26|27)$ && $idle =~ ^(yield|spin)$ ]]
     [[ $drain =~ ^([1-9]|[1-5][0-9]|6[0-4])$ ]]
-    sed "s/^seed=22$/seed=$seed/" scripts/baseline.spec >"$state/workload.spec"
+    sed "s/^seed=22$/seed=$seed/" configs/baseline.spec >"$state/workload.spec"
     if [[ $host_guest == 1 ]]; then
       revision=$(git rev-parse HEAD)
     else

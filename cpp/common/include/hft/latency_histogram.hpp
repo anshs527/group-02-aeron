@@ -10,7 +10,7 @@
 
 struct hdr_histogram;
 
-// Latency distribution over HdrHistogram_c (issue #23, docs/workload.md section 8).
+// Latency distribution over HdrHistogram_c (issue #23, docs/experiments/workload.md section 8).
 // Values are integer nanoseconds. The histogram is allocated once, in the
 // constructor; record() never allocates, locks, logs or makes a system call.
 // A value above the configured highest value is counted as overflow, never
@@ -79,7 +79,7 @@ class LatencyHistogram {
     bool equivalent(std::uint64_t a, std::uint64_t b) const;
     std::uint64_t equivalent_range(std::uint64_t ns) const;
 
-    // Lossless text dump (docs/workload.md section 8.3): a header line, one
+    // Lossless text dump (docs/experiments/workload.md section 8.3): a header line, one
     // "<lowestEquivalentNs> <count>" line per non-empty bucket, then "end".
     void write_raw(std::ostream& out, std::string_view name) const;
     // Reads one block written by write_raw; returns its histogram. Throws

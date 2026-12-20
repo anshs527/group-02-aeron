@@ -1,8 +1,8 @@
 // @ts-check
-// Market-data recovery view (issue #71, docs/replay-demo.md "Market-data recovery").
+// Market-data recovery view (issue #71, docs/operations/replay-demo.md "Market-data recovery").
 //
 // marketDataAt(model, index) says, from the trace's captured evidence alone
-// (docs/replay-format.md section 11), what each subscriber's book was at a
+// (docs/architecture/replay-format.md section 11), what each subscriber's book was at a
 // playback position and how it relates to what the exchange had published:
 // - status: "recovering" (no book yet), "stale" (an older book, kept after a
 //   gap or failure), "recovered" (synchronized again after being stale, at

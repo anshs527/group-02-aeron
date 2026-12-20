@@ -1,4 +1,4 @@
-"""End-to-end browser check of the bundled replay (issue #70, docs/replay-demo.md).
+"""End-to-end browser check of the bundled replay (issue #70, docs/operations/replay-demo.md).
 
 Opens viewer/index.html?demo=partial_fill_then_cancel&at=N from disk in headless
 Chrome or Chromium for every position N, and checks that the rendered diagram,

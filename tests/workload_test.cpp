@@ -149,7 +149,7 @@ TEST(WorkloadPlan, SameSeedSamePlanDifferentSeedDifferentPlan) {
     EXPECT_NE(hft::workload::generate(other).digest, first.digest);
     EXPECT_EQ(times(hft::workload::generate(other)), times(first)); // schedule ignores the seed
     // Golden digests pin the generator across compilers and architectures. A
-    // deliberate generator change must update them and docs/workload.md.
+    // deliberate generator change must update them and docs/experiments/workload.md.
     EXPECT_EQ(first.digest, 9230920975045109064ULL) << first.digest;
 }
 

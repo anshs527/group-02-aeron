@@ -1,4 +1,4 @@
-// Order flow through the exchange (issue #67, docs/replay-demo.md "Order flow").
+// Order flow through the exchange (issue #67, docs/operations/replay-demo.md "Order flow").
 // Node.js built-ins only:  node tests/replay_flow_test.js
 "use strict";
 const assert = require("node:assert/strict");

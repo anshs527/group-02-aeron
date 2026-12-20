@@ -13,7 +13,7 @@
 #include <unordered_map>
 #include <vector>
 
-// Deterministic open-loop workload (issue #22, docs/workload.md). The generator
+// Deterministic open-loop workload (issue #22, docs/experiments/workload.md). The generator
 // turns a seed and a spec into a fixed command plan with scheduled send offsets.
 // The runner sends on that schedule whatever the responses do, and accounts for
 // every planned command. Neither part touches a transport or reads a clock.
@@ -80,7 +80,7 @@ struct Counters {
     std::uint64_t last_answer_ns = 0; // latest on-time answer; not in metadata counters
 };
 
-// Measurement-phase latency distributions (issue #23, docs/workload.md section 8).
+// Measurement-phase latency distributions (issue #23, docs/experiments/workload.md section 8).
 // Nanoseconds on the trader's steady clock. A sample is recorded only for a
 // command answered on time (OrderAccepted, OrderCancelled or OrderRejected within
 // responseTimeoutMs); timeouts, late answers, failed and unsent sends never are.
@@ -100,7 +100,7 @@ struct Latencies {
     LatencyHistogram all_service() const;
 };
 // Lower bounds on how long the missing measurement answers were watched for, per
-// latency clock (docs/workload.md section 8.2). A timed-out command was watched
+// latency clock (docs/experiments/workload.md section 8.2). A timed-out command was watched
 // until the earlier of its response deadline (published + responseTimeoutMs) and
 // drain end, so its answer, if any, took at least that long minus its send time
 // (service) or its scheduled time (response). Each starts at responseTimeoutMs,
@@ -158,7 +158,7 @@ class Runner {
     const std::array<std::uint64_t, reject_reason_slots>& reject_reasons(Phase phase) const {
         return reject_reasons_[static_cast<std::size_t>(phase)];
     }
-    // Empty when every invariant of docs/workload.md section 4 holds.
+    // Empty when every invariant of docs/experiments/workload.md section 4 holds.
     std::string check_invariants() const;
     std::uint64_t events() const { return events_; }
     std::uint64_t response_digest() const { return response_digest_; }
@@ -231,7 +231,7 @@ class Runner {
     std::string diagnostic_;
 };
 
-// Key=value metadata for one run (docs/workload.md sections 5 and 8.4). `extra`
+// Key=value metadata for one run (docs/experiments/workload.md sections 5 and 8.4). `extra`
 // lines such as the commit, host and start time are appended unchanged.
 std::string metadata(const Runner& runner, const std::vector<std::string>& extra);
 // Writes histograms.txt (lossless raw dump) and one <name>.hgrm percentile

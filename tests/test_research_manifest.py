@@ -3,8 +3,8 @@ import sys
 import tempfile
 import unittest
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
-from research_manifest import atomic_json, begin, finish, load, relative_file
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from research.manifest import atomic_json, begin, finish, load, relative_file
 
 
 class ManifestTest(unittest.TestCase):

@@ -1,4 +1,4 @@
-// Event timeline and inspector (issue #69, docs/replay-demo.md "Timeline and inspector").
+// Event timeline and inspector (issue #69, docs/operations/replay-demo.md "Timeline and inspector").
 // Node.js built-ins only:  node tests/replay_inspect_test.js
 "use strict";
 const assert = require("node:assert/strict");

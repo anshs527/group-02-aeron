@@ -4,9 +4,9 @@ import tempfile
 import unittest
 
 import sys
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from research_preflight import cpu_quota, memory_headroom, probe, read, storage_directory
+from research.preflight import cpu_quota, memory_headroom, probe, read, storage_directory
 
 
 class PreflightTest(unittest.TestCase):

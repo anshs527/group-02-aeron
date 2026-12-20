@@ -10,7 +10,7 @@
 #include <vector>
 
 namespace hft::md {
-// Explicit finite limits (docs/market-data.md, failure and resource policy).
+// Explicit finite limits (docs/architecture/market-data.md, failure and resource policy).
 // Storage for all of them is reserved at construction.
 struct ConsumerLimits {
     std::size_t levels = 4096;                        // aggregate levels in a book or snapshot

@@ -1,4 +1,4 @@
-# Steady open-loop workload (issue #22, docs/workload.md). Two clients, 500
+# Steady open-loop workload (issue #22, docs/experiments/workload.md). Two clients, 500
 # commands per second: 200 ms warm-up (100 commands), 1 s measurement (500).
 # Prices are integer ticks and quantities integer units, so orders cross and fill.
 name=steady

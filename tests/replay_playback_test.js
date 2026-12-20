@@ -1,4 +1,4 @@
-// Playback controls and file loading (issue #66, docs/replay-demo.md "Playback").
+// Playback controls and file loading (issue #66, docs/operations/replay-demo.md "Playback").
 // Node.js built-ins only:  node tests/replay_playback_test.js
 "use strict";
 const assert = require("node:assert/strict");

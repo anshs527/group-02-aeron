@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Local live replay relay (issue #72, docs/live-replay.md). Python stdlib only.
+"""Local live replay relay (issue #72, docs/operations/live-replay.md). Python stdlib only.
 
 Reads replay JSON lines on stdin, normally from
     event_tap_reader --tap /dev/shm/... --follow | python3 -I scripts/replay_live.py

@@ -1,0 +1,116 @@
+# Building and troubleshooting
+
+Run commands from the repository root. See [platform setup](dependencies.md) first.
+
+## Clean-checkout build and tests
+
+Starting in a fresh `hft-infra-optimizer` checkout, with prerequisites available:
+
+```bash
+cmake --preset debug
+cmake --build --preset debug
+ctest --preset debug -L unit
+ctest --preset debug -L integration
+bash scripts/ipc_smoke.sh build/debug
+bash scripts/format.sh --check
+```
+
+`ctest --preset debug` runs both labels. The `unit` label includes the order
+book tests, which also run alone with `ctest --preset debug -L matching`; see
+`cpp/exchange/README.md`. Codecs are generated from
+`schemas/trading.xml` into `build/debug/generated/hft_sbe/` automatically.
+To explicitly request generation: `cmake --build build/debug --target sbe_codecs`.
+Editing the schema triggers regeneration; never copy or hand-edit generated files.
+
+Other configurations:
+
+```bash
+cmake --preset release
+cmake --build --preset release
+ctest --preset release
+cmake --preset asan
+cmake --build --preset asan
+ctest --preset asan
+```
+
+ASan/UBSan instrument our code and generated codec accesses in our translation
+units. The upstream C client and native driver are not instrumented by this
+preset. All builds use warnings as errors on handwritten targets only.
+
+A successful happy-path smoke run prints the following shape (numbers vary):
+
+```text
+FUNCTIONAL VALIDATION ONLY; closed-loop RTT, not a performance benchmark
+PING OK count=1000 warmup=100 min_ns=<observed> mean_ns=<observed> max_ns=<observed>
+PONG OK count=1100
+IPC happy PASS (functional validation only)
+IPC logs: .../build/debug/logs/ipc-happy.<unique>
+```
+
+Those placeholders are not measured results. No latency thresholds or percentile
+claims are made. The harness uses a fresh `/tmp/hft-ipc.*` directory, launches
+`bin/aeronmd_s` (the **native C Media Driver**), and stops only its own children.
+It retains logs in the build directory and deletes only its own temporary runtime.
+Tests also require clear failures for no driver, no peer, a connected peer that
+never replies, truncated responses, wrong correlation IDs, and wrong message
+templates. They do not simulate Aeron.
+
+## Manual native driver and tools
+
+For an interactive run, create one new directory and share the exact same path
+across all three terminals. Do not reuse another process's Aeron directory.
+
+Terminal 1, from the repository root:
+
+```bash
+mkdir -p .runtime
+run_root=$(mktemp -d "$PWD/.runtime/manual.XXXXXXXX")
+printf 'Use this --aeron-dir in both clients: %s/aeron\n' "$run_root"
+env AERON_DIR="$run_root/aeron" AERON_THREADING_MODE=SHARED AERON_DIR_DELETE_ON_START=false AERON_DIR_DELETE_ON_SHUTDOWN=false AERON_IPC_TERM_BUFFER_LENGTH=65536 build/debug/bin/aeronmd_s
+```
+
+Terminal 2 (replace the absolute path with the printed value):
+
+```bash
+build/debug/bin/aeron_pong --aeron-dir /absolute/printed/path/aeron --messages 1000 --warmup 100 --startup-timeout-ms 60000
+```
+
+Terminal 3, within 60 seconds, with the same path and counts:
+
+```bash
+build/debug/bin/aeron_ping --aeron-dir /absolute/printed/path/aeron --messages 1000 --warmup 100 --startup-timeout-ms 60000
+```
+
+Pong and ping exit after the configured counts. Stop the foreground driver with
+Ctrl-C, then remove only the newly created `run_root` if desired. Stream defaults
+are request **1001** and response **1002**; override `--request-stream` and
+`--response-stream` on both peers. One ping/pong pair per isolated directory is
+supported. `--response-timeout-ms` defaults to 2000 and includes offer retries
+and response reception. `--help` lists arguments. `configs/ipc.env.example`
+documents the harness's driver environment.
+
+## Troubleshooting
+
+- Missing Ninja/Java/formatter: follow the [dependency guide](../../docs/development/dependencies.md#platform-setup).
+  `JAVA_HOME` may be set to a Java 17+ installation; confirm `java -version`.
+- CMake too old: use `scripts/local_cmake.sh` or an existing CMake >=3.30.
+- Fetch failures: check DNS/TLS/proxy access to GitHub and Maven Central. Do not
+  replace dependencies with unpinned branches. Use documented offline paths.
+- Startup timeout: verify the native driver is alive, all directory paths agree,
+  stream IDs are distinct and paired, and both clients run before the deadline.
+  Read driver/ping/pong logs. The harness isolates each run so stale files from
+  another driver are not removed.
+- Response timeout: check peer count/warm-up agreement, driver errors, disk space,
+  process scheduling, and backpressure. A timeout fails the run; it is not a
+  latency sample. Increase timeouts only for functional diagnosis.
+- Permission/shared-memory errors: choose a directory writable by all intended
+  processes under the same user. The harness uses `/tmp` rather than depending
+  on container `/dev/shm` capacity. Never use a broadly shared default directory.
+- `aeron_socket` / `Operation not permitted` during driver initialization: even
+  IPC-only runs probe UDP socket buffer sizes. Run the tests in an environment
+  that permits socket creation (or request sandbox approval); changing the Aeron
+  directory or installing packages does not resolve a sandbox socket denial.
+- Wrong template/correlation/length: this is a protocol failure, not a successful
+  sample. Use a dedicated pair and investigate the sender.
+- Slow or noisy RTT: expected with yielding, shared driver threads, instrumentation,
+  debug/sanitizer builds, or CI. See the measurement guide before benchmarking.

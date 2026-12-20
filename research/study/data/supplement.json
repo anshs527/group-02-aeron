@@ -1,0 +1,1250 @@
+{
+  "guest": {
+    "scope": "same physical host; native IPC versus host-to-guest UDP",
+    "hostGuestClockUse": "client RTT only; no cross-machine subtraction",
+    "trials": [
+      {
+        "seed": 22,
+        "workloadDigest": "11893908529054976641",
+        "ipc": {
+          "latency.response.all.p99": 13063,
+          "latency.service.all.p99": 6679,
+          "achievedAnswerRate": 500
+        },
+        "hostGuestUdp": {
+          "latency.response.all.p99": 2537471,
+          "latency.service.all.p99": 2537471,
+          "achievedAnswerRate": 500
+        }
+      },
+      {
+        "seed": 23,
+        "workloadDigest": "916677860079088748",
+        "ipc": {
+          "latency.response.all.p99": 13519,
+          "latency.service.all.p99": 7763,
+          "achievedAnswerRate": 500
+        },
+        "hostGuestUdp": {
+          "latency.response.all.p99": 2523135,
+          "latency.service.all.p99": 2523135,
+          "achievedAnswerRate": 500
+        }
+      },
+      {
+        "seed": 24,
+        "workloadDigest": "17256025467146465069",
+        "ipc": {
+          "latency.response.all.p99": 13231,
+          "latency.service.all.p99": 7859,
+          "achievedAnswerRate": 500
+        },
+        "hostGuestUdp": {
+          "latency.response.all.p99": 2476031,
+          "latency.service.all.p99": 2476031,
+          "achievedAnswerRate": 500
+        }
+      },
+      {
+        "seed": 25,
+        "workloadDigest": "2052118116901253766",
+        "ipc": {
+          "latency.response.all.p99": 14679,
+          "latency.service.all.p99": 8887,
+          "achievedAnswerRate": 500
+        },
+        "hostGuestUdp": {
+          "latency.response.all.p99": 2519039,
+          "latency.service.all.p99": 2519039,
+          "achievedAnswerRate": 500
+        }
+      },
+      {
+        "seed": 26,
+        "workloadDigest": "11975110322884040871",
+        "ipc": {
+          "latency.response.all.p99": 14511,
+          "latency.service.all.p99": 7603,
+          "achievedAnswerRate": 500
+        },
+        "hostGuestUdp": {
+          "latency.response.all.p99": 2572287,
+          "latency.service.all.p99": 2570239,
+          "achievedAnswerRate": 500
+        }
+      }
+    ],
+    "medianScheduledP99Ns": {
+      "ipc": 13519,
+      "hostGuestUdp": 2523135
+    }
+  },
+  "pauses": [
+    {
+      "evidence": {
+        "evidence": "legacy-no-manifest",
+        "scope": "uncontrolled-release",
+        "measurementResponses": 3217,
+        "scheduledResponseP99Ns": "1121976319",
+        "failures": {
+          "unsent": 0,
+          "sendFailed": 58,
+          "timedOut": 725
+        }
+      },
+      "clock": "same Linux host monotonic clock",
+      "sourceSha256": {
+        "timeline-origin-ns.txt": "87aa49773b1d5b886b0f975e3f3c2f1bd20aeb654c08c89e577b159a127218d9",
+        "timeline.csv": "f856d018aeb1473f8649529991cdcb4ae04358b9bed13371b940b4a5e876342a",
+        "first-pause.log": "58e682d375e2487b6b97dae091d5f8bfeff5cf9045bd53c7803332fdd328d7d9"
+      },
+      "signalBounds": [
+        {
+          "signal": "STOP",
+          "beforeNs": 310504222007626,
+          "afterNs": 310504222025404
+        },
+        {
+          "signal": "CONT",
+          "beforeNs": 310505748912512,
+          "afterNs": 310505748922123
+        }
+      ],
+      "thresholdSampledUnresolved": 1,
+      "detectionAfterStopNs": 615242,
+      "peakSampledUnresolved": 2244,
+      "status": "sampled-recovery",
+      "recoveryNs": 5209953
+    },
+    {
+      "evidence": {
+        "evidence": "legacy-no-manifest",
+        "scope": "uncontrolled-release",
+        "measurementResponses": 3214,
+        "scheduledResponseP99Ns": "1120927743",
+        "failures": {
+          "unsent": 0,
+          "sendFailed": 58,
+          "timedOut": 728
+        }
+      },
+      "clock": "same Linux host monotonic clock",
+      "sourceSha256": {
+        "timeline-origin-ns.txt": "4a771b29c822c9880581127ecf9f061582b919566d93b5b3831c3aff83952f87",
+        "timeline.csv": "07440376e355644a5b1904373d036fed147ad0b7a6f4147d9b094b75d33d4e1f",
+        "first-pause.log": "a0c3f1a55ee1b88290d036aaff415320bc18d6e1749c17052fb03ae14af47e8e"
+      },
+      "signalBounds": [
+        {
+          "signal": "STOP",
+          "beforeNs": 310507836732882,
+          "afterNs": 310507836742995
+        },
+        {
+          "signal": "CONT",
+          "beforeNs": 310509365594903,
+          "afterNs": 310509365605627
+        }
+      ],
+      "thresholdSampledUnresolved": 1,
+      "detectionAfterStopNs": 1013444,
+      "peakSampledUnresolved": 2242,
+      "status": "sampled-recovery",
+      "recoveryNs": 4527893
+    },
+    {
+      "evidence": {
+        "evidence": "legacy-no-manifest",
+        "scope": "uncontrolled-release",
+        "measurementResponses": 3213,
+        "scheduledResponseP99Ns": "1128267775",
+        "failures": {
+          "unsent": 0,
+          "sendFailed": 59,
+          "timedOut": 728
+        }
+      },
+      "clock": "same Linux host monotonic clock",
+      "sourceSha256": {
+        "timeline-origin-ns.txt": "0246efccadbae50bb1d3dfd5ad01af8bdc0fac63f3089d3d582e88de603a6eea",
+        "timeline.csv": "cac6a04700ee2ec12c243257870b2803a233abfdc41b7cc1a7e309c7e58a20da",
+        "first-pause.log": "6074f8d1db612e71b36c2529a4e5c625dd69b27efb1f2671184e4a483ba09e13"
+      },
+      "signalBounds": [
+        {
+          "signal": "STOP",
+          "beforeNs": 310511462853271,
+          "afterNs": 310511462866684
+        },
+        {
+          "signal": "CONT",
+          "beforeNs": 310512999477767,
+          "afterNs": 310512999500927
+        }
+      ],
+      "thresholdSampledUnresolved": 1,
+      "detectionAfterStopNs": 1509059,
+      "peakSampledUnresolved": 2280,
+      "status": "sampled-recovery",
+      "recoveryNs": 4379193
+    }
+  ],
+  "bursts": [
+    {
+      "seed": 931,
+      "control": "control/584-931-baseline-1/manifest.json",
+      "burst": "burst/200-931-baseline-1/manifest.json",
+      "thresholdSampledUnresolved": 1,
+      "bursts": [
+        {
+          "startNs": 1000000000,
+          "endNs": 1020000000,
+          "sampleSpanAnswerRate": 4999.32061864014,
+          "peakSampledUnresolved": 0,
+          "status": "no-observed-excursion"
+        },
+        {
+          "startNs": 1250000000,
+          "endNs": 1270000000,
+          "sampleSpanAnswerRate": 4999.1519859552245,
+          "peakSampledUnresolved": 0,
+          "status": "no-observed-excursion"
+        },
+        {
+          "startNs": 1500000000,
+          "endNs": 1520000000,
+          "sampleSpanAnswerRate": 4999.205126384904,
+          "peakSampledUnresolved": 0,
+          "status": "no-observed-excursion"
+        },
+        {
+          "startNs": 1750000000,
+          "endNs": 1770000000,
+          "sampleSpanAnswerRate": 4999.129888287339,
+          "peakSampledUnresolved": 0,
+          "status": "no-observed-excursion"
+        },
+        {
+          "startNs": 2000000000,
+          "endNs": 2020000000,
+          "sampleSpanAnswerRate": 4999.026242309327,
+          "peakSampledUnresolved": 0,
+          "status": "no-observed-excursion"
+        },
+        {
+          "startNs": 2250000000,
+          "endNs": 2270000000,
+          "sampleSpanAnswerRate": 4999.19197270799,
+          "peakSampledUnresolved": 0,
+          "status": "no-observed-excursion"
+        },
+        {
+          "startNs": 2500000000,
+          "endNs": 2520000000,
+          "sampleSpanAnswerRate": 4999.17697760074,
+          "peakSampledUnresolved": 0,
+          "status": "no-observed-excursion"
+        },
+        {
+          "startNs": 2750000000,
+          "endNs": 2770000000,
+          "sampleSpanAnswerRate": 4999.024137866982,
+          "peakSampledUnresolved": 0,
+          "status": "no-observed-excursion"
+        },
+        {
+          "startNs": 3000000000,
+          "endNs": 3020000000,
+          "sampleSpanAnswerRate": 4999.094374587509,
+          "peakSampledUnresolved": 0,
+          "status": "no-observed-excursion"
+        },
+        {
+          "startNs": 3250000000,
+          "endNs": 3270000000,
+          "sampleSpanAnswerRate": 4999.077801700265,
+          "peakSampledUnresolved": 0,
+          "status": "no-observed-excursion"
+        },
+        {
+          "startNs": 3500000000,
+          "endNs": 3520000000,
+          "sampleSpanAnswerRate": 4999.132255885268,
+          "peakSampledUnresolved": 0,
+          "status": "no-observed-excursion"
+        },
+        {
+          "startNs": 3750000000,
+          "endNs": 3770000000,
+          "sampleSpanAnswerRate": 4999.157247333515,
+          "peakSampledUnresolved": 0,
+          "status": "no-observed-excursion"
+        }
+      ]
+    },
+    {
+      "seed": 932,
+      "control": "control/584-932-baseline-1/manifest.json",
+      "burst": "burst/200-932-baseline-1/manifest.json",
+      "thresholdSampledUnresolved": 1,
+      "bursts": [
+        {
+          "startNs": 1000000000,
+          "endNs": 1020000000,
+          "sampleSpanAnswerRate": 4999.221437040411,
+          "peakSampledUnresolved": 0,
+          "status": "no-observed-excursion"
+        },
+        {
+          "startNs": 1250000000,
+          "endNs": 1270000000,
+          "sampleSpanAnswerRate": 4999.0809584322205,
+          "peakSampledUnresolved": 0,
+          "status": "no-observed-excursion"
+        },
+        {
+          "startNs": 1500000000,
+          "endNs": 1520000000,
+          "sampleSpanAnswerRate": 4999.240378580371,
+          "peakSampledUnresolved": 0,
+          "status": "no-observed-excursion"
+        },
+        {
+          "startNs": 1750000000,
+          "endNs": 1770000000,
+          "sampleSpanAnswerRate": 4998.9791558355455,
+          "peakSampledUnresolved": 0,
+          "status": "no-observed-excursion"
+        },
+        {
+          "startNs": 2000000000,
+          "endNs": 2020000000,
+          "sampleSpanAnswerRate": 4999.0133526277705,
+          "peakSampledUnresolved": 0,
+          "status": "no-observed-excursion"
+        },
+        {
+          "startNs": 2250000000,
+          "endNs": 2270000000,
+          "sampleSpanAnswerRate": 4999.144883112099,
+          "peakSampledUnresolved": 0,
+          "status": "no-observed-excursion"
+        },
+        {
+          "startNs": 2500000000,
+          "endNs": 2520000000,
+          "sampleSpanAnswerRate": 4998.829484611735,
+          "peakSampledUnresolved": 0,
+          "status": "no-observed-excursion"
+        },
+        {
+          "startNs": 2750000000,
+          "endNs": 2770000000,
+          "sampleSpanAnswerRate": 4999.22906625452,
+          "peakSampledUnresolved": 0,
+          "status": "no-observed-excursion"
+        },
+        {
+          "startNs": 3000000000,
+          "endNs": 3020000000,
+          "sampleSpanAnswerRate": 4999.1351496191155,
+          "peakSampledUnresolved": 0,
+          "status": "no-observed-excursion"
+        },
+        {
+          "startNs": 3250000000,
+          "endNs": 3270000000,
+          "sampleSpanAnswerRate": 4999.108053878808,
+          "peakSampledUnresolved": 0,
+          "status": "no-observed-excursion"
+        },
+        {
+          "startNs": 3500000000,
+          "endNs": 3520000000,
+          "sampleSpanAnswerRate": 4999.206441756403,
+          "peakSampledUnresolved": 0,
+          "status": "no-observed-excursion"
+        },
+        {
+          "startNs": 3750000000,
+          "endNs": 3770000000,
+          "sampleSpanAnswerRate": 4999.0101959811955,
+          "peakSampledUnresolved": 1,
+          "status": "no-observed-excursion"
+        }
+      ]
+    },
+    {
+      "seed": 933,
+      "control": "control/584-933-baseline-1/manifest.json",
+      "burst": "burst/200-933-baseline-1/manifest.json",
+      "thresholdSampledUnresolved": 1,
+      "bursts": [
+        {
+          "startNs": 1000000000,
+          "endNs": 1020000000,
+          "sampleSpanAnswerRate": 4999.010459034925,
+          "peakSampledUnresolved": 0,
+          "status": "no-observed-excursion"
+        },
+        {
+          "startNs": 1250000000,
+          "endNs": 1270000000,
+          "sampleSpanAnswerRate": 4999.151459818005,
+          "peakSampledUnresolved": 0,
+          "status": "no-observed-excursion"
+        },
+        {
+          "startNs": 1500000000,
+          "endNs": 1520000000,
+          "sampleSpanAnswerRate": 4998.930228931009,
+          "peakSampledUnresolved": 0,
+          "status": "no-observed-excursion"
+        },
+        {
+          "startNs": 1750000000,
+          "endNs": 1770000000,
+          "sampleSpanAnswerRate": 4999.005987125297,
+          "peakSampledUnresolved": 0,
+          "status": "no-observed-excursion"
+        },
+        {
+          "startNs": 2000000000,
+          "endNs": 2020000000,
+          "sampleSpanAnswerRate": 4998.997043330043,
+          "peakSampledUnresolved": 0,
+          "status": "no-observed-excursion"
+        },
+        {
+          "startNs": 2250000000,
+          "endNs": 2270000000,
+          "sampleSpanAnswerRate": 4999.042551797579,
+          "peakSampledUnresolved": 0,
+          "status": "no-observed-excursion"
+        },
+        {
+          "startNs": 2500000000,
+          "endNs": 2520000000,
+          "sampleSpanAnswerRate": 4999.035186209062,
+          "peakSampledUnresolved": 0,
+          "status": "no-observed-excursion"
+        },
+        {
+          "startNs": 2750000000,
+          "endNs": 2770000000,
+          "sampleSpanAnswerRate": 4999.23248625461,
+          "peakSampledUnresolved": 0,
+          "status": "no-observed-excursion"
+        },
+        {
+          "startNs": 3000000000,
+          "endNs": 3020000000,
+          "sampleSpanAnswerRate": 4999.3032549989875,
+          "peakSampledUnresolved": 0,
+          "status": "no-observed-excursion"
+        },
+        {
+          "startNs": 3250000000,
+          "endNs": 3270000000,
+          "sampleSpanAnswerRate": 4998.719801549772,
+          "peakSampledUnresolved": 0,
+          "status": "no-observed-excursion"
+        },
+        {
+          "startNs": 3500000000,
+          "endNs": 3520000000,
+          "sampleSpanAnswerRate": 4998.718223411344,
+          "peakSampledUnresolved": 0,
+          "status": "no-observed-excursion"
+        },
+        {
+          "startNs": 3750000000,
+          "endNs": 3770000000,
+          "sampleSpanAnswerRate": 4999.040447341503,
+          "peakSampledUnresolved": 0,
+          "status": "no-observed-excursion"
+        }
+      ]
+    },
+    {
+      "seed": 934,
+      "control": "control/584-934-baseline-1/manifest.json",
+      "burst": "burst/200-934-baseline-1/manifest.json",
+      "thresholdSampledUnresolved": 1,
+      "bursts": [
+        {
+          "startNs": 1000000000,
+          "endNs": 1020000000,
+          "sampleSpanAnswerRate": 4998.792660025429,
+          "peakSampledUnresolved": 0,
+          "status": "no-observed-excursion"
+        },
+        {
+          "startNs": 1250000000,
+          "endNs": 1270000000,
+          "sampleSpanAnswerRate": 4999.045708485017,
+          "peakSampledUnresolved": 0,
+          "status": "no-observed-excursion"
+        },
+        {
+          "startNs": 1500000000,
+          "endNs": 1520000000,
+          "sampleSpanAnswerRate": 4998.928387614592,
+          "peakSampledUnresolved": 0,
+          "status": "no-observed-excursion"
+        },
+        {
+          "startNs": 1750000000,
+          "endNs": 1770000000,
+          "sampleSpanAnswerRate": 4999.147513792385,
+          "peakSampledUnresolved": 0,
+          "status": "no-observed-excursion"
+        },
+        {
+          "startNs": 2000000000,
+          "endNs": 2020000000,
+          "sampleSpanAnswerRate": 4999.281419076026,
+          "peakSampledUnresolved": 0,
+          "status": "no-observed-excursion"
+        },
+        {
+          "startNs": 2250000000,
+          "endNs": 2270000000,
+          "sampleSpanAnswerRate": 4999.16250872288,
+          "peakSampledUnresolved": 0,
+          "status": "no-observed-excursion"
+        },
+        {
+          "startNs": 2500000000,
+          "endNs": 2520000000,
+          "sampleSpanAnswerRate": 4999.033081759186,
+          "peakSampledUnresolved": 0,
+          "status": "no-observed-excursion"
+        },
+        {
+          "startNs": 2750000000,
+          "endNs": 2770000000,
+          "sampleSpanAnswerRate": 4999.426644702168,
+          "peakSampledUnresolved": 0,
+          "status": "no-observed-excursion"
+        },
+        {
+          "startNs": 3000000000,
+          "endNs": 3020000000,
+          "sampleSpanAnswerRate": 4998.977314483084,
+          "peakSampledUnresolved": 0,
+          "status": "no-observed-excursion"
+        },
+        {
+          "startNs": 3250000000,
+          "endNs": 3270000000,
+          "sampleSpanAnswerRate": 4998.971527384182,
+          "peakSampledUnresolved": 1,
+          "status": "no-observed-excursion"
+        },
+        {
+          "startNs": 3500000000,
+          "endNs": 3520000000,
+          "sampleSpanAnswerRate": 4999.0265053647445,
+          "peakSampledUnresolved": 0,
+          "status": "no-observed-excursion"
+        },
+        {
+          "startNs": 3750000000,
+          "endNs": 3770000000,
+          "sampleSpanAnswerRate": 4998.955218359363,
+          "peakSampledUnresolved": 0,
+          "status": "no-observed-excursion"
+        }
+      ]
+    },
+    {
+      "seed": 935,
+      "control": "control/584-935-baseline-1/manifest.json",
+      "burst": "burst/200-935-baseline-1/manifest.json",
+      "thresholdSampledUnresolved": 1,
+      "bursts": [
+        {
+          "startNs": 1000000000,
+          "endNs": 1020000000,
+          "sampleSpanAnswerRate": 4999.382181612504,
+          "peakSampledUnresolved": 0,
+          "status": "no-observed-excursion"
+        },
+        {
+          "startNs": 1250000000,
+          "endNs": 1270000000,
+          "sampleSpanAnswerRate": 4999.158036541214,
+          "peakSampledUnresolved": 0,
+          "status": "no-observed-excursion"
+        },
+        {
+          "startNs": 1500000000,
+          "endNs": 1520000000,
+          "sampleSpanAnswerRate": 4999.393494631309,
+          "peakSampledUnresolved": 0,
+          "status": "no-observed-excursion"
+        },
+        {
+          "startNs": 1750000000,
+          "endNs": 1770000000,
+          "sampleSpanAnswerRate": 4999.3108844628205,
+          "peakSampledUnresolved": 0,
+          "status": "no-observed-excursion"
+        },
+        {
+          "startNs": 2000000000,
+          "endNs": 2020000000,
+          "sampleSpanAnswerRate": 4999.134886552264,
+          "peakSampledUnresolved": 0,
+          "status": "no-observed-excursion"
+        },
+        {
+          "startNs": 2250000000,
+          "endNs": 2270000000,
+          "sampleSpanAnswerRate": 4999.223015496592,
+          "peakSampledUnresolved": 0,
+          "status": "no-observed-excursion"
+        },
+        {
+          "startNs": 2500000000,
+          "endNs": 2520000000,
+          "sampleSpanAnswerRate": 4999.158299610503,
+          "peakSampledUnresolved": 0,
+          "status": "no-observed-excursion"
+        },
+        {
+          "startNs": 2750000000,
+          "endNs": 2770000000,
+          "sampleSpanAnswerRate": 4998.938909440959,
+          "peakSampledUnresolved": 0,
+          "status": "no-observed-excursion"
+        },
+        {
+          "startNs": 3000000000,
+          "endNs": 3020000000,
+          "sampleSpanAnswerRate": 4999.296940977563,
+          "peakSampledUnresolved": 0,
+          "status": "no-observed-excursion"
+        },
+        {
+          "startNs": 3250000000,
+          "endNs": 3270000000,
+          "sampleSpanAnswerRate": 4999.190131198746,
+          "peakSampledUnresolved": 0,
+          "status": "no-observed-excursion"
+        },
+        {
+          "startNs": 3500000000,
+          "endNs": 3520000000,
+          "sampleSpanAnswerRate": 4999.223804725056,
+          "peakSampledUnresolved": 0,
+          "status": "no-observed-excursion"
+        },
+        {
+          "startNs": 3750000000,
+          "endNs": 3770000000,
+          "sampleSpanAnswerRate": 4999.21222939922,
+          "peakSampledUnresolved": 0,
+          "status": "no-observed-excursion"
+        }
+      ]
+    }
+  ],
+  "books": [
+    [
+      {
+        "type": "book",
+        "observer": "exchange-publisher",
+        "state": "published",
+        "sequence": 0,
+        "levels": [],
+        "timeNs": 1797710301106938989
+      },
+      {
+        "type": "book",
+        "observer": "subscriber-tap",
+        "afterSeq": 1,
+        "state": "recovering",
+        "sequence": 0,
+        "levels": [],
+        "gaps": 0,
+        "recoveries": 0
+      },
+      {
+        "type": "book",
+        "observer": "subscriber-tap",
+        "afterSeq": 2,
+        "state": "synchronized",
+        "sequence": 0,
+        "levels": [],
+        "gaps": 0,
+        "recoveries": 1
+      },
+      {
+        "type": "book",
+        "observer": "exchange-publisher",
+        "state": "published",
+        "sequence": 1,
+        "levels": [
+          {
+            "side": "Sell",
+            "priceTicks": 101,
+            "quantity": 5
+          }
+        ],
+        "timeNs": 1797710301106985260
+      },
+      {
+        "type": "book",
+        "observer": "subscriber-tap",
+        "afterSeq": 3,
+        "state": "synchronized",
+        "sequence": 1,
+        "levels": [
+          {
+            "side": "Sell",
+            "priceTicks": 101,
+            "quantity": 5
+          }
+        ],
+        "gaps": 0,
+        "recoveries": 1
+      },
+      {
+        "type": "book",
+        "observer": "exchange-publisher",
+        "state": "published",
+        "sequence": 2,
+        "levels": [
+          {
+            "side": "Buy",
+            "priceTicks": 99,
+            "quantity": 2
+          },
+          {
+            "side": "Sell",
+            "priceTicks": 101,
+            "quantity": 5
+          }
+        ],
+        "timeNs": 1797710301123318489
+      },
+      {
+        "type": "book",
+        "observer": "exchange-publisher",
+        "state": "published",
+        "sequence": 3,
+        "levels": [
+          {
+            "side": "Buy",
+            "priceTicks": 99,
+            "quantity": 2
+          },
+          {
+            "side": "Buy",
+            "priceTicks": 98,
+            "quantity": 1
+          },
+          {
+            "side": "Sell",
+            "priceTicks": 101,
+            "quantity": 5
+          }
+        ],
+        "timeNs": 1797710301355747583
+      },
+      {
+        "type": "book",
+        "observer": "subscriber-tap",
+        "afterSeq": 4,
+        "state": "stale",
+        "sequence": 1,
+        "levels": [
+          {
+            "side": "Sell",
+            "priceTicks": 101,
+            "quantity": 5
+          }
+        ],
+        "failure": "sequence gap",
+        "gaps": 1,
+        "recoveries": 1
+      },
+      {
+        "type": "book",
+        "observer": "subscriber-tap",
+        "afterSeq": 8,
+        "state": "synchronized",
+        "sequence": 3,
+        "levels": [
+          {
+            "side": "Buy",
+            "priceTicks": 99,
+            "quantity": 2
+          },
+          {
+            "side": "Buy",
+            "priceTicks": 98,
+            "quantity": 1
+          },
+          {
+            "side": "Sell",
+            "priceTicks": 101,
+            "quantity": 5
+          }
+        ],
+        "failure": "sequence gap",
+        "gaps": 1,
+        "recoveries": 2
+      },
+      {
+        "type": "book",
+        "observer": "exchange-publisher",
+        "state": "published",
+        "sequence": 4,
+        "levels": [
+          {
+            "side": "Buy",
+            "priceTicks": 99,
+            "quantity": 2
+          },
+          {
+            "side": "Buy",
+            "priceTicks": 98,
+            "quantity": 1
+          },
+          {
+            "side": "Sell",
+            "priceTicks": 101,
+            "quantity": 3
+          }
+        ],
+        "timeNs": 1797710301355783362
+      },
+      {
+        "type": "book",
+        "observer": "subscriber-tap",
+        "afterSeq": 9,
+        "state": "synchronized",
+        "sequence": 4,
+        "levels": [
+          {
+            "side": "Buy",
+            "priceTicks": 99,
+            "quantity": 2
+          },
+          {
+            "side": "Buy",
+            "priceTicks": 98,
+            "quantity": 1
+          },
+          {
+            "side": "Sell",
+            "priceTicks": 101,
+            "quantity": 3
+          }
+        ],
+        "failure": "sequence gap",
+        "gaps": 1,
+        "recoveries": 2
+      }
+    ],
+    [
+      {
+        "type": "book",
+        "observer": "exchange-publisher",
+        "state": "published",
+        "sequence": 0,
+        "levels": [],
+        "timeNs": 1797710304725635678
+      },
+      {
+        "type": "book",
+        "observer": "subscriber-tap",
+        "afterSeq": 1,
+        "state": "recovering",
+        "sequence": 0,
+        "levels": [],
+        "gaps": 0,
+        "recoveries": 0
+      },
+      {
+        "type": "book",
+        "observer": "subscriber-tap",
+        "afterSeq": 2,
+        "state": "synchronized",
+        "sequence": 0,
+        "levels": [],
+        "gaps": 0,
+        "recoveries": 1
+      },
+      {
+        "type": "book",
+        "observer": "exchange-publisher",
+        "state": "published",
+        "sequence": 1,
+        "levels": [
+          {
+            "side": "Sell",
+            "priceTicks": 101,
+            "quantity": 5
+          }
+        ],
+        "timeNs": 1797710304725697612
+      },
+      {
+        "type": "book",
+        "observer": "subscriber-tap",
+        "afterSeq": 3,
+        "state": "synchronized",
+        "sequence": 1,
+        "levels": [
+          {
+            "side": "Sell",
+            "priceTicks": 101,
+            "quantity": 5
+          }
+        ],
+        "gaps": 0,
+        "recoveries": 1
+      },
+      {
+        "type": "book",
+        "observer": "exchange-publisher",
+        "state": "published",
+        "sequence": 2,
+        "levels": [
+          {
+            "side": "Buy",
+            "priceTicks": 99,
+            "quantity": 2
+          },
+          {
+            "side": "Sell",
+            "priceTicks": 101,
+            "quantity": 5
+          }
+        ],
+        "timeNs": 1797710304741858498
+      },
+      {
+        "type": "book",
+        "observer": "exchange-publisher",
+        "state": "published",
+        "sequence": 3,
+        "levels": [
+          {
+            "side": "Buy",
+            "priceTicks": 99,
+            "quantity": 2
+          },
+          {
+            "side": "Buy",
+            "priceTicks": 98,
+            "quantity": 1
+          },
+          {
+            "side": "Sell",
+            "priceTicks": 101,
+            "quantity": 5
+          }
+        ],
+        "timeNs": 1797710304974332921
+      },
+      {
+        "type": "book",
+        "observer": "subscriber-tap",
+        "afterSeq": 4,
+        "state": "stale",
+        "sequence": 1,
+        "levels": [
+          {
+            "side": "Sell",
+            "priceTicks": 101,
+            "quantity": 5
+          }
+        ],
+        "failure": "sequence gap",
+        "gaps": 1,
+        "recoveries": 1
+      },
+      {
+        "type": "book",
+        "observer": "subscriber-tap",
+        "afterSeq": 8,
+        "state": "synchronized",
+        "sequence": 3,
+        "levels": [
+          {
+            "side": "Buy",
+            "priceTicks": 99,
+            "quantity": 2
+          },
+          {
+            "side": "Buy",
+            "priceTicks": 98,
+            "quantity": 1
+          },
+          {
+            "side": "Sell",
+            "priceTicks": 101,
+            "quantity": 5
+          }
+        ],
+        "failure": "sequence gap",
+        "gaps": 1,
+        "recoveries": 2
+      },
+      {
+        "type": "book",
+        "observer": "exchange-publisher",
+        "state": "published",
+        "sequence": 4,
+        "levels": [
+          {
+            "side": "Buy",
+            "priceTicks": 99,
+            "quantity": 2
+          },
+          {
+            "side": "Buy",
+            "priceTicks": 98,
+            "quantity": 1
+          },
+          {
+            "side": "Sell",
+            "priceTicks": 101,
+            "quantity": 3
+          }
+        ],
+        "timeNs": 1797710304974377211
+      },
+      {
+        "type": "book",
+        "observer": "subscriber-tap",
+        "afterSeq": 9,
+        "state": "synchronized",
+        "sequence": 4,
+        "levels": [
+          {
+            "side": "Buy",
+            "priceTicks": 99,
+            "quantity": 2
+          },
+          {
+            "side": "Buy",
+            "priceTicks": 98,
+            "quantity": 1
+          },
+          {
+            "side": "Sell",
+            "priceTicks": 101,
+            "quantity": 3
+          }
+        ],
+        "failure": "sequence gap",
+        "gaps": 1,
+        "recoveries": 2
+      }
+    ],
+    [
+      {
+        "type": "book",
+        "observer": "exchange-publisher",
+        "state": "published",
+        "sequence": 0,
+        "levels": [],
+        "timeNs": 1797710308368583914
+      },
+      {
+        "type": "book",
+        "observer": "subscriber-tap",
+        "afterSeq": 1,
+        "state": "recovering",
+        "sequence": 0,
+        "levels": [],
+        "gaps": 0,
+        "recoveries": 0
+      },
+      {
+        "type": "book",
+        "observer": "subscriber-tap",
+        "afterSeq": 2,
+        "state": "synchronized",
+        "sequence": 0,
+        "levels": [],
+        "gaps": 0,
+        "recoveries": 1
+      },
+      {
+        "type": "book",
+        "observer": "exchange-publisher",
+        "state": "published",
+        "sequence": 1,
+        "levels": [
+          {
+            "side": "Sell",
+            "priceTicks": 101,
+            "quantity": 5
+          }
+        ],
+        "timeNs": 1797710308368649395
+      },
+      {
+        "type": "book",
+        "observer": "subscriber-tap",
+        "afterSeq": 3,
+        "state": "synchronized",
+        "sequence": 1,
+        "levels": [
+          {
+            "side": "Sell",
+            "priceTicks": 101,
+            "quantity": 5
+          }
+        ],
+        "gaps": 0,
+        "recoveries": 1
+      },
+      {
+        "type": "book",
+        "observer": "exchange-publisher",
+        "state": "published",
+        "sequence": 2,
+        "levels": [
+          {
+            "side": "Buy",
+            "priceTicks": 99,
+            "quantity": 2
+          },
+          {
+            "side": "Sell",
+            "priceTicks": 101,
+            "quantity": 5
+          }
+        ],
+        "timeNs": 1797710308384658517
+      },
+      {
+        "type": "book",
+        "observer": "exchange-publisher",
+        "state": "published",
+        "sequence": 3,
+        "levels": [
+          {
+            "side": "Buy",
+            "priceTicks": 99,
+            "quantity": 2
+          },
+          {
+            "side": "Buy",
+            "priceTicks": 98,
+            "quantity": 1
+          },
+          {
+            "side": "Sell",
+            "priceTicks": 101,
+            "quantity": 5
+          }
+        ],
+        "timeNs": 1797710308617160670
+      },
+      {
+        "type": "book",
+        "observer": "subscriber-tap",
+        "afterSeq": 4,
+        "state": "stale",
+        "sequence": 1,
+        "levels": [
+          {
+            "side": "Sell",
+            "priceTicks": 101,
+            "quantity": 5
+          }
+        ],
+        "failure": "sequence gap",
+        "gaps": 1,
+        "recoveries": 1
+      },
+      {
+        "type": "book",
+        "observer": "subscriber-tap",
+        "afterSeq": 8,
+        "state": "synchronized",
+        "sequence": 3,
+        "levels": [
+          {
+            "side": "Buy",
+            "priceTicks": 99,
+            "quantity": 2
+          },
+          {
+            "side": "Buy",
+            "priceTicks": 98,
+            "quantity": 1
+          },
+          {
+            "side": "Sell",
+            "priceTicks": 101,
+            "quantity": 5
+          }
+        ],
+        "failure": "sequence gap",
+        "gaps": 1,
+        "recoveries": 2
+      },
+      {
+        "type": "book",
+        "observer": "exchange-publisher",
+        "state": "published",
+        "sequence": 4,
+        "levels": [
+          {
+            "side": "Buy",
+            "priceTicks": 99,
+            "quantity": 2
+          },
+          {
+            "side": "Buy",
+            "priceTicks": 98,
+            "quantity": 1
+          },
+          {
+            "side": "Sell",
+            "priceTicks": 101,
+            "quantity": 3
+          }
+        ],
+        "timeNs": 1797710308617217674
+      },
+      {
+        "type": "book",
+        "observer": "subscriber-tap",
+        "afterSeq": 9,
+        "state": "synchronized",
+        "sequence": 4,
+        "levels": [
+          {
+            "side": "Buy",
+            "priceTicks": 99,
+            "quantity": 2
+          },
+          {
+            "side": "Buy",
+            "priceTicks": 98,
+            "quantity": 1
+          },
+          {
+            "side": "Sell",
+            "priceTicks": 101,
+            "quantity": 3
+          }
+        ],
+        "failure": "sequence gap",
+        "gaps": 1,
+        "recoveries": 2
+      }
+    ]
+  ]
+}

@@ -3,9 +3,9 @@ from pathlib import Path
 import sys
 import unittest
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
-from research_analysis import summarize
-from research_figures import accounting_chart, chart
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from research.analysis import summarize
+from research.figures import accounting_chart, chart
 
 
 class AnalysisTest(unittest.TestCase):

@@ -3,13 +3,13 @@
 `hft_scripted_client` is a C++20 library for the deterministic acceptance
 scenario. It links to `hft_common`, with no Aeron or matching-engine dependency.
 Issue #16 adds the `scripted_trader` executable and local launcher; see
-[local trading](../../docs/local-trading.md). Issue #17 adds the live book check
+[local trading](../../docs/operations/local-trading.md). Issue #17 adds the live book check
 in `local_exchange --fixture` and the wrong-book and exchange-crash scenarios.
 
 Issue #22 extends the trader side with an open-loop workload generator: the
 library `hft_workload` (`include/hft/workload.hpp`) builds a seeded command plan
 and accounts for every command, and `workload_trader` sends that plan on its own
-schedule over the same two client routes. See [workload](../../docs/workload.md).
+schedule over the same two client routes. See [workload](../../docs/experiments/workload.md).
 The scripted client itself is unchanged and remains closed-loop: it sends a step
 only after the previous step's gate.
 
@@ -102,7 +102,7 @@ submission failures and exact deadline boundaries.
 market-data feed (schema 422). It links only `hft_market_data`; the Aeron
 reader is `md::Subscriptions` in `hft_market_data_transport`. Behaviour,
 recovery, the snapshot cross-check, and the default limits are documented in
-[market data](../../docs/market-data.md#consumer-issue-21).
+[market data](../../docs/architecture/market-data.md#consumer-issue-21).
 
 Typical loop:
 

@@ -1,5 +1,5 @@
 // @ts-check
-// Replay playback controls (issue #66, docs/replay-demo.md "Playback").
+// Replay playback controls (issue #66, docs/operations/replay-demo.md "Playback").
 //
 // The shared playback position is the model's position (ReplayModel.cursor),
 // which every panel reads. This controller only moves it. It owns no timer:
@@ -10,10 +10,10 @@
 // Playback time is the viewer's clock, not the recording's. Each entry takes
 // one step, stepMs at 1x, whatever its recorded timeNs. Recorded time is shown
 // beside the position (recordedTime), within the event's own clock domain
-// only. It never paces or orders playback (docs/replay-format.md section 6).
+// only. It never paces or orders playback (docs/architecture/replay-format.md section 6).
 //
 // Plain script with JSDoc types, checkable by TypeScript (tsc --checkJs) with
-// no build step: the viewer must open from file:// (docs/replay-demo.md).
+// no build step: the viewer must open from file:// (docs/operations/replay-demo.md).
 (function (root) {
   "use strict";
 
