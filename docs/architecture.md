@@ -54,7 +54,8 @@ IPC uses shared memory/mapped buffers on one Linux instance. UDP experiments
 will use `aeron:udp` endpoints and one explicitly configured driver directory
 per machine/VM, with addresses, ports, MTU and flow-control settings recorded.
 Do not share one filesystem path across machines and expect that to create a
-network route. UDP is not implemented by these tools yet.
+network route. The ping/pong tools stay IPC-only; the trading loop supports
+private UDP routes (see local-trading.md).
 
 An accepted publication offer means the message entered Aeron's buffer. It is
 not confirmation that a matching engine processed, committed or durably stored
