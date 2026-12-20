@@ -13,6 +13,7 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 set(CMAKE_RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
 option(HFT_SANITIZERS "ASan/UBSan on handwritten targets (not the driver)" OFF)
+option(HFT_REQUIRE_REPLAY_TESTS "Fail configure if Node.js or Chrome is missing, so replay tests cannot silently drop out (CI)" OFF)
 include(CTest)
 include(cmake/Dependencies.cmake)
 
@@ -211,6 +212,9 @@ if(BUILD_TESTING)
   set_tests_properties(replay_live_relay PROPERTIES LABELS "unit;replay" TIMEOUT 60)
   # Viewer model check; optional because Node.js is not a project dependency.
   find_program(HFT_NODE node)
+  if(HFT_REQUIRE_REPLAY_TESTS AND NOT HFT_NODE)
+    message(FATAL_ERROR "HFT_REQUIRE_REPLAY_TESTS is ON but node was not found; the replay viewer tests would not run")
+  endif()
   if(HFT_NODE)
     add_test(NAME replay_viewer_model
       COMMAND "${HFT_NODE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/replay_viewer_test.js")
@@ -256,6 +260,9 @@ if(BUILD_TESTING)
   # project dependency. Exit 77 (no browser) is reported as skipped.
   find_program(HFT_CHROME NAMES google-chrome google-chrome-stable chromium chromium-browser "Google Chrome"
     PATHS "/Applications/Google Chrome.app/Contents/MacOS" NO_CACHE)
+  if(HFT_REQUIRE_REPLAY_TESTS AND NOT HFT_CHROME)
+    message(FATAL_ERROR "HFT_REQUIRE_REPLAY_TESTS is ON but no Chrome or Chromium was found; replay_browser would not run")
+  endif()
   if(HFT_CHROME)
     add_test(NAME replay_browser
       COMMAND "${Python3_EXECUTABLE}" -I "${CMAKE_CURRENT_SOURCE_DIR}/tests/replay_browser_check.py" --chrome "${HFT_CHROME}")

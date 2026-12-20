@@ -1918,3 +1918,22 @@ final guard check still matches `0d3a46841554`.
 Not covered: Ubuntu 24.04 outside WSL2, controlled hardware, CI execution of
 the new tests (not pushed), and more than three seeds per scenario. No
 commits, pushes, package installs or provisioned resources.
+
+## Docker test toolchain — 2026-12-14
+
+Added `docker/Dockerfile` and `scripts/docker_test.sh` (pins in
+dependencies.md). Host: Ubuntu 26.04.1 under WSL2, Docker 29.9.2, x86-64.
+The host has no CMake, Ninja, Java, clang-format-18 or Terraform; the image
+supplies them. `bash scripts/docker_test.sh debug` exit 0:
+
+| Step | Result |
+| --- | --- |
+| `bash scripts/format.sh --check` | PASS |
+| `cmake --preset debug -DHFT_REQUIRE_REPLAY_TESTS=ON` | PASS (Node.js 18.19.1 and Chrome for Testing 159.0.8154.59 found) |
+| `cmake --build --preset debug` | PASS, 268 steps |
+| `ctest --preset debug -L unit` | 28/28 passed, 12.87 s |
+| `ctest --preset debug -L integration` (180 s timeout) | 49/49 passed, 154.41 s; `replay_browser` passed |
+| Terraform 1.12.2 init, `fmt -check`, `validate`, `test` | PASS; test 1 passed, 0 failed |
+
+Release and ASan presets were not run in the container. A container on WSL2
+is not native Ubuntu 24.04 hardware, so the reference-runtime item stays open.
