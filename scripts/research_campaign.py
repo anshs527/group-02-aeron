@@ -392,6 +392,7 @@ def main():
         require(environment["loopbackUdp"]["value"] and environment["sharedMemoryWrite"]["value"],
                 "required local runtime probes failed")
         lock_path = experiment.ROOT / "build/.research-campaign.lock"
+        lock_path.parent.mkdir(exist_ok=True)
         with lock_path.open("a") as lock:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
             if not args.resume:
