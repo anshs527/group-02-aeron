@@ -260,8 +260,10 @@ functional check separate from the 192 completed measurements above.
 The refreshed Release suite passed 78/78. Earlier Debug and ASan results
 are for the pre-continuation snapshot.
 
-The [updated figure manifest](../build/research-12-19/review/reviewed-export/figure-manifest.json)
-links 97 figures to original evidence. The [disposition example](../build/research-12-19/review/reviewed-export/load-interleaved-accounting.svg)
+The following evidence paths refer to the original local run artifacts under the ignored `build/` directory.
+
+The updated figure manifest (`build/research-12-19/review/reviewed-export/figure-manifest.json`)
+links 97 figures to original evidence. The disposition example (`build/research-12-19/review/reviewed-export/load-interleaved-accounting.svg`)
 shows the incomplete and unstarted cells beside observed command totals.
 The fresh serial review artifacts are under `build/research-12-19/review/`.
 
@@ -271,31 +273,31 @@ The seven previously partial tasks are now complete within the verified
 testbed scope. These are additional measurements. The original 192-run
 dataset and its evidence remain intact.
 
-- [Matched-source topology summary](../build/research-12-19/review/matched-guest.zJ1d7JuJ/topology-summary.json).
+- Matched-source topology summary (`build/research-12-19/review/matched-guest.zJ1d7JuJ/topology-summary.json`).
   Both endpoints used matching project sources and pinned dependencies.
   The guest was built in a new private directory. Happy, slow-consumer and
   disconnect acceptance passed. Five interleaved 500 commands/s pairs passed
   on each layout. Median scheduled p99 was 13,519 ns for IPC and 2,523,135 ns
   for host-to-guest UDP. This compares whole layouts including driver count,
   guest scheduling, compiler/runtime differences and telemetry overhead.
-- [Burst recovery results](../build/research-12-19/review/burst-timeline.tnFep2vf/recovery-with-figure.json)
-  and [backlog figure](../build/research-12-19/review/burst-timeline.tnFep2vf/backlog.svg).
+- Burst recovery results (`build/research-12-19/review/burst-timeline.tnFep2vf/recovery-with-figure.json`)
+  and backlog figure (`build/research-12-19/review/burst-timeline.tnFep2vf/backlog.svg`).
   Five steady controls and five peak-5,000/s burst repetitions yielded
   validated timelines. None of the 60 observed 20 ms burst windows exceeded
   its matched steady reference's sampled unresolved-work maximum. Shorter
   excursions may have gone unseen. No recovery duration was assigned to
   those windows. Rolling latency distributions were unavailable.
-- [Pause run example](../build/research-12-19/review/fault-recovery.unGgRD2x/pause-1.json)
-  and [market-data capture example](../build/research-12-19/review/fault-recovery.unGgRD2x/md-1.jsonl).
+- Pause run example (`build/research-12-19/review/fault-recovery.unGgRD2x/pause-1.json`)
+  and market-data capture example (`build/research-12-19/review/fault-recovery.unGgRD2x/md-1.jsonl`).
   Three deliberate exchange pauses yielded sampled recovery 4.38–5.21 ms
   after resume against the corresponding pre-pause threshold. Three separate
   market-data captures detected the intentional sequence gap, synchronized
   after delivery of the snapshot and recovered the correct book. Snapshot
   timings include harness processing and observation.
-- [Checkpoint plan](../build/research-12-19/review/checkpoint.eYmXk0zC/live/plan.json).
+- Checkpoint plan (`build/research-12-19/review/checkpoint.eYmXk0zC/live/plan.json`).
   A fresh native comparison bracketed by predeclared checkpoints passed.
   Simulated drift stopped the scheduler both during execution and on resume.
-- [Loopback telemetry](../build/research-12-19/review/backlog-loopback-export/telemetry.jsonl).
+- Loopback telemetry (`build/research-12-19/review/backlog-loopback-export/telemetry.jsonl`).
   Sender and subscriber positions are paired by endpoint, stream and
   session. Signed deltas are asynchronous byte observations. Interface
   counters include all traffic on the interface, and cross-host latency
