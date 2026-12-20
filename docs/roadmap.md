@@ -1,10 +1,10 @@
 # Ordered implementation roadmap
 
-The foundation, trading contracts, single-symbol matching, local trading loop,
-and aggregated market-data codecs/publisher are present. Market-data consumption
-and a live recovery service remain separate work. Local verification uses Ubuntu
-26.04; Ubuntu 24.04 reference-runtime validation remains outstanding
-(verification.md). Contract/review markers and remaining acceptance gates are
+Every task below has an implementation, including the market-data consumer
+(task 5). A live market-data recovery service, a controlled baseline (task 6),
+and a validated GCP run (task 10, issue #34) remain. GitHub Actions CI runs on
+Ubuntu 24.04; native Ubuntu 24.04 reference-runtime validation outside CI remains
+outstanding (verification.md). Contract/review markers and remaining acceptance gates are
 not implied complete by this implementation status.
 
 1. **Build and Aeron smoke test.** Complete the current verification on Ubuntu

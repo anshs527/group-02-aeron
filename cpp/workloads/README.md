@@ -1,3 +1,5 @@
-# Workloads (planned)
+# Workloads
 
-Fixed-seed, open-loop workloads with offered-load and completion accounting. See measurement.md and roadmap task 6; no generator or performance benchmark exists yet.
+The open-loop workload generator is implemented in `cpp/trader/` (library
+`hft_workload`, tool `workload_trader`); fixtures are in `tests/fixtures/workload/`.
+See [workload](../../docs/workload.md). This directory holds no code.
