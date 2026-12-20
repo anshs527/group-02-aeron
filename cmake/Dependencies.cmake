@@ -37,7 +37,7 @@ if(BUILD_TESTING)
 endif()
 
 # Maven Central release artifact. Set HFT_SBE_JAR for an offline copy of this
-# exact version; see docs/dependencies.md for the acquisition/trust boundary.
+# exact version; see docs/development/dependencies.md for the acquisition/trust boundary.
 set(HFT_SBE_JAR "${CMAKE_BINARY_DIR}/_deps/sbe-all-1.35.0.jar" CACHE FILEPATH "SBE 1.35.0 generator jar")
 if(NOT EXISTS "${HFT_SBE_JAR}")
   get_filename_component(sbe_parent "${HFT_SBE_JAR}" DIRECTORY)

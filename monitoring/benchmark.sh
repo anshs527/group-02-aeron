@@ -7,7 +7,7 @@ echo "Monitoring evidence $out"
 mkdir "$out"/{off,on}
 cmake --preset release >"$out/configure.log" 2>&1
 cmake --build --preset release >"$out/build.log" 2>&1
-cp scripts/baseline.spec build/release/CMakeCache.txt "$out/"
+cp configs/baseline.spec build/release/CMakeCache.txt "$out/"
 cp -r monitoring/grafana "$out/"
 cp monitoring/{compose.yaml,prometheus.yaml,collect.py,benchmark.sh} "$out/"
 git rev-parse HEAD >"$out/commit.txt"

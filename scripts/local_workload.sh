@@ -35,7 +35,7 @@ for ((i=0; i<${#tuning[@]}; i+=2)); do
   case ${tuning[i]} in --idle-strategy|--drain-cap) ;; *) echo "Unknown tuning flag: ${tuning[i]}" >&2; exit 2;; esac
 done
 case "$scenario" in
-  baseline) spec="${HFT_BASELINE_SPEC:-$root/scripts/baseline.spec}" ;;
+  baseline) spec="${HFT_BASELINE_SPEC:-$root/configs/baseline.spec}" ;;
   diagnostic) spec="${HFT_BASELINE_SPEC:?diagnostic requires HFT_BASELINE_SPEC}" ;;
   steady|burst|overload) spec="$root/tests/fixtures/workload/$scenario.txt" ;;
   repeat) spec="$root/tests/fixtures/workload/repeat.txt" ;;
@@ -253,7 +253,7 @@ run() {
     if [[ ${HFT_RESEARCH_HOST_ENVIRONMENT:-0} == 1 ]]; then
       environment_args=(--host-environment)
     fi
-    python3 "$root/scripts/research_resources.py" "$driver" "$exchange" "$trader" \
+    python3 "$root/research/resources.py" "$driver" "$exchange" "$trader" \
       --aeron-reader "$build/bin/aeron_positions" --aeron-dir "$runtime/aeron" \
       "${trader_driver_args[@]}" "${environment_args[@]}" >"$logs/$tag-resources.jsonl" 2>"$logs/$tag-resources.err" &
     sampler=$!

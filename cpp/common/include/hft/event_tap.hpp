@@ -1,5 +1,5 @@
 #pragma once
-// Opt-in, read-only event tap for local live viewing (issue #72, docs/live-replay.md).
+// Opt-in, read-only event tap for local live viewing (issue #72, docs/operations/live-replay.md).
 //
 // The exchange copies each processed command and each sent event into a
 // fixed-size ring in a shared-memory file on tmpfs. Writing never waits, never

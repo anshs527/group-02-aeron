@@ -868,7 +868,7 @@ void put_histogram(std::ostream& out, const std::string& name, const LatencyHist
 }
 
 // Percentiles over every command that should have had an answer, counting the
-// unanswered ones as worse than any recorded sample (docs/workload.md 8.2).
+// unanswered ones as worse than any recorded sample (docs/experiments/workload.md 8.2).
 void put_censored(std::ostream& out, const std::string& name, const LatencyHistogram& h,
                   std::uint64_t denominator, std::uint64_t bound) {
     const auto prefix = "latency." + name + ".";
@@ -885,7 +885,8 @@ void put_censored(std::ostream& out, const std::string& name, const LatencyHisto
 
 std::string metadata(const Runner& runner, const std::vector<std::string>& extra) {
     std::ostringstream out;
-    out << "# Workload run metadata (docs/workload.md sections 5 and 8). Times are nanoseconds\n"
+    out << "# Workload run metadata (docs/experiments/workload.md sections 5 and 8). Times are "
+           "nanoseconds\n"
            "# from the run start on the trader's steady clock; rates are commands per second.\n"
         << "format=2\n";
     std::istringstream spec(canonical(runner.spec()));
@@ -973,7 +974,8 @@ void write_histograms(const Runner& runner, const std::string& directory) {
     all.emplace_back("sendLag", &l.send_lag);
     all.emplace_back("offer", &l.offer);
     std::ostringstream raw;
-    raw << "# Raw latency histograms (docs/workload.md section 8.3): one block per histogram,\n"
+    raw << "# Raw latency histograms (docs/experiments/workload.md section 8.3): one block per "
+           "histogram,\n"
            "# '<lowestEquivalentValueNs> <count>' per non-empty bucket. Measurement phase only.\n";
     for (const auto& [name, h] : all) {
         h->write_raw(raw, name);

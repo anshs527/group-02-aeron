@@ -3,8 +3,8 @@ from pathlib import Path
 import sys
 import unittest
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
-from research_transport import deltas, positions, udp_observations
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from research.transport import deltas, positions, udp_observations
 
 
 def snapshot(ns, publication=10, subscription=8, start=1, stream=2001):

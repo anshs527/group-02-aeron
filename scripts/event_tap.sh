@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Local live viewing over the exchange's opt-in event tap (issue #72,
-# docs/live-replay.md): native Aeron driver, local_exchange --event-tap, the
+# docs/operations/live-replay.md): native Aeron driver, local_exchange --event-tap, the
 # scripted or workload trader, event_tap_reader and scripts/replay_live.py.
 #   acceptance      the partial-fill-then-cancel run, read from the tap, matches
 #                   the fixture: order, fields, resting counts, a closed status.
@@ -12,7 +12,7 @@
 #                   duplicates, a resume past the bounded buffer reports a relay
 #                   gap, the recording equals the stream and the fixture; then
 #                   the relay is killed and a third run still completes.
-#   capture [OUT]   issue #70 (docs/replay-demo.md): the acceptance run packaged
+#   capture [OUT]   issue #70 (docs/operations/replay-demo.md): the acceptance run packaged
 #                   as a verified recording (scripts/replay_package.py), OUT.jsonl
 #                   plus OUT.js for the viewer; default under the log directory.
 #                   Without OUT, also checks that it shows the same run as the

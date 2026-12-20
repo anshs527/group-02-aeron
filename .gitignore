@@ -37,3 +37,15 @@ CMakeUserPresets.json
 terraform.tfstate.d/
 crash*.log
 *.tfvars.json
+
+# Local work and generated output. Published study inputs stay in Git.
+/.local/
+/.scratch/
+/out/
+/research/runs/
+.pytest_cache/
+.ruff_cache/
+.ipynb_checkpoints/
+node_modules/
+coverage/
+/viewer/dist/

@@ -101,7 +101,7 @@ Subscriptions::Subscriptions(const std::string& directory, std::int32_t incremen
         }
         hft::metrics::timeout("market-data consumer: subscription registration timeout");
     };
-    // Order matters: incrementals first (docs/market-data.md, recovery step 1).
+    // Order matters: incrementals first (docs/architecture/market-data.md, recovery step 1).
     incrementals_ = subscribe(incremental_stream);
     snapshots_ = subscribe(snapshot_stream);
 }

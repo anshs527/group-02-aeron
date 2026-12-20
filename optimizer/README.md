@@ -1,15 +1,12 @@
 # Experiment controller
 
-The Python control plane lives in `scripts/`. It stays outside the
-latency-sensitive trading processes.
+Run commands from the repository root. The controller uses the Python standard library and stays outside the order path.
 
-- `experiment.py` runs paired baseline/candidate comparisons (#30) under the
-  #24 acceptance rule. Its allowlist is `ALLOWED` (#29).
-- `experiment_recovery.py` handles rollback and `--recover` (#31).
-- `experiment_search.py` runs a bounded grid search with confirmation (#32).
-- `diagnosis.py` and `diagnosis_rules.py` implement evidence-based bottleneck
-  diagnosis (#35). Their proposals go through `experiment.py`.
+- [experiment.py](experiment.py) compares baseline and candidate settings and checks command accounting.
+- [search.py](search.py) evaluates a fixed grid and reserves independent confirmation seeds.
+- [recovery.py](recovery.py) journals the prior configuration and manages rollback.
+- [diagnosis.py](diagnosis.py) applies [frozen rules](rules.py) and submits eligible changes to the same evaluator.
 
-See [docs/experiments.md](../docs/experiments.md) and
-[docs/diagnosis.md](../docs/diagnosis.md). Results are uncontrolled local runs,
-not performance claims.
+See [comparison procedures](../docs/experiments/optimization.md) and [diagnostic evaluation](../docs/experiments/diagnosis.md).
+
+The original documentation path in the rules module is part of the frozen file hash. Keep the file byte-identical when reproducing the held-out evaluation. The current guide lives under [experiments](../docs/experiments/diagnosis.md).

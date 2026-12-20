@@ -1,10 +1,10 @@
 // @ts-check
-// Event inspector (issue #69, docs/replay-demo.md "Timeline and inspector").
+// Event inspector (issue #69, docs/operations/replay-demo.md "Timeline and inspector").
 //
 // inspect(model, index) describes one history entry for the inspector panel,
 // computed from the trace alone so it can be tested without a browser:
 // - the identifiers it carries, with client order IDs always named with their
-//   client (client-scoped, docs/replay-format.md section 8);
+//   client (client-scoped, docs/architecture/replay-format.md section 8);
 // - its source and destination, from the same hop rule as the order flow
 //   diagram (replay_flow.js), so a dot and its inspector always agree;
 // - side, price, quantity and recorded time, when present;

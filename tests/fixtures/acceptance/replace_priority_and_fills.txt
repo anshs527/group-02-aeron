@@ -2,7 +2,7 @@
 # replace rejects, and reducing to the filled quantity.
 # Format: tests/fixtures/acceptance/README.md. Schema 421 version 2
 # (schemas/trading.xml). Prices are integer ticks; quantities are integer units.
-# Rules: docs/protocol.md section 14 and docs/matching-rules.md section 7.
+# Rules: docs/architecture/protocol.md section 14 and docs/architecture/matching-rules.md section 7.
 #
 # Client 1 (A) and client 2 (B) rest sells at 100. A reduces its order and
 # keeps its place, then increases it and goes behind B. A buys 7 and fills B's

@@ -12,7 +12,9 @@ import tempfile
 import threading
 import time
 
-import experiment
+import sys
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from optimizer import experiment
 import replay_live
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -206,7 +208,7 @@ def run(directory, state, hub, stop):
                        '--open-timeout-ms', '25000', '--tap', metrics + '/exchange.tap'],
                 'events', hub.publish)
         env = dict(os.environ, HFT_TOPOLOGY='host-guest', HFT_VIEW_SESSION=name,
-                   HFT_METRICS_DIR=metrics, HFT_BASELINE_SPEC=str(ROOT / 'scripts/baseline.spec'))
+                   HFT_METRICS_DIR=metrics, HFT_BASELINE_SPEC=str(ROOT / 'configs/baseline.spec'))
         command = ['bash', 'scripts/local_workload.sh', 'build/release', 'baseline',
                    str(directory / 'trial'), '--idle-strategy', 'yield', '--drain-cap', '64']
         log = stack.enter_context((directory / 'launcher.log').open('x'))

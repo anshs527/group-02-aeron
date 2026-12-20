@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Exchange replay trace contract, format version 1 (issue #64, docs/replay-format.md).
+"""Exchange replay trace contract, format version 1 (issue #64, docs/architecture/replay-format.md).
 
 The Python twin of viewer/replay_contract.js, for producers. Python standard
 library only. Both validators check in the same order and return the same

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Packages and verifies exchange replay recordings (issue #70, docs/replay-demo.md).
+"""Packages and verifies exchange replay recordings (issue #70, docs/operations/replay-demo.md).
 
 Python standard library only. No exchange, network or cloud access is needed to
 verify a recording: everything is checked against the acceptance fixture.
@@ -15,9 +15,9 @@ verify a recording: everything is checked against the acceptance fixture.
       Two recordings show the same run: equal records and checkpoints,
       ignoring capture times, process IDs and tap epochs.
 
-A recording is a replay trace, format version 1 (docs/replay-format.md,
+A recording is a replay trace, format version 1 (docs/architecture/replay-format.md,
 issue #64): every line satisfies the contract in scripts/replay_contract.py.
-Besides the reader's record, gap and status lines (docs/live-replay.md), it has:
+Besides the reader's record, gap and status lines (docs/operations/live-replay.md), it has:
   {"type":"header",...}   first line: run metadata (scenario, capture time,
       provenance, logs), participants, the exchange clock and tap observer, and
       the observed "connections" and order and trade "correlation", both
@@ -239,6 +239,7 @@ NOT_OBSERVED = [
 EXCHANGE = "exchange"
 CLOCK = {"id": "exchange-realtime", "at": EXCHANGE, "unit": "ns",
          "source": "CLOCK_REALTIME on the exchange host, read when the tap records the event; for display only"}
+# The v1 observer description is serialized verbatim in archived recordings.
 OBSERVER = {"id": "exchange-tap", "at": EXCHANGE, "clock": CLOCK["id"],
             "description": "opt-in event tap (docs/live-replay.md): a command once the exchange has processed it, "
                            "a reply once the exchange has published it; seq is the exchange's processing order"}

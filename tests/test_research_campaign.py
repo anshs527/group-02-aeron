@@ -4,9 +4,9 @@ import unittest
 from unittest.mock import patch
 import tempfile
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
-from research_campaign import create_plan, execute, pins
-from research_manifest import begin, digest, finish
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from research.campaign import create_plan, execute, pins
+from research.manifest import begin, digest, finish
 
 
 class CampaignTest(unittest.TestCase):
@@ -85,7 +85,7 @@ class CampaignTest(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as directory:
             output = Path(directory)
-            with patch("research_campaign.run_record", side_effect=mock_run):
+            with patch("research.campaign.run_record", side_effect=mock_run):
                 self.assertEqual(execute(output, plan, output, False), 3)
                 self.assertEqual(len(calls), 4)
                 self.assertEqual(execute(output, plan, output, True), 3)

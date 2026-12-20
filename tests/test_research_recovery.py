@@ -2,8 +2,8 @@ import sys
 from pathlib import Path
 import unittest
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
-from research_recovery import recovery
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from research.recovery import recovery
 
 
 class RecoveryTest(unittest.TestCase):

@@ -5,8 +5,8 @@ import unittest
 from unittest import mock
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
-from experiment import BASELINE, DEFAULT_EXPECTED, compare, read_metadata, restore, validate
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from optimizer.experiment import BASELINE, DEFAULT_EXPECTED, compare, read_metadata, restore, validate
 
 
 class ExperimentTest(unittest.TestCase):
@@ -53,7 +53,7 @@ class ExperimentTest(unittest.TestCase):
             for custom in (False, True):
                 if custom:
                     (output / "run.json").write_text(json.dumps({"workload": workload}))
-                with mock.patch("experiment.trial") as trial:
+                with mock.patch("optimizer.experiment.trial") as trial:
                     restore(output, output, recovery)
                 args = trial.call_args.args
                 self.assertEqual(args[3], BASELINE)

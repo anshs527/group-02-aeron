@@ -1,4 +1,4 @@
-// Open-loop workload trader (issue #22, docs/workload.md). Sends a seeded command
+// Open-loop workload trader (issue #22, docs/experiments/workload.md). Sends a seeded command
 // plan on its own schedule over the two client routes, independent of responses,
 // then drains, cancels its remaining orders and reports the accounting.
 #include "../local_trading/options.hpp"
@@ -131,7 +131,7 @@ std::string cpu_affinity() {
     return out;
 }
 
-// Host, build and client configuration for the run record (docs/workload.md
+// Host, build and client configuration for the run record (docs/experiments/workload.md
 // section 8.4). Read after the run: nothing here touches the measured loop.
 std::vector<std::string> environment(const hft::local::Options& config) {
     std::vector<std::string> lines;
@@ -144,8 +144,9 @@ std::vector<std::string> environment(const hft::local::Options& config) {
                         "or CI builds; no performance claim");
     } else {
         lines.push_back("runClass=uncontrolled-release");
-        lines.push_back("runClassNote=not a benchmark: no controlled hardware, isolation or "
-                        "repeated-trial protocol (docs/measurement.md); no performance claim");
+        lines.push_back(
+            "runClassNote=not a benchmark: no controlled hardware, isolation or "
+            "repeated-trial protocol (docs/experiments/measurement.md); no performance claim");
     }
     lines.push_back("build.type=" + build_type);
     lines.push_back("build.sanitizers=" + sanitizers);

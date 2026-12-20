@@ -1,6 +1,6 @@
 // Captures a market-data gap and snapshot recovery (issue #71,
-// docs/replay-demo.md "Market-data recovery") as replay trace body lines
-// (docs/replay-format.md section 11). Runs the consumer's recovery scenario
+// docs/operations/replay-demo.md "Market-data recovery") as replay trace body lines
+// (docs/architecture/replay-format.md section 11). Runs the consumer's recovery scenario
 // (tests/market_data_consumer_test.cpp GapMarksBookStaleThenSnapshotAndBuffered-
 // BatchesRecover) over a real Aeron IPC driver, with the real engine,
 // publisher, transport and consumer:
@@ -81,7 +81,8 @@ class Trace {
 
   private:
     std::ostream& out_;
-    std::uint64_t seq_ = 0; // the subscriber tap's own order (docs/replay-format.md section 6)
+    std::uint64_t seq_ =
+        0; // the subscriber tap's own order (docs/architecture/replay-format.md section 6)
 };
 
 // The exchange: real engine and publisher, sending on real publications.

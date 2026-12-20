@@ -1,4 +1,4 @@
-// Replay view model (issue #72, docs/live-replay.md). Shared by live streaming
+// Replay view model (issue #72, docs/operations/live-replay.md). Shared by live streaming
 // and offline stored-replay files, so both paths interpret events the same way.
 // Plain script (no modules): the viewer must work when opened from file://.
 (function (root) {
@@ -22,7 +22,7 @@
       this.writer = "unknown"; // last writer status from the reader
       this.connection = "offline";
       // Last seq per observer: each observer numbers its own events (a trace
-      // with a gateway tap and an engine tap has two seq 1s, docs/replay-format.md).
+      // with a gateway tap and an engine tap has two seq 1s, docs/architecture/replay-format.md).
       this.lastSeqs = new Map();
       this.restarts = 0;
       this.epoch = undefined; // writer epoch of the current run, when lines carry it
@@ -32,7 +32,7 @@
     add(item) {
       if (!item || typeof item !== "object") return false;
       if (item.type === "header") {
-        // Trace header (docs/replay-format.md): run metadata, not an event.
+        // Trace header (docs/architecture/replay-format.md): run metadata, not an event.
         this.header = item;
         return false;
       }
@@ -163,7 +163,7 @@
       return items.map((item) => JSON.stringify(item)).join("\n") + "\n";
     }
 
-    // ---- Presentation views (issue #70, docs/replay-demo.md). Each takes a
+    // ---- Presentation views (issue #70, docs/operations/replay-demo.md). Each takes a
     // history index (default: the current position). flow, bookAt and tradeAt
     // look only at entries up to it, so seeking backward or forward gives the
     // same answer as stepping there; participants and related deliberately
@@ -326,7 +326,7 @@
 
     // History indices in the selected order's lifecycle: its command, replies,
     // fills, and the cancels and replaces aimed at it (with their rejects),
-    // following the contract's linking (docs/replay-format.md section 8).
+    // following the contract's linking (docs/architecture/replay-format.md section 8).
     // Searches the whole run so a presenter can see where the order goes next.
     related(index) {
       const at = this.at(index);
@@ -438,7 +438,7 @@
     }
   }
 
-  // What to do about each contract error (docs/replay-format.md section 9),
+  // What to do about each contract error (docs/architecture/replay-format.md section 9),
   // shown with the error so the person loading the file knows the next step.
   const HINTS = {
     "not-json": "Open a replay .jsonl file: one JSON object per line.",
@@ -447,9 +447,9 @@
     "missing-header": "The file is empty.",
     "misplaced-header": "A trace has one header, on its first line; were two files joined?",
     "unsupported-format": "This is not an exchange replay trace.",
-    "unsupported-version": "Re-export it with scripts/replay_package.py (docs/replay-demo.md); this viewer reads format versions 1 and 2.",
+    "unsupported-version": "Re-export it with scripts/replay_package.py (docs/operations/replay-demo.md); this viewer reads format versions 1 and 2.",
   };
-  const DEFAULT_HINT = "The file breaks the replay trace contract (docs/replay-format.md); fix the producer or re-export it.";
+  const DEFAULT_HINT = "The file breaks the replay trace contract (docs/architecture/replay-format.md); fix the producer or re-export it.";
 
   // A replay file that cannot be shown: the contract's first error, plus a hint.
   class ReplayFileError extends Error {

@@ -1,4 +1,4 @@
-// Reads the exchange's opt-in event tap (issue #72, docs/live-replay.md) and
+// Reads the exchange's opt-in event tap (issue #72, docs/operations/live-replay.md) and
 // prints one JSON object per line: records, gaps and writer status. Runs in its
 // own process; however slowly it reads, or if it stops, the exchange never waits.
 #include "hft/event_tap.hpp"

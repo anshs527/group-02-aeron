@@ -1,5 +1,5 @@
 // Exchange replay trace contract, format version 1 (issue #64,
-// docs/replay-format.md). The viewer uses this file; producers use its Python
+// docs/architecture/replay-format.md). The viewer uses this file; producers use its Python
 // twin, scripts/replay_contract.py. Both return the same error code and line
 // for every case in tests/fixtures/replay/conformance.json.
 // Plain script (no modules): the viewer must work when opened from file://.

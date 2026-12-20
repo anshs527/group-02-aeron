@@ -33,7 +33,7 @@ struct Options {
     std::chrono::milliseconds md_snapshot_interval{1000};
     md::PublisherLimits md_limits;
     std::chrono::milliseconds timeout{5000};
-    // Issue #72: opt-in read-only event tap (docs/live-replay.md). Exchange only;
+    // Issue #72: opt-in read-only event tap (docs/operations/live-replay.md). Exchange only;
     // empty means off, which is the default and the benchmark configuration.
     std::string event_tap;
     std::uint64_t event_tap_capacity = std::uint64_t{1} << 16;

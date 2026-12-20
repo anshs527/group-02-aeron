@@ -8,12 +8,12 @@ from pathlib import Path
 from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT / "scripts"))
+sys.path.insert(0, str(ROOT))
 sys.dont_write_bytecode = True
-import diagnosis
-import diagnosis_rules as rules
-import experiment
-from experiment import ALLOWED, BASELINE, DEFAULT_EXPECTED, expectations
+from optimizer import diagnosis
+from optimizer import rules
+from optimizer import experiment
+from optimizer.experiment import ALLOWED, BASELINE, DEFAULT_EXPECTED, expectations
 
 
 def control():
@@ -87,7 +87,7 @@ class AllowlistTest(unittest.TestCase):
 
 class ExpectationsTest(unittest.TestCase):
     def test_baseline_spec_derives_the_default_gate(self):
-        spec = (ROOT / "scripts/baseline.spec").read_text()
+        spec = (ROOT / "configs/baseline.spec").read_text()
         self.assertEqual(expectations(spec), DEFAULT_EXPECTED)
 
     def test_fractional_count_rejected(self):

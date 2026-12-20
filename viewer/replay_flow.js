@@ -1,10 +1,10 @@
 // @ts-check
-// Order flow through the exchange (issue #67, docs/replay-demo.md "Order flow").
+// Order flow through the exchange (issue #67, docs/operations/replay-demo.md "Order flow").
 //
 // What the diagram draws, computed from the trace alone so that it can be
 // tested without a browser:
 // - flowGraph(model): nodes and directed edges. With a header, the edges are
-//   its observed connections (docs/replay-format.md section 7), and only the
+//   its observed connections (docs/architecture/replay-format.md section 7), and only the
 //   participants they use. So a gateway and a matching engine appear
 //   separately only when the trace observed hops through them; otherwise there
 //   is one combined exchange. A headerless stream derives the same edges from

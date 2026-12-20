@@ -4,9 +4,9 @@ import unittest
 from pathlib import Path
 from unittest.mock import Mock
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
-from experiment import BASELINE, LATENCY_KEYS, SEEDS
-from experiment_search import CONFIRM_SEEDS, GRID, search
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from optimizer.experiment import BASELINE, LATENCY_KEYS, SEEDS
+from optimizer.search import CONFIRM_SEEDS, GRID, search
 
 
 class SearchTest(unittest.TestCase):

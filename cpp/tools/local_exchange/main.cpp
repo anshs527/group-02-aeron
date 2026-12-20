@@ -136,7 +136,7 @@ int main(int argc, char** argv) {
         }
         std::signal(SIGINT, hft::local::stop);
         std::signal(SIGTERM, hft::local::stop);
-        // Off unless --event-tap is given (never in benchmarks, docs/live-replay.md).
+        // Off unless --event-tap is given (never in benchmarks, docs/operations/live-replay.md).
         // Created before the clients connect, so a viewer can attach first.
         // Writing never waits; a slow or absent reader only misses records.
         std::unique_ptr<hft::tap::Writer> tap;

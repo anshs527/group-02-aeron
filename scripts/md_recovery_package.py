@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""Market-data recovery recordings (issue #71, docs/replay-demo.md "Market-data recovery").
+"""Market-data recovery recordings (issue #71, docs/operations/replay-demo.md "Market-data recovery").
 
   capture  Run md_recovery_capture over a real Aeron IPC driver
            (scripts/market_data_ipc.sh) and package what it recorded.
-  package  Add the version 2 header (docs/replay-format.md section 11) to a
+  package  Add the version 2 header (docs/architecture/replay-format.md section 11) to a
            capture's body: participants, clocks, observers, provenance, the
            derived connections, and the recovery facts checked below.
   verify   Check a packaged recording: the replay contract, then the recovery

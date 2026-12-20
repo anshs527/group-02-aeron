@@ -1,5 +1,5 @@
 // Range, precision, overflow and sample-count tests for the HdrHistogram wrapper
-// (issue #23, docs/workload.md section 8).
+// (issue #23, docs/experiments/workload.md section 8).
 #include "hft/latency_histogram.hpp"
 
 #include <gtest/gtest.h>

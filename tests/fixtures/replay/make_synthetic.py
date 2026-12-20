@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Writes the SYNTHETIC replay traces in this directory (docs/replay-format.md section 10).
+"""Writes the SYNTHETIC replay traces in this directory (docs/architecture/replay-format.md section 10).
 
 Nothing here was observed: identifiers follow the acceptance fixtures, and the
 timestamps are small made-up numbers. Header connections and correlation come

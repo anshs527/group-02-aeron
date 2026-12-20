@@ -7,7 +7,7 @@ out=$(mktemp -d "$PWD/build/release/baselines/run.XXXXXXXX")
 echo "Baseline evidence $out"
 cmake --preset release -DHFT_SANITIZERS=OFF >"$out/configure.log" 2>&1
 cmake --build --preset release >"$out/build.log" 2>&1
-cp scripts/{baseline.spec,local_workload.sh,run_baseline.sh,baseline_report.py} build/release/CMakeCache.txt "$out/"
+cp configs/baseline.spec scripts/{local_workload.sh,run_baseline.sh,baseline_report.py} build/release/CMakeCache.txt "$out/"
 git diff --binary HEAD >"$out/source.patch"
 lscpu >"$out/cpu.txt" || echo unavailable >>"$out/cpu.txt"
 systemd-detect-virt >"$out/virtualization.txt" || true

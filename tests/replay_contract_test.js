@@ -1,4 +1,4 @@
-// Replay trace contract checks (issue #64, docs/replay-format.md), viewer side.
+// Replay trace contract checks (issue #64, docs/architecture/replay-format.md), viewer side.
 // Runs every case in tests/fixtures/replay/conformance.json through
 // viewer/replay_contract.js. tests/replay_contract_test.py runs the same cases
 // through the producer's validator, so the two must agree on every code and line.

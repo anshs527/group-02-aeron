@@ -1,4 +1,4 @@
-"""Replay trace contract checks (issue #64, docs/replay-format.md), Python side.
+"""Replay trace contract checks (issue #64, docs/architecture/replay-format.md), Python side.
 
 Runs every case in tests/fixtures/replay/conformance.json through
 scripts/replay_contract.py. tests/replay_contract_test.js runs the same cases
