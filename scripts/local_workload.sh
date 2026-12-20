@@ -141,7 +141,8 @@ run() {
     local run_id=${runtime##*/}
     mkfifo "$runtime/control"
     exec 8<>"$runtime/control"
-    [[ $commit =~ ^[0-9a-f]{40}$ ]] || { echo "Clean commit required" >&2; exit 1; }
+    [[ $commit_diff == clean ]] || { echo "Clean commit required" >&2; exit 1; }
+    commit=$(git -C "$root" rev-parse HEAD)
     revision=$("${remote[@]}" "cat /opt/hft/source-revision.txt")
     if [[ $revision != "$commit" ]]; then
       local runtime_digest guest_digest
