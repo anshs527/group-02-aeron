@@ -246,7 +246,7 @@ run() {
   "${trader_cpu[@]}" "$build/bin/workload_trader" --aeron-dir "$trader_directory" "${args[@]}" --workload "$spec" "${tuning[@]}" \
     --metadata-out "$logs/$tag-metadata.txt" --results-dir "$logs/$tag-results" \
     --commit "$commit" --commit-diff "$commit_diff" >"$logs/$tag-trader.log" 2>&1 &
-  local trader=$!
+  local trader=$! sampler=
   if [[ -n ${view:-} ]]; then echo "$trader" >"$HFT_METRICS_DIR/service.pid"; fi
   if [[ ${HFT_RESEARCH_RESOURCES:-0} == 1 ]]; then
     local -a environment_args=()
@@ -256,6 +256,7 @@ run() {
     python3 "$root/scripts/research_resources.py" "$driver" "$exchange" "$trader" \
       --aeron-reader "$build/bin/aeron_positions" --aeron-dir "$runtime/aeron" \
       "${trader_driver_args[@]}" "${environment_args[@]}" >"$logs/$tag-resources.jsonl" 2>"$logs/$tag-resources.err" &
+    sampler=$!
   fi
   if [[ $scenario == overload ]]; then
     for ((i=0;i<100;++i)); do
@@ -297,6 +298,10 @@ run() {
     "${remote[@]}" "cat /tmp/$run_id/driver.log" >"$logs/guest-driver.log"
   fi
   [[ $status == 0 ]] || { echo "$tag: exchange status $status (resting orders?)" >&2; exit 1; }
+  if [[ -n $sampler ]]; then
+    wait "$sampler" || { echo "$tag: resource sampler failed; see $tag-resources.err" >&2; exit 1; }
+    [[ -s $logs/$tag-resources.jsonl ]] || { echo "$tag: resource sampler produced no evidence" >&2; exit 1; }
+  fi
   # Measured runs never stream: the event tap (issue #72) must be off.
   if [[ -n ${view:-} ]]; then
     grep -q '^EXCHANGE EVENT TAP' "$logs/$tag-exchange.log"
