@@ -512,7 +512,8 @@ void Runner::answer(std::size_t position, State outcome, Nanos at, RejectReason 
             const auto slot = static_cast<std::size_t>(reason);
             ++reject_reasons_[phase][slot < reject_reason_slots ? slot : 0];
         }
-        // The one place a latency sample is recorded: an on-time terminal answer.
+        if (outcome == State::accepted && measured_send(record.sent_at))
+            latencies_.accepted_ack.record(response);
         if (phase_of(position) == Phase::measurement) {
             const auto kind =
                 static_cast<std::size_t>(outcome == State::accepted    ? Outcome::accepted
@@ -661,6 +662,14 @@ void Runner::on_event(std::uint32_t recipient, const OrderEvent& event, TimePoin
                 return;
             }
             record.last_trade_id = e->trade_id;
+            if (at < record.sent_at) {
+                fail("fill precedes publication");
+                return;
+            }
+            if (measured_send(record.sent_at)) {
+                auto& histogram = remaining ? latencies_.partial_fill : latencies_.final_fill;
+                histogram.record(at - record.sent_at);
+            }
             record.filled += e->fill_quantity;
             ++counters_for(*p).fills;
             if (remaining == 0)
@@ -795,7 +804,8 @@ std::string Runner::check_invariants() const {
         out << "measurement: sendLag samples != sent; ";
     if (latencies_.offer.count() + latencies_.offer.overflow() != m.sent)
         out << "measurement: offer samples != sent; ";
-    if (overflow)
+    if (overflow || latencies_.accepted_ack.overflow() || latencies_.partial_fill.overflow() ||
+        latencies_.final_fill.overflow())
         out << "measurement: latency above histogram.highestNs (overflow); ";
     return out.str();
 }
@@ -932,6 +942,9 @@ std::string metadata(const Runner& runner, const std::vector<std::string>& extra
         put_histogram(out, "response." + name, l.response[o]);
         put_histogram(out, "service." + name, l.service[o]);
     }
+    put_histogram(out, "fill.partial", l.partial_fill);
+    put_histogram(out, "fill.final", l.final_fill);
+    put_histogram(out, "ack.accepted", l.accepted_ack);
     put_histogram(out, "sendLag", l.send_lag);
     put_histogram(out, "offer", l.offer);
     const auto invariants = runner.check_invariants();
@@ -954,6 +967,9 @@ void write_histograms(const Runner& runner, const std::string& directory) {
         all.emplace_back("response." + name, &l.response[o]);
         all.emplace_back("service." + name, &l.service[o]);
     }
+    all.emplace_back("fill.partial", &l.partial_fill);
+    all.emplace_back("fill.final", &l.final_fill);
+    all.emplace_back("ack.accepted", &l.accepted_ack);
     all.emplace_back("sendLag", &l.send_lag);
     all.emplace_back("offer", &l.offer);
     std::ostringstream raw;

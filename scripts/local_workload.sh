@@ -91,6 +91,27 @@ for ((i=0;i<100;++i)); do
 done
 [[ -s $runtime/aeron/cnc.dat ]] || { echo 'Driver readiness timeout' >&2; exit 1; }
 args=(--aeron-dir "$runtime/aeron" --startup-timeout-ms 10000 --timeout-ms 5000)
+topology=${HFT_TOPOLOGY:-ipc}
+case $topology in
+  ipc) ;;
+  host-guest)
+    [[ $scenario == baseline || $scenario == steady ]] || exit 2
+    vm="$root/infra/vagrant"
+    exec 9<"$vm/Vagrantfile"
+    flock -n 9 || { echo "VM session already active" >&2; exit 1; }
+    (cd "$vm" && timeout 12s vagrant ssh-config exchange) >"$runtime/ssh"
+    remote=(ssh -T -F "$runtime/ssh" -o ConnectTimeout=5 -o BatchMode=yes
+      -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$vm/.vagrant/known_hosts" exchange)
+    host=192.168.249.1 guest=192.168.249.11
+    ip -4 route get "$guest" | grep -F "src $host " >"$logs/route.log"
+    "${remote[@]}" "ip -4 route get $host" | grep -F "src $guest " >>"$logs/route.log"
+    args+=(--a-command-channel "aeron:udp?endpoint=$guest:18001|interface=$host"
+      --a-event-channel "aeron:udp?endpoint=$host:18002|interface=$host"
+      --b-command-channel "aeron:udp?endpoint=$guest:18003|interface=$host"
+      --b-event-channel "aeron:udp?endpoint=$host:18004|interface=$host")
+    ;;
+  *) echo "Unknown topology" >&2; exit 2 ;;
+esac
 # Identity of uncommitted tracked changes; untracked files are not included.
 # clean: no diff; a SHA-256: a diff; unknown: no usable Git metadata (for example
 # a source archive without .git, or one unpacked inside another repository).
@@ -112,13 +133,47 @@ value() { sed -n "s/^$2=//p" "$1"; }
 
 # run <tag>: one exchange and one trader. Leaves $logs/<tag>-*.log and metadata.
 run() {
-  local tag=$1
-  "$build/bin/local_exchange" "${args[@]}" >"$logs/$tag-exchange.log" 2>&1 &
+  local tag=$1 view=
+  if [[ $topology == host-guest ]]; then
+    view=${HFT_VIEW_SESSION:-}
+    [[ -z $view || $view =~ ^hft-[a-z0-9_]{8}$ ]] || exit 2
+    if [[ -n $view ]]; then printf '%s\n' "$runtime/aeron" >"$HFT_METRICS_DIR/driver.path"; fi
+    local run_id=${runtime##*/}
+    mkfifo "$runtime/control"
+    exec 8<>"$runtime/control"
+    [[ $commit_diff == clean ]] || { echo "Clean commit required" >&2; exit 1; }
+    commit=$(git -C "$root" rev-parse HEAD)
+    revision=$("${remote[@]}" "cat /opt/hft/source-revision.txt")
+    if [[ $revision != "$commit" ]]; then
+      local runtime_digest guest_digest
+      runtime_digest=$(git -C "$root" ls-tree -r HEAD -- CMakeLists.txt CMakePresets.json cmake cpp schemas scripts infra/vagrant requirements-ubuntu.txt | sha256sum | cut -d' ' -f1)
+      guest_digest=$("${remote[@]}" "cat /opt/hft/source-runtime.txt 2>/dev/null" || true)
+      [[ $guest_digest == "$runtime_digest" ]] || {
+        echo "Guest runtime differs. Run bash infra/vagrant/refresh.sh" >&2
+        exit 1
+      }
+    fi
+    printf '%s\n' "$revision" >"$logs/guest-revision.txt"
+    sha256sum "$spec" >"$logs/workload.sha256"
+    "${remote[@]}" "timeout -k 3s 48s bash /opt/hft/infra/vagrant/guest.sh exchange session $run_id host-guest $view" \
+      <"$runtime/control" 8>&- >"$logs/$tag-exchange.log" 2>&1 &
+  else
+    "$build/bin/local_exchange" "${args[@]}" >"$logs/$tag-exchange.log" 2>&1 &
+  fi
   local exchange=$!; pids+=("$exchange")
+  if [[ $topology == host-guest ]]; then
+    for ((i=0; i<100; ++i)); do
+      grep -qx 'DRIVER READY' "$logs/$tag-exchange.log" && break
+      kill -0 "$exchange" || exit 1
+      sleep .1
+    done
+    grep -qx 'DRIVER READY' "$logs/$tag-exchange.log"
+  fi
   "$build/bin/workload_trader" "${args[@]}" --workload "$spec" "${tuning[@]}" \
     --metadata-out "$logs/$tag-metadata.txt" --results-dir "$logs/$tag-results" \
     --commit "$commit" --commit-diff "$commit_diff" >"$logs/$tag-trader.log" 2>&1 &
   local trader=$!; pids+=("$trader")
+  if [[ -n ${view:-} ]]; then echo "$trader" >"$HFT_METRICS_DIR/service.pid"; fi
   if [[ $scenario == overload ]]; then
     for ((i=0;i<100;++i)); do
       grep -q '^WORKLOAD READY' "$logs/$tag-trader.log" && break
@@ -139,13 +194,35 @@ run() {
     echo "resumed exchange at $(date +%s%N)" >>"$logs/$tag-pause.log"
   fi
   local status=0
-  wait "$trader" || status=$?
+  if [[ $topology == host-guest ]]; then
+    local finished
+    wait -n -p finished "$trader" "$exchange" || status=$?
+    if [[ ${finished:-} != "$trader" ]]; then
+      pids=("$driver" "$trader")
+      echo "$tag: guest exchange ended before trader (status $status)" >&2
+      exit 1
+    fi
+  else
+    wait "$trader" || status=$?
+  fi
+  pids=("$driver" "$exchange")
   [[ $status == 0 ]] || { echo "$tag: trader status $status" >&2; exit 1; }
-  kill -TERM "$exchange"
+  if [[ $topology == host-guest ]]; then
+    echo stop >&8
+    exec 8>&-
+  else
+    kill -TERM "$exchange"
+  fi
   status=0; wait "$exchange" || status=$?
+  pids=("$driver")
+  if [[ $topology == host-guest ]]; then
+    "${remote[@]}" "cat /tmp/$run_id/driver.log" >"$logs/guest-driver.log"
+  fi
   [[ $status == 0 ]] || { echo "$tag: exchange status $status (resting orders?)" >&2; exit 1; }
   # Measured runs never stream: the event tap (issue #72) must be off.
-  if grep -q '^EXCHANGE EVENT TAP' "$logs/$tag-exchange.log"; then
+  if [[ -n ${view:-} ]]; then
+    grep -q '^EXCHANGE EVENT TAP' "$logs/$tag-exchange.log"
+  elif grep -q '^EXCHANGE EVENT TAP' "$logs/$tag-exchange.log"; then
     echo "$tag: event tap enabled in a workload run" >&2; exit 1
   fi
   # Every published command was processed and every event was received.
@@ -169,10 +246,10 @@ check_histograms() {
   [[ $(value "$meta" format) == 2 && $(value "$meta" latency.unit) == ns &&
      $(value "$meta" runClass) =~ ^(functional-validation|uncontrolled-release)$ ]] ||
     { echo "$tag: metadata format, unit or runClass missing" >&2; exit 1; }
-  [[ $(grep -c '^histogram=' "$results/histograms.txt") == 10 ]] ||
-    { echo "$tag: histograms.txt does not hold 10 histograms" >&2; exit 1; }
+  [[ $(grep -c '^histogram=' "$results/histograms.txt") == 13 ]] ||
+    { echo "$tag: histograms.txt does not hold 13 histograms" >&2; exit 1; }
   for name in response.all service.all response.accepted response.cancelled response.rejected \
-              service.accepted service.cancelled service.rejected sendLag offer; do
+              service.accepted service.cancelled service.rejected ack.accepted fill.partial fill.final sendLag offer; do
     [[ -s $results/$name.hgrm ]] || { echo "$tag: missing $name.hgrm" >&2; exit 1; }
     [[ $(value "$meta" "latency.$name.overflow") == 0 ]] || { echo "$tag: $name overflow" >&2; exit 1; }
     grep -q "^histogram=$name unit=ns lowest=1 highest=3600000000000 significantDigits=3 totalCount=$(value "$meta" "latency.$name.count") overflow=0 " \

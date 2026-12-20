@@ -1,11 +1,22 @@
 #!/usr/bin/env bash
 set -euo pipefail
 umask 077
-cd /opt/hft
 role=$1 scenario=$2 run=$3
+preset=debug
+host_guest=0
+if [[ ${4:-} == host-guest ]]; then
+  host_guest=1
+  preset=release
+fi
+if [[ $host_guest == 1 && $role == trader ]]; then
+  cd "$(dirname "$0")/../.."
+else
+  cd /opt/hft
+fi
 state="/tmp/$run"
 mkdir -p "$state"
 runtime=$(mktemp -d "/dev/shm/hft-$role.XXXXXXXX")
+demo_dir=
 driver= service= monitor= impaired_nic=
 cleanup() {
   local status=$?
@@ -27,6 +38,10 @@ cleanup() {
     fi
   fi
   wait || true
+  if [[ -n $demo_dir ]]; then
+    rm -f -- "$demo_dir/driver.path" "$demo_dir/service.pid" "$demo_dir/exchange.tap" "$demo_dir/local_exchange.v1"
+    rmdir "$demo_dir"
+  fi
   rm -rf -- "$runtime"
   exit "$status"
 }
@@ -34,6 +49,7 @@ trap cleanup EXIT
 trap 'exit 143' TERM
 trap 'exit 130' INT
 exchange=192.168.249.11 trader=192.168.249.12
+if [[ $host_guest == 1 ]]; then trader=192.168.249.1; fi
 local_ip=$exchange peer_ip=$trader
 if [[ $role == trader ]]; then local_ip=$trader peer_ip=$exchange; fi
 route=$(ip route get "$peer_ip" from "$local_ip")
@@ -59,15 +75,20 @@ ip -br address
 uname -a
 nproc
 free -m
-df -h /opt/hft /dev/shm
+df -h . /dev/shm
 timedatectl show -p NTPSynchronized || true
+if [[ $scenario == workload ]]; then
+  date -u +%s.%N
+  if command -v chronyc >/dev/null; then chronyc tracking || true; fi
+fi
 fixture=tests/fixtures/acceptance/partial_fill_then_cancel.txt
 sha256sum "$fixture"
-cat build/debug/dependency-manifest.txt
+if [[ $scenario == workload ]]; then preset=release; fi
+cat "build/$preset/dependency-manifest.txt"
 echo "AERON_DIR=$runtime"
 export AERON_DIR="$runtime" AERON_THREADING_MODE=SHARED AERON_SPIES_SIMULATE_CONNECTION=false
 export AERON_TERM_BUFFER_LENGTH=65536 AERON_RCV_INITIAL_WINDOW_LENGTH=16384
-build=build/debug/bin
+build="build/$preset/bin"
 "$build/aeronmd_s" >"$state/driver.log" 2>&1 &
 driver=$!
 for ((i=0; i<100; i++)); do
@@ -86,6 +107,36 @@ args=(--aeron-dir "$runtime" --startup-timeout-ms "$startup_ms" --timeout-ms "$t
   --b-event-channel "aeron:udp?endpoint=$trader:18004|interface=$local_ip")
 printf '%s\n' "${args[@]}"
 case "$role:$scenario" in
+  exchange:session)
+    if [[ -n ${5:-} ]]; then
+      [[ $5 =~ ^hft-[a-z0-9_]{8}$ ]] || exit 2
+      mkdir -m 700 "/dev/shm/$5"
+      demo_dir="/dev/shm/$5"
+      printf '%s\n' "$runtime" >"$demo_dir/driver.path"
+      export HFT_STAGE_TIMING=1
+      export HFT_METRICS_DIR="$demo_dir"
+      args+=(--event-tap "$demo_dir/exchange.tap")
+    fi
+    echo "DRIVER READY"
+    "$build/local_exchange" "${args[@]}" &
+    ;;
+  exchange:workload)
+    "$build/local_exchange" "${args[@]}" &
+    ;;
+  trader:workload)
+    if [[ ${4:-} == host-guest ]]; then shift; fi
+    seed=$4 idle=$5 drain=$6
+    [[ $seed =~ ^(22|23|24|25|26|27)$ && $idle =~ ^(yield|spin)$ ]]
+    [[ $drain =~ ^([1-9]|[1-5][0-9]|6[0-4])$ ]]
+    sed "s/^seed=22$/seed=$seed/" scripts/baseline.spec >"$state/workload.spec"
+    if [[ $host_guest == 1 ]]; then
+      revision=$(git rev-parse HEAD)
+    else
+      read -r revision <source-revision.txt
+    fi
+    "$build/workload_trader" "${args[@]}" --workload "$state/workload.spec" --commit "$revision" \
+      --idle-strategy "$idle" --drain-cap "$drain" --results-dir "$state/results" &
+    ;;
   exchange:no-peer)
     "$build/local_exchange" "${args[@]}" &
     ;;
@@ -109,7 +160,19 @@ case "$role:$scenario" in
     ;;
 esac
 if [[ -z $service ]]; then service=$!; fi
-if [[ $role == exchange && $scenario =~ ^(happy|loss|reorder|slow-consumer)$ ]]; then
+if [[ -n $demo_dir ]]; then echo "$service" >"$demo_dir/service.pid"; fi
+if [[ $role:$scenario == exchange:session ]]; then
+  while kill -0 "$service" 2>/dev/null; do
+    if read -r -t .2 instruction; then
+      [[ $instruction == stop ]] || exit 1
+      kill -TERM "$service"
+      break
+    else
+      (( $? > 128 )) || exit 1
+    fi
+  done
+fi
+if [[ $role == exchange && $scenario =~ ^(happy|loss|reorder|slow-consumer|workload)$ ]]; then
   while kill -0 "$service" 2>/dev/null && [[ ! -e $state/stop ]]; do sleep .1; done
   if [[ -e $state/stop ]]; then kill -TERM "$service"; fi
 fi
