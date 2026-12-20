@@ -138,3 +138,33 @@ about five observations. Report outstanding, timeouts, late replies,
 send failures and overflow alongside results. Reject invalid trials.
 Use workload.md section 8 for scheduled-cohort denominators and censoring.
 Never combine timestamps across machines. A host and guest share hardware.
+
+## Local workload metric dictionary
+
+All four workload timestamps use the trader's monotonic clock. The sample
+cohort follows scheduled phase, including an on-time answer received during
+drain for a measurement-phase command.
+
+```text
+scheduled arrival → pre-send attempt → successful publication → terminal answer
+|← sendLag       →|← offer          →|← service             →|
+|← response                                                 →|
+```
+
+| Metric | Source and denominator | Interpretation |
+|---|---|---|
+| `latency.response.*`, ns | One sample per on-time correlated answer, grouped by accepted, cancelled and rejected and merged as `all` | Includes workload scheduling lag and offer time. Fills are separate events. |
+| `latency.service.*`, ns | Same answer cohort, timed from successful publication as observed by the trader | Includes transport after publication, exchange processing and trader polling. It is a client-observed interval. |
+| `latency.sendLag` and `latency.offer`, ns | One sample per successful measurement send in each histogram | Lag ends before command encoding. Offer includes encoding and retries. |
+| `offeredRate`, commands/s | Scheduled measurement commands divided by planned measurement duration, integer quotient | For a burst, this is the measurement-wide rate. |
+| `achievedSendRate`, commands/s | Successful measurement send intervals divided by elapsed time from first to last measurement send | A single send provides no interval. |
+| `achievedAnswerRate`, commands/s | On-time measurement answers divided by `measurementWallNs` from first measurement send to last on-time measurement answer | Rejects count as completed answers. Use this exact denominator for reconciliation. |
+| Market-data gap and recovery | Sequenced consumer events and recovery capture | This checkout has no correlated measurement-workload market-data latency histogram. |
+| Exchange stage timing | Optional exchange-local dispatch, matching and publish histograms | Enable with `HFT_STAGE_TIMING=1`. Samples use the exchange clock and whole-session scope. See [the research workflow](research.md) for exact boundaries. |
+
+Raw percentile values use the upper edge of the ranked HdrHistogram bucket.
+Empty histograms print `none`. Censored percentiles can be `unobserved`.
+The `latency.*.p99.all` fields use workload denominators, while
+`latency.*.p99` uses observed samples. A low p99.9 sample count limits tail
+interpretation even when no samples were lost. Business rejection reasons,
+late replies, timeouts, cleanup and fills remain distinct counters.

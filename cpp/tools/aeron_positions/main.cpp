@@ -9,7 +9,17 @@
 namespace {
 void print_position(int64_t value, int32_t id, int32_t type, const uint8_t* bytes, size_t length,
                     const char*, size_t, void*) {
-    if (type != AERON_COUNTER_SENDER_POSITION_TYPE_ID &&
+    if (type == AERON_COUNTER_SYSTEM_COUNTER_TYPE_ID) {
+        int32_t system_id{};
+        if (length >= sizeof(system_id)) {
+            std::memcpy(&system_id, bytes, sizeof(system_id));
+            std::cout << "system\t" << id << '\t' << system_id << '\t' << value << '\n';
+        }
+        return;
+    }
+    if (type != AERON_COUNTER_SUBSCRIPTION_POSITION_TYPE_ID &&
+        type != AERON_COUNTER_PUBLISHER_POSITION_TYPE_ID &&
+        type != AERON_COUNTER_SENDER_POSITION_TYPE_ID &&
         type != AERON_COUNTER_RECEIVER_POSITION_TYPE_ID)
         return;
 
@@ -21,7 +31,8 @@ void print_position(int64_t value, int32_t id, int32_t type, const uint8_t* byte
         value < 0)
         return;
     const std::string_view channel(key.channel, static_cast<size_t>(key.channel_length));
-    if (!channel.starts_with("aeron:udp?") || channel.find_first_of("\r\n\t") != channel.npos)
+    if ((channel != "aeron:ipc" && !channel.starts_with("aeron:udp?")) ||
+        channel.find_first_of("\r\n\t") != channel.npos)
         return;
     std::cout << type << '\t' << id << '\t' << key.registration_id << '\t' << key.session_id << '\t'
               << key.stream_id << '\t' << value << '\t' << channel << '\n';

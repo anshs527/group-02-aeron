@@ -15,7 +15,12 @@ def positions(metrics):
         return []
     records = []
     for line in text.splitlines():
-        kind, counter, registration, session, stream_id, position, channel = line.split("\t")
+        fields = line.split("\t")
+        if len(fields) != 7 or fields[0] not in ("2", "5"):
+            continue
+        kind, counter, registration, session, stream_id, position, channel = fields
+        if not channel.startswith("aeron:udp?"):
+            continue
         parts = dict(option.split("=", 1) for option in channel[10:].split("|") if "=" in option)
         if "endpoint" in parts:
             records.append(dict(kind=int(kind), counter=int(counter), registration=registration,
