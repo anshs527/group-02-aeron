@@ -301,8 +301,10 @@ int run(const std::string& directory, std::ostream& out) {
     //    3 after 1 and keeps its old book, stale.
     const auto before_gap = sub.book();
     exchange.capture_snapshot();
+    const auto gap_publish_start = std::chrono::steady_clock::now();
     exchange.submit({2, 2, symbol, Side::buy, 98, 1});
     sub.until([&] { return sub.consumer.stats().gaps == 1; }, "the sequence gap");
+    const auto gap_detected = std::chrono::steady_clock::now();
     require(sub.consumer.stale(), "stale after the gap");
     require(std::string(sub.consumer.last_failure()) == "sequence gap",
             "failure is a sequence gap");
@@ -312,6 +314,7 @@ int run(const std::string& directory, std::ostream& out) {
     exchange.deliver_snapshot();
     sub.until([&] { return sub.consumer.synchronized() && sub.consumer.sequence() == 3; },
               "recovery at seq 3");
+    const auto recovered = std::chrono::steady_clock::now();
     require(sub.book() == exchange.book(), "recovered book equals the engine's at seq 3");
 
     // 5. Normal updates resume: an aggressive buy takes 2 of the 5 at 101.
@@ -321,6 +324,12 @@ int run(const std::string& directory, std::ostream& out) {
     require(sub.consumer.stats().gaps == 1, "exactly one gap");
     trace.line("{\"type\":\"status\",\"state\":\"closed\",\"epoch\":" + std::to_string(session) +
                "}");
+    const auto ns = [](auto duration) {
+        return std::chrono::duration_cast<std::chrono::nanoseconds>(duration).count();
+    };
+    std::cerr << "RECOVERY TIMING gapPublishToDetectionNs=" << ns(gap_detected - gap_publish_start)
+              << " detectionToSynchronizedNs=" << ns(recovered - gap_detected)
+              << " missingSequences=1 finalSequence=" << sub.consumer.sequence() << '\n';
     std::cerr << "RECOVERY CAPTURE OK sequence=" << sub.consumer.sequence()
               << " gaps=" << sub.consumer.stats().gaps
               << " recoveries=" << sub.consumer.stats().recoveries_completed

@@ -29,6 +29,7 @@ struct StageTimes {
         histogram.record(static_cast<std::uint64_t>(ns.count()));
     }
     void report() const {
+        std::cout << "STAGE MODE exchange-local scope=whole-session unit=ns\n";
         for (const auto& [name, histogram] :
              {std::pair{"dispatch", &dispatch}, {"matching", &matching}, {"publish", &publish}}) {
             histogram->write_raw(std::cout, name);
@@ -46,7 +47,8 @@ class MatchingSink final : public hft::CommandSink {
     std::optional<StageTimes> stages;
     MatchingSink() {
         events.reserve(16);
-        if (std::getenv("HFT_STAGE_TIMING"))
+        if (const auto* mode = std::getenv("HFT_STAGE_TIMING");
+            mode && std::string_view(mode) == "1")
             stages.emplace();
     }
     template <class Operation> void measure(Operation operation) {
