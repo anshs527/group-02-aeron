@@ -196,6 +196,11 @@ foreach(suite IN ITEMS experiment experiment_search diagnosis)
   set_tests_properties(python_${suite} PROPERTIES LABELS "unit;experiment" TIMEOUT 30
     ENVIRONMENT "PYTHONDONTWRITEBYTECODE=1")
 endforeach()
+add_test(NAME python_research
+  COMMAND "${Python3_EXECUTABLE}" -m unittest discover -s "${CMAKE_CURRENT_SOURCE_DIR}/tests"
+          -p "test_research_*.py")
+set_tests_properties(python_research PROPERTIES LABELS "unit;experiment" TIMEOUT 30
+  ENVIRONMENT "PYTHONDONTWRITEBYTECODE=1")
 add_test(NAME python_experiment_recovery
   COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_experiment_recovery.py")
 set_tests_properties(python_experiment_recovery PROPERTIES LABELS "integration;experiment"

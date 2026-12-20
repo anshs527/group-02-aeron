@@ -91,10 +91,13 @@ def compare(pairs):
     return {"improved": improved, "samples": samples}
 
 
-def trial(build, directory, spec, settings, recovery=None, plan=DEFAULT_EXPECTED):
+def trial(build, directory, spec, settings, recovery=None, plan=DEFAULT_EXPECTED, *,
+          research_env=None):
     idle, drain = settings
     env = os.environ.copy()
     env.pop("HFT_METRICS_DIR", None)
+    if research_env is not None:
+        env.update(research_env)
     env["HFT_BASELINE_SPEC"] = str(spec)
     command = ["bash", "scripts/local_workload.sh", str(build), "baseline", str(directory),
                "--idle-strategy", idle, "--drain-cap", str(drain)]
