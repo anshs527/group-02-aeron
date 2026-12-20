@@ -233,20 +233,20 @@ def run(directory, state, hub, stop):
         if trial.returncode:
             raise RuntimeError('See launcher.err')
         data = experiment.read_metadata(directory / 'trial/first-metadata.txt')
-        state['summary'] = experiment.validate(data, experiment.BASELINE)
+        summary = experiment.validate(data, experiment.BASELINE)
         exchange = (directory / 'trial/first-exchange.log').read_text()
         stages = re.findall(r'^STAGE (\w+) count=(\d+) p99Ns=(\d+)$', exchange, re.MULTILINE)
-        state['stages'] = {label: dict(count=int(count), p99Ns=int(ns))
-                           for label, count, ns in stages}
+        stage_summary = {label: dict(count=int(count), p99Ns=int(ns))
+                         for label, count, ns in stages}
         if not all(key in state for key in ('hostActive', 'guestActive')):
             raise RuntimeError('Missing service telemetry. Check host.err and guest.err')
-        if (set(state['stages']) != {'matching', 'dispatch', 'publish'} or
-                state['stages']['publish']['count'] != int(data['events']) or
+        if (set(stage_summary) != {'matching', 'dispatch', 'publish'} or
+                stage_summary['publish']['count'] != int(data['events']) or
                 not (directory / 'events.jsonl').exists() or hub.next_id <= 3):
             raise RuntimeError('Guest stages or replay unavailable')
-        state['state'] = 'completed'
-        save(directory / 'session.json', state)
-        stop.wait(1.5)
+    state.update(summary=summary, stages=stage_summary, state='completed')
+    save(directory / 'session.json', state)
+    stop.wait(1.5)
 
 
 def main():
