@@ -120,6 +120,37 @@ do not install these libraries globally or hand-edit generated codecs. See the
 [README](../README.md#clean-checkout-build-and-tests) for additional build
 commands and the [verification record](verification.md) for results and limits.
 
+## Docker test toolchain
+
+`docker/Dockerfile` packages the CI toolchain for hosts that lack it (x86-64
+only). It holds tools, not sources: `scripts/docker_test.sh` builds the image,
+mounts this checkout at `/src`, and runs the CI steps as the calling user.
+
+```bash
+bash scripts/docker_test.sh            # debug preset; also release or asan
+bash scripts/docker_test.sh shell      # interactive shell with the tools
+```
+
+It runs the format check, configure with `HFT_REQUIRE_REPLAY_TESTS=ON`, build,
+`ctest -L unit`, `ctest -L integration` and the Terraform checks, and writes to
+`build/<preset>` in the checkout. The container uses `--shm-size=1g` because
+several scripts place files in `/dev/shm`. Chrome runs through a wrapper with
+`--no-sandbox`, because Docker's default seccomp profile blocks Chrome's
+sandbox; the container is the isolation boundary. A container is not native
+Ubuntu 24.04 hardware, and `scripts/local_trading_udp_faults.sh` (not in CTest)
+needs user namespaces that this container does not grant.
+
+| Component | Pin |
+| --- | --- |
+| Base image | `ubuntu:24.04@sha256:168a88cc61bdd95c8f871e3903d4e0a525e340c2b28a70dadd6d1503ecc7c391` |
+| Packages | `requirements-ubuntu.txt`, plus Ubuntu 24.04 `nodejs` (18.19), `unzip`, `iproute2` |
+| CMake | 3.31.6 via `scripts/local_cmake.sh` (release SHA-256 checked) |
+| Chrome for Testing | 159.0.8154.59 linux64, SHA-256 `90a50ae501264dcba9ebacf3986475a8ca4fc42c455d06e431da85bea4cca423`; system libraries from its `deb.deps` |
+| Terraform | 1.12.2 linux_amd64, SHA-256 `1eaed12ca41fcfe094da3d76a7e9aa0639ad3409c43be0103ee9f5a1ff4b7437` (from the official SHA256SUMS) |
+
+Ubuntu packages are not pinned to versions; the base image digest fixes the
+starting point, and `apt-get update` takes the archive at build time.
+
 ## Dependency pins and build sources
 
 Inspected upstream build documentation and the pinned source files on 2026-10-27.
@@ -136,6 +167,7 @@ releases. Updates require a separate review and rerun of all correctness checks.
 | Formatter | clang-format 18 | Ubuntu 24.04 `clang-format-18` package |
 | CI checkout | v4.2.2, `11bd71901bbe5b1630ceea73d27597364c9af683` | https://github.com/actions/checkout |
 | CI artifact upload | v4.6.2, `ea165f8d65b6e75b540449e92b4886f43607fa02` | https://github.com/actions/upload-artifact |
+| CI Terraform setup | v4.0.1, `dfe3c3f87815947d99a8997f908cb6525fc44e9e`; installs Terraform 1.12.2 | https://github.com/hashicorp/setup-terraform |
 
 One build dependency strategy: **CMake owns acquisition in the build tree**.
 Source libraries use immutable Git commits. The Java generator uses its explicit
