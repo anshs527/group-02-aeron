@@ -1,10 +1,10 @@
-# Open-loop workload (issue #22)
+# Open-loop workload
 
 `workload_trader` drives the real trading loop (`local_exchange` over Aeron)
 with a seeded, open-loop command plan. Commands are sent at their scheduled
 times whatever the responses do, and every planned command is accounted for.
-This is roadmap task 6's workload part. Issue #23 adds latency histograms
-(pinned HdrHistogram_c) for the measurement phase; see [section 8](#8-latency-histograms-issue-23).
+The trader records latency histograms
+(pinned HdrHistogram_c) for the measurement phase; see [section 8](#8-latency-histograms).
 
 The generator and the accounting live in the transport-free library
 `hft_workload` (`cpp/trader/include/hft/workload.hpp`). The executable
@@ -80,8 +80,7 @@ is taken when `send_command` returns, after Aeron accepted the frame. The time
 the command was found due, read before the send call, is kept as the send
 *attempt* time for the latency histograms (section 8).
 
-`send_command` retries a backpressured offer until `sendTimeoutMs`
-(AGENTS.md: retry within a deadline or report failure). A send that is not
+`send_command` retries a backpressured offer until `sendTimeoutMs`. A send that is not
 published in time, or whose publication is closed, is `send_failed` and is
 never retried. While a send blocks, the loop does not poll; events wait in the
 Aeron subscription.
@@ -209,7 +208,7 @@ Scenario-specific checks:
 - **No ReplaceOrder** in the mix yet; the generator emits NewOrder and
   CancelOrder only.
 
-## 8. Latency histograms (issue #23)
+## 8. Latency histograms
 
 Results from these runs are **functional validation, not benchmarks**. Debug,
 ASan and CI runs check that measurement and accounting are correct. Release
@@ -348,7 +347,7 @@ not set by this tool.
 - The `workload_allocations` test replaces global `operator new` and drives
   warm-up and measurement through `due`, `mark_sent`, `drain_route`/`on_event`,
   `tick`, a fill, a timeout with a late answer, and a send failure. It finds
-  **zero allocations**, so no #22 code needed changing. Limits of that proof:
+  **zero allocations**. Limits of that proof:
   - It does not intercept `malloc`/`calloc`. HdrHistogram allocates with
     `calloc`, but only in the constructor; its record path was read and does not
     allocate.

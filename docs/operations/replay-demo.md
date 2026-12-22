@@ -1,4 +1,4 @@
-# Exchange replay demo (issue #70)
+# Exchange replay demo
 
 Present the partial-fill-then-cancel scenario in a browser from a verified,
 bundled recording of a real exchange run. You can also capture a fresh one.
@@ -14,7 +14,7 @@ The scenario is `tests/fixtures/acceptance/partial_fill_then_cancel.txt`:
 That is 3 commands and 5 replies, and the resting sell goes 10, then 6, then
 empty.
 
-The viewer accepts [version 1 traces](../architecture/replay-format.md). Use the controls to play, pause, step, inspect a fill or replay a gap recovery.
+The viewer accepts [trading and market-data traces](../architecture/replay-format.md). Use the controls to play, pause, step, inspect a fill or replay a gap recovery.
 
 ## Present the bundled recording (offline)
 
@@ -33,10 +33,10 @@ one loaded page (for example `&at=12,6` ends at 6 after visiting the end). Add
 to set the speed.
 
 **Load synthetic example** (or `?demo=synthetic_partial_fill_then_cancel`) opens
-the synthetic development fixture from issue #64. Its banner says **SYNTHETIC
+the synthetic development fixture. Its banner says **SYNTHETIC
 trace**: it is hand-written, not a recording.
 
-### Order flow (issue #67)
+### Order flow
 
 `viewer/replay_flow.js` computes the diagram from the trace, and the page draws it:
 - **Nodes and paths.** These are the header's observed `connections`
@@ -62,7 +62,7 @@ trace**: it is hand-written, not a recording.
   "Selected entry" then says "(selected in the order flow)". The selection
   ends when playback moves off that event.
 
-### Timeline and inspector (issue #69)
+### Timeline and inspector
 
 - **The timeline** lists every entry in order, with its recorded offset. It
   follows playback: the current row is highlighted and later rows are dimmed.
@@ -105,7 +105,7 @@ OrderAccepted, OrderExecuted (Maker), CancelOrder, OrderCancelled. From the
 fill, **Linked** goes to Firm B's taker report. `?demo=synthetic_replace_and_rejects`
 shows replaces, rejects and an undecodable command.
 
-### Market-data recovery (issue #71)
+### Market-data recovery
 
 The **Market-data recovery** button (or `?demo=md_gap_recovery`) loads
 `viewer/recordings/md_gap_recovery.jsonl`. It is a real capture over Aeron IPC
@@ -170,7 +170,7 @@ duty cycle. The capture therefore drains a keeper subscription, and it waits
 machine could still deliver seq 2. If it does, the capture fails its "a gap
 happened" assertion. It never records a run without a gap.
 
-### Playback (issue #66)
+### Playback
 
 | Control | Key | Does |
 | --- | --- | --- |
@@ -179,7 +179,7 @@ happened" assertion. It never records a run without a gap.
 | **Play** / **Pause** | <kbd>Space</kbd> | Plays from the position, one entry per second at 1×. At the end it stops. Play at the end starts again from the beginning. On a live stream, Pause freezes the view and Play replays the buffer, then returns to live; at the newest entry, Play just returns to live. |
 | **Speed** | | 0.25× to 8×. Changing it keeps the progress toward the next entry. |
 | Slider | <kbd>End</kbd> jumps to the end | Jumps to that entry. Keeps playing if it was. |
-| Diagram dot (#67), timeline row, lifecycle or linked entry (#69) | <kbd>Tab</kbd> to it, <kbd>Enter</kbd> | Pauses there and selects that event (see Order flow, and Timeline and inspector, below). |
+| Diagram dot, timeline row, lifecycle or linked entry | <kbd>Tab</kbd> to it, <kbd>Enter</kbd> | Pauses there and selects that event (see Order flow, and Timeline and inspector, above). |
 
 **One shared position.** Every panel reads the same playback position: the
 diagram, timeline, book, trades, selected entry and lifecycle. So pausing,
@@ -216,11 +216,11 @@ example, a provisional 0.1 recording says to re-export it with
 | Panel | Shows |
 | --- | --- |
 | Header line | The recording's scenario, capture time, commit and host, and what was verified when it was packaged. |
-| Order flow (#67) | The participants and directed paths the trace **observed** (see Order flow below). The current message is a dot crossing its path. |
+| Order flow | The participants and directed paths the trace **observed** (see Order flow above). The current message is a dot crossing its path. |
 | Timeline | Every entry in order, with its recorded offset: commands, replies, book checks and tap status. The current row is highlighted, and a selected one outlined. Rows in the selected order's lifecycle are bold, and later rows are dimmed. |
-| Book (#68) | The newest **confirmed** book at or before the current position: the best ask and best bid nearest each other, each price level with its total quantity and its orders in priority order (order, leaves quantity, owner). Between checkpoints it shows the previous checkpoint and lists every later event it doesn't reflect yet, by `seq` and message. It never derives an intermediate book from the messages, and before the first checkpoint it says there is no confirmed book. |
-| Latest trade (#68) | The trade whose newest execution report is at or before the position. Its maker and taker come from the two reports grouped by `tradeId`. It shows "1 of 2" until both reports have arrived. |
-| Trades (#68) | Every trade in the run up to the position, one row per trade, not one per report. A report repeated exactly (same recipient, order and trade) is counted once and noted. |
+| Book | The newest **confirmed** book at or before the current position: the best ask and best bid nearest each other, each price level with its total quantity and its orders in priority order (order, leaves quantity, owner). Between checkpoints it shows the previous checkpoint and lists every later event it doesn't reflect yet, by `seq` and message. It never derives an intermediate book from the messages, and before the first checkpoint it says there is no confirmed book. |
+| Latest trade | The trade whose newest execution report is at or before the position. Its maker and taker come from the two reports grouped by `tradeId`. It shows "1 of 2" until both reports have arrived. |
+| Trades | Every trade in the run up to the position, one row per trade, not one per report. A report repeated exactly (same recipient, order and trade) is counted once and noted. |
 
 **Book evidence.** The recording's only book evidence is the checkpoints:
 the exchange's own book, confirmed after each fixture step. The tap records no
@@ -228,7 +228,7 @@ market-data events, so the book changes only at checkpoints. Seeking to any
 position, backward or forward, recomputes the book and trades from the
 recording up to that position. Nothing is carried over from where you came
 from.
-| Selected entry (#69) | The inspector: the entry's fields, its order's lifecycle, linked entries and the raw line (see Timeline and inspector above). Following A's order gives NewOrder, OrderAccepted, OrderExecuted (Maker), CancelOrder, then OrderCancelled. |
+| Selected entry | The inspector: the entry's fields, its order's lifecycle, linked entries and the raw line (see Timeline and inspector above). Following A's order gives NewOrder, OrderAccepted, OrderExecuted (Maker), CancelOrder, then OrderCancelled. |
 
 The bundled files are:
 
@@ -241,7 +241,7 @@ The bundled files are:
 ## Recording format
 
 A recording is a trace in replay format version 1
-([replay-format.md](../architecture/replay-format.md), issue #64). `scripts/replay_package.py`
+([replay-format.md](../architecture/replay-format.md)). `scripts/replay_package.py`
 writes one and validates it against the contract before writing, and `verify`
 validates it again before the fixture checks. The packager fills in the
 contract's lines as follows:
@@ -251,7 +251,7 @@ contract's lines as follows:
 | `{"type":"header",…}` | First line. `run`: `scenario`, `origin` `"captured"`, `capturedAt` (UTC) and `capturedWith`, the `fixture` path and SHA-256, `provenance` (the `source` commit and changed paths, the `build` type and compiler, the `host`) and `logs` (the exchange and trader result lines). `participants`: the fixture's clients, named from its description, and the exchange. `clocks` and `observers`: the exchange host's `CLOCK_REALTIME` and the exchange tap. `connections` and `correlation` (below). `notObserved`, and `verification`: the facts checked at packaging. |
 | `{"type":"checkpoint","step":k,"afterSeq":n,"symbolId":1,"resting":[…],"source":…,"provenance":{…}}` | The book after fixture step `k`, placed right after that step's last reply (`seq` `n`). `provenance` gives the fixture path, the `book:` and `resting:` line numbers, the confirming exchange log line (`evidence`), and the command `seq` after which the exchange checked its book (`checkedAfterCommandSeq`). See the note below. |
 
-**Observed connections only (issue #65).** The tap is inside the exchange, so
+**Observed connections only.** The tap is inside the exchange, so
 the recording observes two kinds of connection:
 
 - **client N → exchange (`received`):** a command, recorded when the exchange
@@ -269,7 +269,7 @@ message counts. `notObserved` names what the recording does not contain:
 `timeNs` is `CLOCK_REALTIME` on the exchange host, for display only. Order
 comes from `seq`.
 
-**Correlation (issue #65).** `correlation.orders` gives, for each accepted
+**Correlation.** `correlation.orders` gives, for each accepted
 order:
 
 - its exchange `orderId`, with the client's `clientId` and `clientOrderId`;
@@ -334,7 +334,7 @@ bash scripts/event_tap.sh build/release capture viewer/recordings/partial_fill_t
 ```
 
 The `.js` file next to it is regenerated at the same time. This is the
-repeatable export of #65: one command runs the acceptance scenario, captures
+repeatable export of the event tap: one command runs the acceptance scenario, captures
 it, and exports and verifies it. An incomplete capture (a gap, a missing
 record, or a run that didn't close cleanly) is refused with a
 `REPLAY INVALID: …` message, and nothing is written.
@@ -347,7 +347,7 @@ exchange log shows a tap. The header records
 the commit and any uncommitted paths, so capture from a committed tree when you
 can. To watch the run live instead, use the relay in `docs/operations/live-replay.md`.
 
-## Verify without running anything
+## Verify the recording without launching the exchange
 
 ```bash
 python3 -I scripts/replay_package.py verify viewer/recordings/partial_fill_then_cancel.jsonl \
@@ -379,23 +379,16 @@ with the fixture and with each other:
 
 It also checks that an unsafe `demo` name is refused.
 
-## Checks
+## Replay checks
 
-| Test | Label | What it shows |
-| --- | --- | --- |
-| `replay_contract` | unit;replay | Issue #64. The producer's validator (`scripts/replay_contract.py`) on the shared conformance cases (`tests/fixtures/replay/conformance.json`): the expected code and line for each, every error code exercised. The synthetic fixture is labelled and valid, and the bundled capture satisfies the contract. `derive()` reproduces the header facts and still rejects other problems. The synthetic fixtures are fresh output of `make_synthetic.py`; replace and reject correlation and finer hops come out as specified. The command line reports OK, INVALID or usage. |
-| `replay_flow` | unit;replay | Issue #67; registered only when Node.js is found. A trace without finer hops draws Firm A, Firm B and one exchange. Edges are the header's observed connections with their counts, and a headerless stream derives the same edges. Gateway and matching engine are drawn, inside the exchange, only when observed. Every event's dot lies on a graph edge, with its kind and direction, and follows the event's own hop. Opposite directions get separate lanes, and lines end outside the boxes. The dot follows play, pause, step and seek. Selection exposes the event, and is dropped on a new file or when playback moves. |
-| `replay_inspect` | unit;replay | Issue #69; registered only when Node.js is found. The maker order is followed from acceptance through its fill to its cancel, from any step. Lifecycles equal the header correlation for all 6 orders. Client-scoped IDs: two clients' #101 stay apart, including a later cancel. An ID reused after a reject starts a new order. A cancel of an unknown order, and an InvalidCommand, stand alone. Two observers' copies make one lifecycle, and runs don't mix. The inspector's fields for a fill and a command are checked. No field of any entry in any trace is blank or `undefined`, and approximate capture times are marked. Fills link to the other side of their trade, from the same observer. Markers are described. A dot and the inspector describe the same event. Selecting by row or by dot gives the same object, and lifecycles grow with a live stream. |
-| `replay_md` | unit;replay | Issue #71; registered only when Node.js is found. The recording is a valid version 2 trace, and it loads whole. The subscriber's statuses, in both the recording and the synthetic trace, run recovering, current, behind, current, behind, stale, recovered, behind, current. At the stale book, the sequence, the gap (expected 2, received 3) and the kept old book come from the recording, and "not subscribed" is shown while the subscriber is away. The recovered and final books equal the header's verification facts, and every synchronized position matches the exchange. A mismatching book is reported. The diagram has the subscriber path, feed dots on it, and no overlapping boxes in any layout; the exchange-only layout is unchanged. The inspector describes frames, books and subscription changes, with no blank fields. |
-| `md_recovery_recording` | unit;replay;market-data | Issue #71. The bundled capture passes `verify`, as a captured version 2 trace with a 40-hex commit. These are rejected: a subscriber that received the missed update; a stale book for another failure; a recovered book that differs from the exchange's; a recovery without a snapshot; a subscriber that ends behind; edited header verification claims, an edited capture log, or a synthetic origin; a stale `.js`. The synthetic fixture has the recording's shape. Without `--capture`, the fresh-capture test is skipped. |
-| `md_recovery_capture` | integration;replay;market-data | Issue #71. Runs the same test file with `--capture`: a fresh IPC capture by `md_recovery_capture`, packaged and verified. It must equal the bundled recording under `compare`, which ignores timing. Here a skip counts as a failure. |
-| `replay_playback` | unit;replay | Issue #66; registered only when Node.js is found. One entry per step at each speed. The same elapsed time reaches the same position however it is split into ticks (down to 0.4 ms ticks). Pause, resume, end, play-at-end, restart, scrub, step and clamping. Speed changes keep the progress toward the next entry. Every path to every position (direct, played, stepped back, restarted and scrubbed) gives identical views, including the same-time execution reports. Playback ignores recorded timing, and recorded offsets stay within one clock domain. On a live stream, Play at the edge does nothing, and playback of the buffer returns to live. Invalid files are refused with their code, line and hint, leaving the view unchanged. Headerless streams load, and stored files are not trimmed. Every synthetic fixture loads whole, including two observers' own seq numbers. |
-| `replay_contract_viewer` | unit;replay | Issue #64; registered only when Node.js is found. The viewer's validator (`viewer/replay_contract.js`) on the same cases, with the same codes and lines. It leaves parsed lines unchanged, and its messages name the line, field and code. |
-| `replay_recording` | unit;replay | The bundled recording passes `verify`, as a version 1 trace, and it names a 40-hex commit. Missing reports, gaps, a disagreeing fill, an `exited` end, wrong resting counts, string numbers, moved or altered checkpoints, edited header claims, unobserved connections, altered correlation, a synthetic trace, a changed fixture and a stale `.js` are rejected. Re-packaging the bundled run's capture reproduces it exactly. Packaging refuses logs that disagree with the capture. `compare` ignores timing but not content. |
-| `replay_viewer_model` | unit;replay | Registered only when Node.js is found. On the bundled recording: diagram flow order; book 10, 6, empty, using checkpoints only; the events a checkpoint doesn't reflect yet, and its orders; levels best price first and orders in priority order; one trade per pair of reports, with maker and taker; a repeated report counted once; seeking backward from the end restores each book and last trade, and matches a fresh model at every position; the paired trade 4@100 and the "1 of 2" state; the same views after seeking backward or forward as after stepping; the maker order's lifecycle; client-scoped IDs; runs that don't mix. |
-| `event_tap_capture` | integration;replay | A fresh real run is captured, packaged and verified, and it matches the bundled recording. |
-| `replay_browser` | integration;replay | Registered only when Chrome or Chromium is found; exit 77 counts as skipped. Runs the browser check above. It also checks, at every position: the trades list, the book's orders and the events not yet reflected. Six seek paths within one page (for example end → 6 and 0 → end → 8 → 4) must end in exactly the view of opening that position directly. Playback (#66): under Chrome's virtual time, `play=1&speed=8` plays to the end and stops there, paused, in the end's view. At 1× the same time leaves playback running mid-recording. The synthetic demo is labelled SYNTHETIC and shows each entry's recorded offset (the two execution reports both +1.200 µs). An unsafe demo name is refused on the page. Order flow (#67): at every position, the nodes are the combined exchange's, and the dot's event, edge, direction (circle or square) and kind class match the recording, with exactly one active edge. At each of the 16 entries of `synthetic_gateway_hops`, the gateway and matching engine are drawn and the dot is on that event's hop. `click=dot` and `click=dot-enter` pause 1× playback and select that event, and the dot rests instead of animating again. Without a click nothing is selected, and the dot animates. Inspector (#69): for each of the 8 events, clicking its timeline row (from the end) and clicking its dot give the same selection, position, inspector fields, lifecycle, links and selected row. The maker order is followed by clicking each lifecycle entry from its acceptance. The maker fill's inspector and its link to the taker report are checked. Every entry of `synthetic_replace_and_rejects` has no blank or `undefined` field, and the InvalidCommand shows only what it carries.. Market data (#71): at all 25 positions of the recovery recording, the subscriber status, its book and the exchange book, the match flag and the subscriber node status equal values computed independently from the trace. The statuses run recovering, current, behind, current, behind, stale, recovered, behind, current. The recovered book equals the recording's verification facts. The market-data panel is hidden for the exchange trace. |
+Run `ctest --preset release -L replay --output-on-failure` after a Release build. CMake registers the JavaScript tests when Node.js is available and the browser test when it finds Chrome or Chromium. Browser exit code 77 indicates a skipped check.
 
-## Provenance and verification of the bundled recording
+| Area | Coverage |
+|---|---|
+| Trace contracts | `replay_contract` and `replay_contract_viewer` check the Python and JavaScript validators against shared conformance cases. |
+| Bundled evidence | `replay_recording` and `md_recovery_recording` verify the captured order sequence and recovery trace. The JSONL files hold the evidence. Their JavaScript companions let the viewer load it from disk. |
+| Viewer | `replay_viewer_model`, `replay_flow`, `replay_inspect`, `replay_playback` and `replay_md` test the diagram, lifecycle, controls, trades and book state. |
+| Browser | [End-to-end check](../../tests/replay_browser_check.py) compares rendered positions, seeks, links, playback speeds and market-data recovery against expected results. |
+| Fresh captures | `event_tap_capture` and `md_recovery_capture` exercise native IPC. Additional tap and relay tests cover stalled readers, live streaming and event loss. |
 
-See the [release checks](../development/verification.md) and the recording header for source identity.
+The recording header identifies the original capture. See the [verification record](../development/verification.md) for the checks run on the submission.

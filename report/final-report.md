@@ -435,3 +435,31 @@ The final command previews a new plan. Review the environment and workload befor
 - [Configuration evaluation and recovery](../docs/experiments/optimization.md)
 - [Diagnostic rules and held-out results](../docs/experiments/diagnosis.md)
 - [Market-data recovery contract](../docs/architecture/market-data.md)
+
+<!-- page -->
+
+## Appendix — Team Bios
+
+### Ansh Shah
+
+Ansh built the Aeron trading adapters and market-data publisher, configured UDP transport, and set up the local VM testbed. He wrote Terraform for the proposed cloud deployment and built the experiment controls, reproducible trial runner, and analysis workflows used to compare latency, transport behavior, and recovery across configurations.
+
+[LinkedIn](https://www.linkedin.com/in/anshs527/) · [GitHub](https://github.com/anshs527/)
+
+### Bhanu Kunam
+
+Bhanu documented the exchange’s matching rules, implemented gateway order validation, and built the market-data consumer. He also added CI guards, Terraform checks, and Docker-based tooling for running the test suite.
+
+[LinkedIn](https://www.linkedin.com/in/bhanuprakash-kunam/) · [GitHub](https://github.com/Bhanu-Kunam)
+
+### Keshav Varma
+
+Keshav implemented the limit order book, defined the order protocol and codecs, and added end-to-end order replacement and deterministic open-loop workloads. He also built the browser replay viewer and its trace export, playback controls, order flow, and market-data recovery views.
+
+[LinkedIn](https://www.linkedin.com/in/keshav-v9/) · [GitHub](https://github.com/keshav-v9)
+
+### William Hubbe
+
+William developed trading acceptance tests that checked the live book and exchange behavior during a crash. He added HdrHistogram latency recording to the workload trader and built a bottleneck diagnosis tool, which he evaluated on held-out runs.
+
+[LinkedIn](https://www.linkedin.com/in/william-hubbe/) · [GitHub](https://github.com/Will-Hubbe)

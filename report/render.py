@@ -20,7 +20,10 @@ W = 500
 
 
 def paragraph(text, size=11, leading=16, font="DejaVuSerif", color=INK):
-    text = re.sub(r"\[([^\]]+)\]\(([^)]+)\)", r"\1", escape(text))
+    text = escape(text)
+    text = re.sub(r'\[([^\]]+)\]\((https?://[^)]+)\)',
+                  r'<link href="\2" color="#00726c"><u>\1</u></link>', text)
+    text = re.sub(r"\[([^\]]+)\]\(([^)]+)\)", r"\1", text)
     text = re.sub(r"\*\*(.*?)\*\*", r"<b>\1</b>", text)
     style = ParagraphStyle("body", fontName=font, fontSize=size, leading=leading,
                            textColor=colors.HexColor(color))

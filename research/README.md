@@ -1,6 +1,6 @@
 # Trading infrastructure experiments
 
-Read the [study](study/report.md), inspect [trial rows](study/data/trials.csv) and [supplemental observations](study/data/supplement.json), or run the [notebook](study/analysis.ipynb) in the study directory with Python, IPython and Matplotlib. The notebook rebuilds the four study plots. The [campaign guide](../docs/experiments/research.md) explains preflight, planning, evidence checks and analysis. After a Release build, preview a fresh comparison with `python3 research/study/study.py baseline`. Execution with --execute requires a clean Git checkout to record source provenance.
+Read the [final report](../report/final-report.md), follow the [evidence guide](study/report.md), inspect [trial rows](study/data/trials.csv) and [supplemental observations](study/data/supplement.json), or run the [notebook](study/analysis.ipynb) in the study directory with Python, IPython and Matplotlib. The notebook rebuilds the four study plots. The [campaign guide](../docs/experiments/research.md) explains preflight, planning, evidence checks and analysis. After a Release build, preview a fresh comparison with `python3 research/study/study.py baseline`. Execution with --execute requires a clean Git checkout to record source provenance.
 
 ## Provenance
 

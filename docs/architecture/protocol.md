@@ -6,29 +6,9 @@ decoding. These are fixed-length, little-endian messages without variable-length
 fields or repeating groups. No compiler struct packing, host byte order, native
 pointer, or floating-point representation is placed on the wire.
 
-> **Document status.** Schema version 1 implements the wire layouts of sections
-> 3 and 4 and the compatibility policy of section 10 (issue #4, Phase 2,
-> 2026-11-12). Byte offsets and sizes below match the generated codecs. Semantic
-> decisions written for the joint review with the Matching Rules Specification
-> keep their **Draft - pending review** marking until that review signs them off.
-> Matching-dependent semantics stay in
-> [Open questions](#11-open-questions-for-joint-review). The adapter enforces only
-> wire-level rules: ranges, enums, headers and versions. Duplicate handling,
-> correlation and recipients are engine and gateway behavior not implemented yet.
->
-> **Schema version 2 (issue #37, 2026-12-01)** adds the replace contract:
-> ReplaceOrder (template 9), OrderReplaced (template 10), RequestType
-> ReplaceOrder=3 and the QueuePriority enum. Section 14 and
-> [matching-rules.md](matching-rules.md) section 7 define its semantics, which are
-> **Draft - pending review** like the rest of this document. The codecs and
-> adapters implement the wire contract. Issue #38 (2026-12-07) adds gateway
-> validation (D-40) and engine processing (M-28 to M-37) of a replace; the rules
-> stay **Draft - pending review**.
->
-> **Merge blockers.** The version 1 wire layout has no joint sign-off yet, and
-> three wire decisions are unresolved. See
-> [section 12](#12-merge-blockers-and-review-record). This PR must not merge until
-> section 12 records each decision.
+Schema version 2 adds ReplaceOrder and OrderReplaced. The wire adapter checks headers, ranges, versions and enums. The gateway checks session identity and forwards valid commands. The [matching rules](matching-rules.md) define order priority, fills and duplicate handling.
+
+Sections 11 and 12 identify design assumptions referenced by the acceptance fixtures. They describe current behavior. Formal joint review of the semantics remains unrecorded.
 
 ## 1. Framing, Ping/Pong and NewOrder
 
@@ -106,14 +86,12 @@ each header field, all 256 values of every enum byte, zero/null/non-positive
 values of every integer field, encoder-side validation, the compatibility cases
 of section 10, and template dispatch.
 
-## 3. Scope of the order protocol draft
+## 3. Scope of the order protocol
 
-**Draft - pending review.** The first order protocol covers one symbol, limit
+The first order protocol covers one symbol, limit
 orders, cancellations and replacements (section 14). Every price is an integer
 number of ticks and every quantity an integer number of instrument units; no
-floating-point value appears on the wire or in validation. Out of scope for this
-draft: market orders, time-in-force variants, market data, session logon,
-sequencing and recovery (roadmap tasks 4 and 5). The single-symbol scope still carries
+floating-point value appears on the wire or in validation. Market orders, time-in-force variants, session logon, sequencing and recovery are outside this schema. [Market data](market-data.md) uses schema 422. The single-symbol scope still carries
 `symbolId` in every message so multi-symbol support does not need a new template.
 
 Commands flow client → gateway → matching engine. Events flow matching engine →
@@ -131,7 +109,7 @@ engine.
 | ReplaceOrder | 9 | client → exchange | 40 | 48 |
 | OrderReplaced | 10 | exchange → client | 58 | 66 |
 
-**Draft - pending review:** template IDs 4–10 as listed. Template 3 keeps its
+Template 3 keeps its
 existing layout unchanged. All frames stay well below the Aeron IPC fragment
 size, so no reassembly is needed. Templates 4–8 are implemented since schema
 version 1 and templates 9–10 since version 2; sizes are checked by
@@ -139,21 +117,21 @@ version 1 and templates 9–10 since version 2; sizes are checked by
 
 ### 3.1 Shared types
 
-Existing types are reused. New types are proposed only where a zero value or an
+Existing types are reused. Additional types are used only where a zero value or an
 enumeration is needed.
 
 | Type | Representation | Valid range | Null sentinel | Status |
 | --- | --- | --- | --- | --- |
 | Identifier32 | uint32 | 1..2^32−2 | 2^32−1 | existing |
 | Identifier64 | uint64 | 1..2^64−2 | 2^64−1 | existing |
-| PriceTicks | int64 | 1..2^63−1 | −2^63 | existing; upper bound open (Q-4) |
-| Quantity | uint64 | 1..2^64−2 | 2^64−1 | existing; upper bound open (Q-3) |
+| PriceTicks | int64 | 1..2^63−1 | −2^63 | no additional price band (Q-4) |
+| Quantity | uint64 | 1..2^64−2 | 2^64−1 | no additional quantity cap (Q-3) |
 | Side | uint8 enum | Buy=1, Sell=2 | 255 | existing |
-| QuantityOrZero | uint64 | 0..2^64−2 | 2^64−1 | Draft - pending review |
-| RequestType | uint8 enum | NewOrder=1, CancelOrder=2, ReplaceOrder=3 (since version 2) | 255 | Draft - pending review |
-| RejectReason | uint8 enum | section 7 | 255 | Draft - pending review |
-| Liquidity | uint8 enum | Maker=1, Taker=2 | 255 | Draft - pending review |
-| QueuePriority | uint8 enum | Retained=1, Lost=2 (since version 2) | 255 | Draft - pending review |
+| QuantityOrZero | uint64 | 0..2^64−2 | 2^64−1 | implemented |
+| RequestType | uint8 enum | NewOrder=1, CancelOrder=2, ReplaceOrder=3 (since version 2) | 255 | implemented |
+| RejectReason | uint8 enum | section 7 | 255 | implemented |
+| Liquidity | uint8 enum | Maker=1, Taker=2 | 255 | implemented |
+| QueuePriority | uint8 enum | Retained=1, Lost=2 (since version 2) | 255 | implemented |
 
 `QuantityOrZero` exists because `leavesQuantity` is zero once an order is fully
 filled, or once a replace reduces it to its filled quantity (section 14). A null sentinel is never a valid value in any field unless a field
@@ -163,10 +141,7 @@ explicitly says it is optional. The only optional field is OrderRejected
 
 ## 4. Message definitions
 
-All offsets are body offsets; add 8 for the frame offset. All fields are
-required unless stated otherwise. Every field layout below is **Draft - pending
-review** and is implemented in schema version 1 with exactly these offsets,
-which were checked against the generated codecs.
+All offsets are body offsets. Add 8 for the frame offset. All fields are required unless stated otherwise.
 
 ### 4.1 NewOrder (template 3, existing)
 
@@ -186,9 +161,9 @@ sender's own live orders.
 | origClientOrderId | 12 | Identifier64 | clientOrderId of the order to cancel, 1..2^64−2 |
 | symbolId | 20 | Identifier32 | instrument of the target order, 1..2^32−2 |
 
-Draft - pending review: the cancel carries its own `clientOrderId` so that its
+The cancel carries its own `clientOrderId` so that its
 response can be correlated independently of the target order. Targeting by
-exchange `orderId` instead is open (Q-9) and is merge blocker B-2.
+exchange `orderId` instead would require a wire change (Q-9, B-2).
 
 ### 4.3 OrderAccepted (template 5)
 
@@ -205,9 +180,8 @@ exchange `orderId`. It confirms acceptance by the engine, not by the transport.
 | priceTicks | 25 | PriceTicks | echoed limit price in ticks |
 | quantity | 33 | Quantity | accepted original quantity in units |
 
-Draft - pending review: echoing the order terms lets a client verify the engine
-recorded what it sent. Whether this message precedes fills for an order that
-matches immediately is open (Q-6).
+Echoing the order terms lets a client verify the engine
+recorded what it sent. Acceptance precedes fills even when the order matches immediately (Q-6).
 
 ### 4.4 OrderRejected (template 6)
 
@@ -223,11 +197,11 @@ target order's price, quantity and queue position unchanged.
 | requestType | 16 | RequestType | which command was rejected |
 | rejectReason | 17 | RejectReason | section 7 |
 
-Draft - pending review: `symbolId` is optional here and carries null when the
+`symbolId` is optional here and carries null when the
 received value was itself out of range. `clientId`, `clientOrderId` and
 `requestType` are required, so the gateway can send this message only for a
 correlatable command (section 5.1). Other frames are handled by D-26 and D-27.
-Whether `clientOrderId` should become optional instead is merge blocker B-3.
+See B-3 for the optional-ID alternative.
 
 ### 4.5 OrderCancelled (template 7)
 
@@ -243,11 +217,10 @@ The order is terminal afterwards.
 | symbolId | 28 | Identifier32 | instrument |
 | cancelledQuantity | 32 | Quantity | open quantity removed, units, ≥ 1 |
 
-Draft - pending review: `cancelledQuantity` is only the quantity still open at
+`cancelledQuantity` is only the quantity still open at
 cancel time; previously filled quantity is not included. `cancelClientOrderId`
 is required, so this layout cannot report an exchange-initiated cancel, which
-has no CancelOrder behind it. Whether such cancels are in scope is open (Q-13)
-and is merge blocker B-4.
+has no CancelOrder behind it. See Q-13 and B-4.
 
 ### 4.6 OrderExecuted (template 8)
 
@@ -267,7 +240,7 @@ participating order.
 | leavesQuantity | 49 | QuantityOrZero | units still open after this fill; 0 means fully filled |
 | liquidity | 57 | Liquidity | Maker for the resting order, Taker for the aggressor |
 
-Draft - pending review: the counterparty's `clientId` and order IDs are never
+The counterparty's `clientId` and order IDs are never
 included. The execution price rule belongs to the matching specification (Q-7).
 Invariant for every order: sum of `fillQuantity` + `leavesQuantity` after the
 latest fill equals the order's current total quantity, and a later cancel
@@ -275,8 +248,6 @@ removes exactly `leavesQuantity`. The current total is the accepted quantity,
 or the `quantity` of the latest OrderReplaced for that order (section 14).
 
 ## 5. Identifiers and correlation
-
-**Draft - pending review.**
 
 | ID | Scope | Assigned by | Appears in |
 | --- | --- | --- | --- |
@@ -290,10 +261,10 @@ or the `quantity` of the latest OrderReplaced for that order (section 14).
 - **D-1.** `clientOrderId` is unique only within one `clientId`. The pair
   (`clientId`, `clientOrderId`) identifies a command globally. NewOrder,
   CancelOrder and ReplaceOrder share one namespace per client, so a cancel or
-  replace cannot reuse an order's ID. The uniqueness window is open (Q-5).
+  replace cannot reuse an order's ID. IDs stay reserved for the life of the book (Q-5).
 - **D-2.** `orderId` and `tradeId` are assigned by the engine, start at 1, and
   increase strictly within one engine run. Their behavior across restarts is
-  task 4 work and is not promised here.
+  unspecified.
 - **D-3.** Correlation: every response to a command echoes that command's
   `clientId` and `clientOrderId` (for OrderCancelled, as `cancelClientOrderId`;
   for OrderReplaced, as `replaceClientOrderId`). OrderExecuted is not a
@@ -312,7 +283,7 @@ or the `quantity` of the latest OrderReplaced for that order (section 14).
 
 ### 5.1 Commands the gateway cannot answer
 
-**Draft - pending review.** OrderRejected requires a valid `clientId`,
+OrderRejected requires a valid `clientId`,
 `clientOrderId` and `requestType`. The gateway can therefore reject a command
 only when it is **correlatable**, meaning all of the following hold:
 
@@ -325,12 +296,7 @@ only when it is **correlatable**, meaning all of the following hold:
    version.
 4. `clientOrderId` is in 1..2^64−2.
 
-**Gateway support for template 9 (issue #38).** Until issue #38 the gateway
-accepted only templates 3 and 4 and closed the session on a ReplaceOrder frame
-under D-26. Since issue #38 it accepts template 9 as this section defines it
-and validates it under D-40. A client must still not send ReplaceOrder to an
-exchange that has not announced replace support, because an older exchange
-closes the session.
+**Gateway support for template 9.** The gateway validates ReplaceOrder under D-40. Send it only to a compatible exchange. An older gateway that recognizes only templates 3 and 4 closes the session on template 9.
 
 Any other defect of a correlatable command, such as a bad version, a length
 that disagrees with `blockLength`, a wrong `clientId` field or an out-of-range
@@ -350,11 +316,9 @@ reason from section 7.
   logon protocol exists, the binding comes from gateway configuration (Q-11).
 
 D-26 and D-27 fit the current wire layout. The alternative of a reject with a
-null `clientOrderId` would need a wire change and is merge blocker B-3.
+null `clientOrderId` would need a wire change (B-3).
 
 ## 6. Event recipients
-
-**Draft - pending review.**
 
 | Event | Recipient |
 | --- | --- |
@@ -365,7 +329,7 @@ null `clientOrderId` would need a wire change and is merge blocker B-3.
 | OrderReplaced | owner of the replaced order, who is always the sender (section 14) |
 
 - **D-6.** Order events go only to the owning client. Public trade and book
-  information is market data (roadmap task 5) and is not part of this protocol.
+  information is market data and is not part of this protocol.
 - **D-7.** For each trade the engine emits two OrderExecuted reports with the
   same `tradeId`, `fillPriceTicks` and `fillQuantity`. The resting order's owner
   receives one with `liquidity=Maker` and its own IDs. The aggressor's owner
@@ -377,12 +341,11 @@ null `clientOrderId` would need a wire change and is merge blocker B-3.
 - **D-9.** Within one client, events are delivered in engine emission order.
   No ordering is promised between different clients' streams.
 
-The order in which the engine emits the maker and taker reports of one trade,
-and self-trade behavior, are open (Q-8, Q-10).
+The engine emits the maker report first. In a self-trade both reports go to the same client (Q-8, Q-10).
 
 ## 7. Rejection reasons
 
-**Draft - pending review.** Codes are fixed once released and never reused.
+Codes are fixed once released and never reused.
 "All" means NewOrder, CancelOrder and ReplaceOrder. Schema version 2 adds no
 reason code; ReplaceOrder reuses the codes below.
 
@@ -406,7 +369,7 @@ for the first release is part of Q-14.
 
 ## 8. Validation ownership
 
-**Draft - pending review.** The split keeps the engine free of transport concerns
+The split keeps the engine free of transport concerns
 and keeps stateless checks out of the matching hot path.
 
 **Gateway (stateless, per message):**
@@ -434,9 +397,8 @@ and keeps stateless checks out of the matching hot path.
   validated domain structs, not SBE frames, so matching stays independent of
   transport and encoding.
 - **D-11.** The adapter throws `std::invalid_argument` on any invalid field.
-  Producing a specific RejectReason requires the gateway to know which check
-  failed. That mapping is **not implemented** in Phase 2 and belongs with the
-  gateway work; adding it does not change existing Ping/Pong callers.
+  For correlatable commands the gateway maps failed checks to specific
+  RejectReason values and withholds the command from the engine.
 - **D-28. Aggregate quantities use checked arithmetic.** A per-order cap does
   not bound a sum over orders: two resting orders of 2^63 units already
   overflow uint64. Per-order sums are safe without checks, because the filled
@@ -456,13 +418,13 @@ and keeps stateless checks out of the matching hot path.
 
 ## 9. Duplicate handling
 
-**Draft - pending review**, subject to Q-5 and Q-15.
+See Q-5 and Q-15 for the ID policy.
 
 - **D-12. Duplicate NewOrder while the original is live:** rejected with
   DuplicateClientOrderId. The original order, its priority and its fills are
   unaffected. The reject echoes the duplicate's `clientOrderId`.
 - **D-13. Duplicate NewOrder after the original is terminal:** behavior depends
-  on the uniqueness window (Q-5). The proposed default is reject for the life of
+  on the uniqueness window (Q-5). The book rejects duplicates for the life of
   the engine run.
 - **D-14. Second CancelOrder for an already cancelled order:** rejected with
   OrderAlreadyDone. No second OrderCancelled is sent.
@@ -484,7 +446,7 @@ retry semantics chosen in Q-15 say so.
 
 ## 10. Schema versioning and compatibility
 
-**Draft - pending review.** Implemented for order messages (templates 3–10) in
+Implemented for order messages (templates 3–10) in
 schema versions 1 and 2. Ping and Pong keep the exact-version policy (section 2).
 
 - **D-19.** Schema ID 421 never changes for this protocol family. An
@@ -561,102 +523,44 @@ rejected; version 0 rejected for templates 4–10 and version 1 rejected for
 templates 9–10; RequestType 3 rejected in a version 1 OrderRejected; and
 unknown templates rejected by `peek_template`.
 
-## 11. Open questions for joint review
+## 11. Design assumptions
 
-These are not decided, except Q-1 as noted. None of them changes the wire
-layout implemented in version 1, except where a question says a field would be
-added or made optional. Each needs agreement with the matching rules owner.
+The question IDs connect the protocol, [matching rules](matching-rules.md) and [acceptance fixture](../../tests/fixtures/acceptance/README.md). The table records the choices exercised by this implementation.
 
-- **Q-1. Version 0 or 1.** Adding templates 4–8 changes the schema. Option A
-  keeps version 0, because no order message has been deployed and the existing
-  NewOrder layout is unchanged. Option B bumps to version 1, which follows D-20
-  strictly and exercises the compatibility rules from the start. Option B also
-  changes the Ping/Pong golden bytes and the exact-version test.
-  **Applied in Phase 2: Option B, version 1, following D-20.** Confirm at the
-  joint review; reverting to version 0 would also need the minimum versions in
-  section 10 changed.
-- **Q-2. Tick and lot size.** What is the tick size and lot size for the symbol,
-  and where does the symbol catalog live? Is the wire price already in ticks
-  (current design) with no further tick check, and must quantity be a lot
-  multiple?
-- **Q-3. Quantity cap.** What is the maximum order quantity? The current range
-  reaches 2^64−2. Until a cap is chosen, D-28 makes aggregates safe with checked
-  arithmetic. A cap removes those checks only together with a live order limit
-  that satisfies D-29.
-- **Q-4. Price bounds.** Is there an upper price limit or band below 2^63−1,
-  and are zero or negative prices ever valid?
-- **Q-5. clientOrderId uniqueness window.** Unique for the life of an engine
-  run, per client session, or only among live orders? Must IDs increase
-  monotonically per client?
-- **Q-6. Accept before execute.** For an order that matches immediately, is
-  OrderAccepted always sent before its first OrderExecuted? Is it sent at all
-  for an order that fills completely on entry?
-- **Q-7. Execution price.** Is the fill price always the resting order's price?
-- **Q-8. Maker/taker report order.** Within one trade, is the maker's report
-  emitted before the taker's, or is no order guaranteed?
-- **Q-9. Cancel target key. Merge blocker B-2.** Should CancelOrder target by
-  `origClientOrderId` (current draft), by exchange `orderId`, or accept either?
-  ReplaceOrder follows the same answer (D-31), so a change would alter both.
-- **Q-10. Self-trade.** When a client's aggressor would match its own resting
-  order, does the trade occur, or is one side cancelled or rejected?
-- **Q-11. Client identity.** How are `clientId` values allocated and bound to
-  sessions? Does the gateway overwrite `clientId` or only verify it?
-- **Q-12. Uncorrelatable commands. Merge blocker B-3.** Section 5.1 drafts
-  count-and-close (D-26, D-27), which fits the current wire. The alternative is
-  a reject with a null `clientOrderId`, which needs that field to be optional.
-- **Q-13. Exchange-initiated cancels. Merge blocker B-4.** Are unsolicited
-  cancels (end of session, self-trade prevention) in scope? If so,
-  `cancelClientOrderId` must be optional.
-- **Q-14. Admission control.** Is Throttled needed in the first release, and
-  what policy triggers it?
-- **Q-15. Duplicate NewOrder: reject or idempotent replay.** Section 9 proposes a
-  reject. The alternative is to treat a byte-identical resend as a replay and
-  return the original outcome, which supports safe client retry after an
-  ambiguous timeout but requires the engine to store prior outcomes.
-- **Q-16. Sequencing and timestamps.** Do events carry a per-client sequence
-  number for gap detection and an engine timestamp now, or is that deferred to
-  task 4? Adding them later is compatible under D-21 but changes every event.
-- **Q-17. Partial-fill cancel quantity.** Confirm that OrderCancelled reports
-  only the remaining open quantity, as drafted in 4.5.
+| ID | Behavior |
+|---|---|
+| Q-1 | Schema version 1 introduced templates 4–8. Version 2 adds templates 9 and 10. |
+| Q-2 | The local fixture uses symbol 1, integer ticks and whole units. |
+| Q-3, Q-4 | Wire ranges constrain price and quantity. The gateway has no extra price band or instrument cap. D-28 protects level and side totals. |
+| Q-5 | A client cannot reuse a command ID during the lifetime of the book. |
+| Q-6 | OrderAccepted precedes execution reports, including for orders filled in full on arrival. |
+| Q-7, Q-8 | Trades execute at the resting price. The engine emits the maker report first. Clients on separate streams can observe different delivery times. |
+| Q-9 | Cancel and replace target the original client order ID within the bound client. |
+| Q-10 | Self-trades are allowed. Both reports go to the same client. |
+| Q-11 | A configured session binds a client ID. The gateway checks the received ID. |
+| Q-12 | An uncorrelatable command closes the session and increments a counter (D-26, D-27). |
+| Q-13 | Only client-requested cancels are supported. |
+| Q-14 | The gateway has no admission throttling policy. |
+| Q-15 | Duplicate NewOrder commands receive a rejection. The exchange does not replay the prior result. |
+| Q-16 | Private events have no per-client sequence number or engine timestamp. Public market data has separate sequencing. |
+| Q-17 | OrderCancelled reports the remaining open quantity. |
 
-## 12. Merge blockers and review record
+## 12. Wire compatibility constraints
 
-Issue #4 says shared semantics are finalized only after joint review with the
-Matching Rules Specification (issue #5). On 2026-11-13 the following were
-checked for recorded decisions:
+The fixture retains the original B identifiers to track assumptions that affect the encoded messages.
 
-- The repository has no matching rules specification. `docs/` and
-  `docs/decisions/` contain no matching rules document.
-- Issue #5 is open and has no comments.
-- Issues #4 and #5 and PR #14 contain no record of a joint review decision.
+| ID | Constraint | Effect of changing it |
+|---|---|---|
+| B-1 | Templates 4–8 retain their version 1 offsets and codes. | Check golden frames and version compatibility before changing any layout. |
+| B-2 | A cancel requires `origClientOrderId`. | Targeting exchange IDs would require a different field. |
+| B-3 | OrderRejected requires both client and command IDs. | Rejecting uncorrelatable frames on the wire would require nullable IDs. |
+| B-4 | OrderCancelled requires `cancelClientOrderId`. | An unsolicited cancellation would need a way to represent a missing request ID. |
 
-No decision on the cancel target, uncorrelatable rejects or exchange-initiated
-cancels is confirmed. This PR therefore changes no wire layout for them, and
-each item below blocks the merge until this section records its outcome.
+## 13. Trading IPC adapters
 
-| ID | Decision needed | Current wire in version 1 | Wire change if decided otherwise |
-| --- | --- | --- | --- |
-| B-1 | Joint sign-off on the version 1 layout: templates 4–8, offsets, enum and RejectReason codes | as in sections 3, 4 and 7 | depends on the change |
-| B-2 | Cancel target key (Q-9) | CancelOrder requires `origClientOrderId` | targeting by `orderId` needs a new CancelOrder field; accepting either makes both optional |
-| B-3 | Uncorrelatable rejects (Q-12) | OrderRejected requires `clientId` and `clientOrderId`; section 5.1 drafts count-and-close | a reject with a null ID makes `clientOrderId`, and for unbound sessions `clientId`, optional |
-| B-4 | Exchange-initiated cancels (Q-13) | OrderCancelled requires `cancelClientOrderId` | in scope makes it optional and likely adds a cancel reason field |
-
-Nothing has been deployed, so any of these changes can still be made inside
-version 1 before merge. Record each outcome here with the date and the people
-who agreed, then update `schemas/trading.xml`, the adapters and the tests.
-
-**Replace contract (issue #37, 2026-12-01).** Section 14, D-30 to D-40, and
-matching-rules M-28 to M-37 are proposed by issue #37 and are **Draft - pending
-review**. No joint review of them is recorded yet. The table above still
-reflects the 2026-11-13 check; no outcome for B-1 to B-4 has been recorded
-since, and issue #37 does not decide them. Record the replace review outcome
-here with its date and participants, as for the items above.
-
-## 13. Trading IPC adapters (issue #8)
-
-`TradingEndpoint` in `hft/transport.hpp` sends the current schema v1 layouts
+`TradingEndpoint` in `hft/transport.hpp` sends the current schema v2 layouts
 using the generated SBE codecs through the handwritten protocol validators.
-The joint-review markers above still apply. This implements transport, not
+This implements transport, not
 session identity, gateway policy, matching, or recovery.
 
 | Channel | Default stream | Publisher process | Subscriber process |
@@ -719,17 +623,13 @@ fragment rejection, actual BACK_PRESSURED status and bounded typed send failure
 with a connected, unpolled subscriber. Each run retains driver/test logs under
 `build/<preset>/logs/trading-ipc.*`; watchdog termination is a failure.
 
-Implementation estimate: 1–2 developer days, excluding environment blockers.
+## 14. Replace contract
 
-## 14. Replace contract (issue #37)
-
-**Draft - pending review.** Implemented as wire layouts in schema version 2.
+Implemented as wire layouts in schema version 2.
 This section defines the messages, correlation, validation ownership,
 duplicate handling and acknowledgment meaning. The effect of a replace on the
 book, its quantity arithmetic and its priority consequences are matching rules
-M-28 to M-37 in [matching-rules.md](matching-rules.md) section 7. Issue #38
-implements gateway validation (D-40) in `GatewaySession` and engine processing
-in `OrderBook::replace`; section 5.1 records the change.
+M-28 to M-37 in [matching-rules.md](matching-rules.md) section 7. The gateway validates each request under D-40 and `OrderBook::replace` applies it.
 
 ### 14.1 ReplaceOrder (template 9, since version 2)
 
@@ -844,18 +744,17 @@ clients' orders go to those owners as usual.
 
 ### 14.7 Out of scope
 
-Engine and gateway processing (issue #38); changing side or symbol; targeting
-by `orderId` (Q-9); and any "pending replace" state. The engine processes
+Replace cannot change the side or symbol or target an exchange `orderId` (Q-9). There is no pending replace state. The engine processes
 commands one at a time, so several replaces of one order are applied in arrival
 order, each to the state left by the previous command.
 
 ## 15. Local routing and public market-data contracts
 
-Issue #16's [local trading loop](../operations/local-trading.md) binds clients 1 and 2 to
+The [local trading loop](../operations/local-trading.md) binds clients 1 and 2 to
 separate command/event stream pairs and sends raw frames through gateway policy.
 The original single-pair adapter remains available. Deferred registration and
 nonblocking polling extend the adapter without changing schema 421.
 
-Issue #19 defines [aggregated market data](market-data.md) using separate schema
+The [public feed](market-data.md) uses separate schema
 422 version 1. These public level updates and snapshots do not enter OrderEvent
 or private event streams. Existing trading layouts and golden bytes are unchanged.

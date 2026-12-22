@@ -1,6 +1,8 @@
 # Paired local experiments
 
-Build the Release preset, then run a baseline/candidate comparison.
+Use a Git checkout for live comparisons. The controller records HEAD and the source diff. From an extracted ZIP, add `--dry-run` to the Python command to preview the comparison without a build.
+
+Configure the [Release preset](../development/build.md), then run the comparison.
 
 ```bash
 cmake --build --preset release -j4

@@ -1,17 +1,14 @@
-# Scripted trading client (issue #11)
+# Trader
 
-`hft_scripted_client` is a C++20 library for the deterministic acceptance
-scenario. It links to `hft_common`, with no Aeron or matching-engine dependency.
-Issue #16 adds the `scripted_trader` executable and local launcher; see
-[local trading](../../docs/operations/local-trading.md). Issue #17 adds the live book check
-in `local_exchange --fixture` and the wrong-book and exchange-crash scenarios.
+The trader supports two ways to send orders and a separate market-data consumer.
 
-Issue #22 extends the trader side with an open-loop workload generator: the
-library `hft_workload` (`include/hft/workload.hpp`) builds a seeded command plan
-and accounts for every command, and `workload_trader` sends that plan on its own
-schedule over the same two client routes. See [workload](../../docs/experiments/workload.md).
-The scripted client itself is unchanged and remains closed-loop: it sends a step
-only after the previous step's gate.
+| Component | Responsibility |
+|---|---|
+| `scripted_trader` | Runs a [deterministic fixture](../../tests/fixtures/acceptance/README.md) and waits for each step’s expected responses. The [local exchange](../../docs/operations/local-trading.md) checks the live book. |
+| `workload_trader` | Sends a seeded [open-loop workload](../../docs/experiments/workload.md) independently of replies. The `hft_workload` library plans and accounts for commands. See the [workload fixtures](../../tests/fixtures/workload/). |
+| `hft_market_data_consumer` | Reconstructs the public book from updates and snapshots. See [market-data consumer](#market-data-consumer). |
+
+The `hft_scripted_client` library links to `hft_common` and has no Aeron or matching-engine dependency.
 
 ## Loading a scenario
 
@@ -26,7 +23,7 @@ The supported ASCII/LF grammar is documented in
 versions 1 and 2 are accepted for NewOrder, CancelOrder, OrderAccepted,
 OrderExecuted, OrderCancelled and OrderRejected. Version 2 fixtures may also
 use ReplaceOrder, OrderReplaced, and OrderRejected with
-`requestType=ReplaceOrder` (issue #38). A rejection that the fixture does not
+`requestType=ReplaceOrder`. A rejection that the fixture does not
 expect fails the scenario like any other mismatch.
 Identifiers, prices and quantities are range-checked integers. Signs, leading
 zeros, fractional values, missing/extra fields and unknown enums are errors.
@@ -37,7 +34,7 @@ only.
 must resolve. Parsing does not approve those decisions. Book snapshots and
 source lines are retained for other consumers; this client does not observe or
 verify the exchange book. `local_exchange --fixture` reuses this parser to check
-the live book after each command (issue #17). The supplied fixture assumes a fresh engine with
+the live book after each command. The supplied fixture assumes a fresh engine with
 order/trade IDs starting at 1 and valid symbol 1 configuration.
 
 ## Driving the client
@@ -96,13 +93,13 @@ timestamps, without sleeps or transport. They cover strict parsing, legal
 cross-client interleavings, field mutations, duplicate/wrong responses,
 submission failures and exact deadline boundaries.
 
-# Market-data consumer (issue #21)
+## Market-data consumer
 
 `hft_market_data_consumer` rebuilds the aggregate book for one symbol from the
 market-data feed (schema 422). It links only `hft_market_data`; the Aeron
 reader is `md::Subscriptions` in `hft_market_data_transport`. Behaviour,
 recovery, the snapshot cross-check, and the default limits are documented in
-[market data](../../docs/architecture/market-data.md#consumer-issue-21).
+[market data](../../docs/architecture/market-data.md#consumer).
 
 Typical loop:
 

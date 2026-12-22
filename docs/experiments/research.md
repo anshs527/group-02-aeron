@@ -1,6 +1,6 @@
 # Local Aeron research workflow
 
-Run on Linux with the pinned toolchain and dependencies from
+Start from a clean Git checkout on Linux with the pinned toolchain and dependencies from
 [Dependencies](../development/dependencies.md). Use Release for experiments. The default
 preflight classifies a native host as uncontrolled unless separate evidence
 establishes isolation. Keep comparison workloads fixed. Run one trial at a
@@ -184,3 +184,9 @@ trading. Two observed stable samples with at most 2.5 ms between them are
 required to report sampled recovery. Sparse records without an observed
 excursion remain unavailable. The topology validator uses client RTT
 without subtracting host and guest timestamps.
+
+## Limits on interpretation
+
+Check the source revision at both endpoints before comparing a guest deployment with local IPC. A change in driver placement or scheduling can change latency even when the workload is identical. The historical measurements used a shared host.
+
+The process and Aeron counter samples cannot resolve recovery within a 20 ms burst. Use the [pause trace](../../research/study/data/pause.csv) for the longer interruption experiment. A finer burst study would need shorter sampling windows and a separate measurement of collection overhead.

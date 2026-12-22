@@ -44,14 +44,13 @@ Every later experiment must record:
   sample count, aggregation method and units. No unobserved percentile values.
 
 The Ping/Pong smoke test still reports only count and basic RTT statistics. The
-open-loop workload trader (issue #23, [workload.md section 8](workload.md#8-latency-histograms-issue-23))
+open-loop workload trader ([workload.md section 8](workload.md#8-latency-histograms))
 records HdrHistogram distributions from the schedule and from the actual send,
 saves raw histograms, censored percentiles, error accounting and most of the
 metadata above (commit and diff identity, dependency pins, build type, client
 configuration, host CPU/memory/kernel). It records the environment but does not
 control it. Repeated controlled trials, NIC/NUMA/power details and baseline
-comparisons remain experiment-runner work (roadmap task 9). Its results so far
-are functional validation, not benchmarks. The driver uses shared threads and
+comparisons belong to the [experiment workflow](research.md). The driver uses shared threads and
 small terms to keep the correctness test lightweight. Ping/pong yield when idle,
 and the transport adapter checks an error mutex. These are functional choices,
 not a tuned trading hot path. HdrHistogram is integrated for the workload trader,
@@ -67,7 +66,7 @@ configuration when evidence is insufficient.
 
 ## Local Release baseline
 
-Run `./scripts/run_baseline.sh` from the repository root. Allow five fresh IPC
+Run `./scripts/run_baseline.sh` from the root of a Git checkout. The launcher saves the diff against HEAD for provenance. Allow five fresh IPC
 trials to finish. Seed 22 drives two clients at 500 commands/s after a 2 s
 warm-up, with 10 s of measurement per trial. The printed directory contains
 the spec, source patch, build and driver configuration, trial logs, raw

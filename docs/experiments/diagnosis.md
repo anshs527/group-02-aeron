@@ -1,4 +1,4 @@
-# Evidence-based bottleneck diagnosis (issue #35)
+# Evidence-based bottleneck diagnosis
 
 This optional extension tags a run with the bottleneck its measurements point
 to. Each diagnosis cites the measured evidence behind it. Where an allowlisted
@@ -33,8 +33,8 @@ A diagnostic trial is one `scripts/local_workload.sh <build> diagnostic <dir>`
 launch. It reconciles processes, invariants and histograms like `baseline`
 does, but it records send failures and timeouts instead of failing on them. Each
 trial has a private `HFT_METRICS_DIR` on `/dev/shm`. Afterwards,
-`metrics_export` saves the #27 counters as `<trial>.prom`. Evidence comes from
-`first-metadata.txt` (#23) and those counters:
+`metrics_export` saves the counters as `<trial>.prom`. Evidence comes from
+`first-metadata.txt` and those counters:
 
 - **Latency (ns):** `latency.service.all.p50`, `latency.service.all.p99`,
   `latency.sendLag.p99`, `latency.offer.p99` and `latency.response.all.p99`.
@@ -42,7 +42,7 @@ trial has a private `HFT_METRICS_DIR` on `/dev/shm`. Afterwards,
   `offeredRate` and `achievedAnswerRate`.
 - **Settings and spec:** `client.idle`, `client.drainCap`, `spec.lateThresholdUs`
   and `runClass`.
-- **#27 counters:** `counter.backpressure.workload_trader` (trader command
+- **Counters:** `counter.backpressure.workload_trader` (trader command
   offers that were backpressured) and `counter.backpressure.local_exchange`
   (exchange event offers that were backpressured, because the trader was not
   reading).
@@ -107,7 +107,7 @@ Ratios are exact fractions. Calibration findings, all from training:
 
 - Offer p99 could not show backpressure. It measured 20–60 µs at 100–500/s and
   0.4–2.0 µs in the 35k–100k/s and burst runs, and backpressured offers were
-  under 1% of sends. The rules therefore read the #27 counters.
+  under 1% of sends. The rules therefore read the counters.
 - Healthy 500/s runs reached 1.15% late sends and 1.17 ms sendLag p99, so R-GEN
   requires both tests to hold, with a margin.
 - At 20k/s, drainCap=1 looked healthy. At 50k/s, it sometimes timed out or
@@ -132,8 +132,8 @@ Every test of every rule and gate is cited, whether or not it held.
 | Status | Meaning |
 | --- | --- |
 | `submitted` | written before the comparison runs, then replaced by its outcome |
-| `accepted` | the #24 rule held: every candidate response p99 was below every baseline response p99, and the median service p99 did not rise |
-| `rolled-back` | the comparison was invalid or not better, and #31 `restore()` ran; the reason names each health trial and its exit |
+| `accepted` | the rule held: every candidate response p99 was below every baseline response p99, and the median service p99 did not rise |
+| `rolled-back` | the comparison was invalid or not better, and `restore()` ran; the reason names each health trial and its exit |
 | `rejected-unsupported` | no allowlisted change exists, or the workload cannot be compared (burst) |
 | `inconclusive` | as above |
 | `no-action` | no-bottleneck; nothing to propose |
@@ -149,8 +149,8 @@ enforces the same values. `local_workload.sh` checks flag names only, as before.
 
 Proposals with the same scenario, setting change and split are submitted once,
 through `optimizer.search.evaluate` → `experiment.run(..., workload=spec,
-baseline=current)`. The #30 runner applies the #24 acceptance criteria. The
-#31 recovery health trial uses the workload saved in the comparison's
+baseline=current)`. The runner applies the acceptance criteria. The
+recovery health trial uses the workload saved in the comparison's
 `run.json` and the baseline settings in the journal. Default comparisons
 continue to use `baseline.spec`. When the health trial fails, the journal
 stays pending, and the record says to run `--recover`.
@@ -262,14 +262,14 @@ host environment. The frozen thresholds were retained.
 | Split | Comparison | Outcome | Reason |
 | --- | --- | --- | --- |
 | training | S1 yield/64 → spin/64 | rolled-back | all six trials valid; `compare()` on their metadata gives `improved=false`; restore's health trial failed (`MediaDriver keepalive: age=282456ms > timeout=10000ms`), so the journal stayed pending; `experiment.py --recover` then passed its health trial (exit 0) |
-| training | S2 yield/1 → yield/64 | rolled-back | #24 latency gate; health trial exit 0 |
-| training | S4 yield/64 → spin/64 | rolled-back | #24 latency gate; health trial exit 0 |
-| held-out 1 and 2 | S1, S2, S4 as above | rolled-back (6 of 6) | #24 latency gate; every health trial exit 0 |
+| training | S2 yield/1 → yield/64 | rolled-back | latency gate; health trial exit 0 |
+| training | S4 yield/64 → spin/64 | rolled-back | latency gate; health trial exit 0 |
+| held-out 1 and 2 | S1, S2, S4 as above | rolled-back (6 of 6) | latency gate; every health trial exit 0 |
 
 No proposal was accepted. The three S3 training diagnoses were recorded as
 `rejected-unsupported`.
 
-The #24 rule needs every candidate response p99 below every baseline response
+The rule needs every candidate response p99 below every baseline response
 p99. In all eight post-freeze comparisons with a summary, the two sets of three
 response p99 samples overlapped. That alone fails the rule. The median service
 p99 test also failed for S4 in both held-out runs and for S1 in run 1. In these

@@ -1,4 +1,4 @@
-# Exchange replay trace format, versions 1 and 2 (issues #64 and #71)
+# Exchange replay trace format, versions 1 and 2
 
 This is the contract between whatever records exchange activity (the producer)
 and the browser replay (the viewer). A trace written to this contract can be
@@ -21,7 +21,7 @@ and `tests/replay_contract_test.js` enforce this. The message is meant for
 people and may differ in wording.
 
 Version 1 replaces the provisional recording format (`hft-exchange-replay-jsonl`,
-`0.1-provisional`, issues #70 and #65). The record, gap and status lines are
+`0.1-provisional`). The record, gap and status lines are
 unchanged: they are exactly what `event_tap_reader` prints
 (`docs/operations/live-replay.md`). The header line is new.
 
@@ -202,7 +202,7 @@ so the next event is not checked against the previous one.
 `{"type":"checkpoint","afterSeq":n,"symbolId":s,"resting":[…],"source":"…",…}`:
 the book as of event `n`. A checkpoint is book **evidence**, and a viewer shows
 the book only from checkpoints. It never derives an intermediate book from
-messages (#68).
+messages.
 
 | Field | Required | Meaning |
 | --- | --- | --- |
@@ -355,7 +355,7 @@ browser, `ReplayContract.validate(text)` returns the same result object.
 `scripts/replay_package.py` validates every recording it writes and every
 recording it verifies against this contract. It then checks it against the
 acceptance fixture (`docs/operations/replay-demo.md`). The viewer will validate loaded
-files with `viewer/replay_contract.js` (issue #66).
+files with `viewer/replay_contract.js`.
 
 ## 10. Synthetic fixtures
 
@@ -373,9 +373,9 @@ if a file is stale or was edited by hand.
 
 | File | What it is for |
 | --- | --- |
-| `synthetic_partial_fill_then_cancel.jsonl` | The acceptance fixture `partial_fill_then_cancel.txt` as the exchange tap would see it: 3 commands, 5 replies, one trade with both execution reports, the maker order from acceptance through its fill to its cancel, and 3 checkpoints. The two execution reports share a `timeNs` on purpose, for same-time events. It is the base for most conformance cases and the development fixture for the viewer (#66–#69). |
-| `synthetic_replace_and_rejects.jsonl` | Every correlation path: a replace that keeps priority, a replace that ends the order (state `done`), a rejected new order, a rejected cancel linked to its target order and one linked to none, and an undecodable `InvalidCommand`. Replies follow the version 2 acceptance fixture. Bundled with the viewer as `?demo=synthetic_replace_and_rejects` (#69). |
-| `synthetic_gateway_hops.jsonl` | How finer hops would appear (#67): gateway and matching-engine participants inside the exchange, one observer at each, explicit `hop`s, each message seen twice, and no header correlation. No producer emits this yet; the exchange tap sees the exchange as one participant. Also bundled with the viewer (`viewer/recordings/synthetic_gateway_hops.js`, **Load synthetic gateway hops**). |
+| `synthetic_partial_fill_then_cancel.jsonl` | The acceptance fixture `partial_fill_then_cancel.txt` as the exchange tap would see it: 3 commands, 5 replies, one trade with both execution reports, the maker order from acceptance through its fill to its cancel, and 3 checkpoints. The two execution reports share a `timeNs` on purpose, for same-time events. It is the base for most conformance cases and the development fixture for the viewer. |
+| `synthetic_replace_and_rejects.jsonl` | Every correlation path: a replace that keeps priority, a replace that ends the order (state `done`), a rejected new order, a rejected cancel linked to its target order and one linked to none, and an undecodable `InvalidCommand`. Replies follow the version 2 acceptance fixture. Bundled with the viewer as `?demo=synthetic_replace_and_rejects`. |
+| `synthetic_gateway_hops.jsonl` | How finer hops would appear: gateway and matching-engine participants inside the exchange, one observer at each, explicit `hop`s, each message seen twice, and no header correlation. No producer emits this yet; the exchange tap sees the exchange as one participant. Also bundled with the viewer (`viewer/recordings/synthetic_gateway_hops.js`, **Load synthetic gateway hops**). |
 | `synthetic_md_gap_recovery.jsonl` | Version 2 (section 11): a subscriber synchronizes, misses md seq 2 while away from the feed, sees 3 (stale, "sequence gap"), and recovers from a snapshot at 2 plus the buffered 3, then applies 4. It has the shape of the captured `viewer/recordings/md_gap_recovery.jsonl`, with made-up times, and is the base for the version 2 conformance cases. |
 
 `tests/fixtures/replay/conformance.json` edits these fixtures with a few
@@ -392,7 +392,7 @@ cases:
 - a restart;
 - one message seen by two observers.
 
-## 11. Version 2: market data (issue #71)
+## 11. Version 2: market data
 
 Version 2 adds what a market-data subscriber received, and what its book was,
 so a replay can show a sequence gap and its recovery (docs/architecture/market-data.md).

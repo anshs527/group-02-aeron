@@ -2,14 +2,13 @@
 
 Each file is one deterministic order scenario: the commands clients send, the
 responses each client must receive, and the book after each step. Fixtures use
-the message and field names of `schemas/trading.xml` (schema 421, version 1) but
+the message and field names of `schemas/trading.xml` (schema 421) but
 hold no SBE bytes. A matching engine test can apply them to domain structs, and
 an end-to-end test can encode the same commands as frames. Golden SBE frames
 stay in `tests/order_protocol_test.cpp`.
 
-Issue #11 provides `hft_scripted_client`: a strict parser and transport-independent
-client state machine. Its deterministic unit tests read this fixture. Issues #16
-and #17 run it against the live exchange over Aeron IPC: the trader checks every
+`hft_scripted_client` provides a strict parser and transport-independent
+client state machine. Its deterministic unit tests read this fixture. The integration tests run it against the live exchange over Aeron IPC: the trader checks every
 response, and the exchange (`local_exchange --fixture`) compares its live book
 with each step's `book:`/`resting:` lines after that step's command. See the
 [client interface](../../../cpp/trader/README.md).
@@ -17,7 +16,7 @@ with each step's `book:`/`resting:` lines after that step's command. See the
 The parser accepts schema 421 versions 1 and 2 for NewOrder, CancelOrder,
 OrderAccepted, OrderExecuted, OrderCancelled and OrderRejected. Version 2
 fixtures may also use ReplaceOrder and OrderReplaced, and OrderRejected with
-`requestType=ReplaceOrder` (issue #38). Other message names are explicitly
+`requestType=ReplaceOrder`. Other message names are explicitly
 rejected. The version-1 fixture is unchanged. Requirement metadata remains
 pending review; successful parsing or execution does not approve it.
 
@@ -96,40 +95,8 @@ to read; uniqueness is only required per `clientId` (D-1). `orderId` and
 `tradeId` start at 1 and increase by one per accepted order and per trade
 (D-2).
 
-### Pending markers
+### Fixture assumptions
 
-A `requires:` line names one draft decision the whole scenario depends on,
-with `status=pending-review`. `source=origin/keshav-issue-4` marks a default
-taken from the order book draft on that branch; it is cited, not copied.
-`pending=` on a `cmd:` or `expect:` line names which of those decisions that
-line depends on. Every ID in a `pending=` list has a `requires:` line. When a
-decision is made, update or remove its `requires:` line and every line that
-names it.
+Each `pending=` reference on a command or expected event resolves to a `requires:` line with `status=pending-review`. The optional `source` field records the origin of that assumption. The parser checks these references and preserves the metadata.
 
-## Open questions
-
-Each item below is pending. The fixture uses the stated current value, and the
-listed decision will settle it. Protocol blockers are in `docs/architecture/protocol.md`
-section 12 and questions in section 11. Matching questions are settled by the
-Matching Rules Specification (issue #5), which does not exist yet, jointly with
-the protocol owner. The fixture's `requires:` lines cover B-1, B-2, B-4, Q-6,
-Q-7, Q-8 and Q-17, the decisions that could change a value or an order the
-fixture asserts. The rows after Q-17 are assumptions or cases this scenario
-does not exercise, so they appear only here.
-
-| ID | Pending field or rule | Current value in the fixture | Lines affected | Settled by |
-| --- | --- | --- | --- | --- |
-| B-1 | Version 1 wire layout: templates 4–8, field names, offsets, enum and RejectReason codes | as in `schemas/trading.xml` version 1 | every `cmd:` and `expect:` | joint sign-off recorded in protocol.md section 12 |
-| B-2 | Cancel target key (Q-9): `origClientOrderId` or `orderId` | CancelOrder uses `origClientOrderId=101` | step 3 `cmd:` and `expect:` | B-2 decision; targeting by `orderId` adds a CancelOrder field, and accepting either makes both optional |
-| B-3 | Uncorrelatable rejects (Q-12): count-and-close or reject with a null `clientOrderId` | not exercised; every command is correlatable | none | B-3 decision; affects later reject fixtures |
-| B-4 | Exchange-initiated cancels (Q-13): `cancelClientOrderId` required or optional | required, `cancelClientOrderId=102` | step 3 `expect:` | B-4 decision; if in scope the field becomes optional and a cancel reason field is likely added |
-| Q-6 | OrderAccepted before the first OrderExecuted, and sent even for an order that fills completely on entry | B's OrderAccepted (2a) precedes its fill (2c) | step 2 | matching spec (draft default from `origin/keshav-issue-4`) |
-| Q-7 | Execution price | resting price, `fillPriceTicks=100` | step 2 | matching spec (draft default from `origin/keshav-issue-4`); prices are equal here, so only the rule is pending, not the value |
-| Q-8 | Maker report before taker report in one trade | 2b (Maker) listed before 2c (Taker) | step 2 | matching spec (draft default from `origin/keshav-issue-4`) |
-| Q-17 | OrderCancelled reports only the open quantity | `cancelledQuantity=6`, not 10 | step 3 | joint review of protocol.md section 4.5 |
-| Q-16 | Per-client sequence numbers and engine timestamps on events | not present; the fixture has no such fields | every `expect:` | joint review; adding them later is compatible under D-21 and would add keys to `expect:` lines |
-| Q-2, Q-3, Q-4 | Tick size, lot size, quantity cap, price bounds | values 100, 10, 4, 6 are assumed valid | every order | symbol catalog and protocol review |
-| Q-5 | `clientOrderId` uniqueness window | no ID is reused, so any window gives the same result | none | matching spec |
-| Q-10 | Self-trade behavior | not exercised; A and B are different clients | none | matching spec |
-| Q-11 | Client identity and session binding | `clientId` equals `from`/`to`; binding assumed | every line | gateway and logon design |
-| Format | This file format itself | as above | all | implemented by issue #11; a format change updates the parser, this README and every fixture together |
+See [protocol sections 11 and 12](../../../docs/architecture/protocol.md#11-design-assumptions) for the Q and B identifiers and [matching examples](../../../docs/architecture/matching-rules.md#8-worked-examples) for execution order, price, fills and cancellation quantities. The fixture tests behavior without implying formal review of the protocol.

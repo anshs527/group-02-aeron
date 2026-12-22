@@ -1,22 +1,24 @@
 # Submission verification
 
-December 20, 2026 · Linux x86-64 · Local submission snapshot based on ffacf5a with uncommitted research and release changes. The snapshot contained project sources and reviewed untracked files, with a fresh build directory. CMake used cached pinned sources and the SBE generator. This check did not exercise first-time dependency downloads.
+On December 20, 2026, the Release build passed **80 of 80 CTest cases** and Python discovery passed **90 of 90 tests**. These suites overlap. Python discovery runs some of the same tests separately.
+
+The test tree contained the submission sources from `4b8616e` without Git history. The cleanup changed documentation and packaging. Tests ran on Ubuntu 26.04.1 LTS x86-64 with CMake 4.2.3, GNU 15.2.0, Java 17 and Python 3.14.4. Ubuntu 24.04 remains the reference platform.
 
 | Check | Result |
 |---|---|
-| Debug, Release and ASan builds | All three built, including generated SBE codecs |
-| Python test discovery | 83 passed before host-session integration. After integration, 89 of 90 passed locally. The host-session HTTP test could not open a socket. |
-| C++ formatting | Passed with clang-format 18 |
-| Reference replay packaging | 13 tests passed, including verification of the captured order sequence |
-| Published evidence | Cohort statistics, supplemental observations and the four stored notebook plots checked by [verify.py](../../report/verify.py) |
-| Debug and Release CTest before host-session integration | 31 of 78 passed in each build. 47 failed in each. |
-| ASan CTest before host-session integration | 15 of 78 passed. 63 failed. A diagnostic repeat with leak detection disabled passed 31 of 78. |
+| Handwritten C++ formatting | Passed with clang-format 18 |
+| Release build | Generated SBE codecs and built all targets using cached [pinned dependencies](dependencies.md) |
+| Release CTest | 31 unit and 49 integration tests passed, including native Aeron IPC, UDP faults, replay capture and the Chrome browser check |
+| Python discovery | All 90 tests passed, including local HTTP session handling |
+| Published evidence | [Verification script](../../report/verify.py) checked cohort statistics, supplemental observations and all four stored notebook plots |
 
-## Outstanding checks
+## Environment and limits
 
-The sandbox denied socket creation. The native Aeron driver probes UDP socket buffers even for IPC. Failures included driver startup, live trading, market data, workloads and the replay relay. Chrome failed during startup and a Node contract check received EPERM while launching its child process. LeakSanitizer reported a fatal error under tracing. Disabling leak detection for diagnosis leaves leak coverage unresolved. The test configuration in this repository retains sanitizer defaults.
+The initial restricted run failed 48 of 80 Release tests and one Python test. The sandbox blocked socket creation, including the native driver's UDP buffer probe during IPC initialization, and restricted browser startup. The complete suites passed after rerunning with host access.
 
-The full suites remain unverified on a socket-enabled host. A successful build and offline checks cannot establish live transport behavior. No new benchmark, VM provisioning, dashboard deployment or cloud operation was performed. The report uses the separately identified [historical study](../../research/README.md).
+Earlier Debug and ASan builds compiled, but their test runs were incomplete under sandbox restrictions. LeakSanitizer also encountered a tracing limitation. This pass covered Release only. First-time dependency downloads, VM provisioning, dashboards and cloud deployment were outside this check.
+
+The [published measurements](../../research/README.md) and the bundled recordings have separate provenance. Functional tests do not reproduce historical latency measurements.
 
 ## Repeat
 

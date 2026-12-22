@@ -1,14 +1,13 @@
-# Aggregated market-data contract (issue #19)
+# Aggregated market-data contract
 
 Schema **422**, version **1**, namespace `hft.market_data.sbe`, is separate from
 private trading schema 421. The wire contract and validated C++ codecs are
 implemented alongside an opt-in local-exchange publisher and a client-side
-consumer (`hft_market_data_consumer`, issue #21; see
-[Consumer](#consumer-issue-21)). There is no snapshot-request server or recovery
+consumer (`hft_market_data_consumer`; see
+[Consumer](#consumer)). There is no snapshot-request server or recovery
 service.
 The single-symbol feed exposes aggregate open quantity per side and integer
 price tick. It does not expose client IDs, order IDs, or FIFO queue position.
-Trading protocol and matching-rule review markers remain unchanged.
 
 ## Wire format
 
@@ -106,7 +105,7 @@ incremental subscription became active, or permit another bounded retry.
 
 The test-only model uses configurable count limits (default 1024) and one-second
 injected-clock deadlines; it remains a test oracle. The production consumer's
-limits are listed under [Consumer](#consumer-issue-21).
+limits are listed under [Consumer](#consumer).
 
 ## Validation and compatibility
 
@@ -154,7 +153,7 @@ progress; no artificial reverse stream is registered.
 `md::Publisher` consumes exactly one completed command's ordered exchange-event
 batch via `process`. It supports the current engine's acceptance, paired
 maker/taker execution, cancellation, replacement, and rejection events. A batch
-starting with OrderReplaced (issue #38) moves the order to its new price and
+starting with OrderReplaced moves the order to its new price and
 open quantity, then applies any maker/taker pairs in which it is the taker
 (matching-rules.md M-31); a terminal replace (leaves 0) must have no fills.
 An inconsistent batch fails the feed. Processing an empty batch is a no-op. Call
@@ -225,7 +224,7 @@ activation, then replay contiguous later batches. Periodic snapshots provide a
 capture opportunity, not a request/acknowledgment or a gap-free recovery service.
 Validation, bounded buffering, and resubscription remain consumer responsibilities.
 
-## Consumer (issue #21)
+## Consumer
 
 `hft::md::Consumer` (`cpp/trader/include/hft/market_data_consumer.hpp`) rebuilds
 one symbol's aggregate book from the rules above. It does no I/O: feed it frames
@@ -287,4 +286,4 @@ for publisher, allocation, codec/model, option, and native-driver tests. The IPC
 launcher retains logs under `build/<preset>/logs/market-data-ipc.*`.
 
 A replay of a real gap and snapshot recovery, captured through this consumer,
-is in docs/operations/replay-demo.md ("Market-data recovery", issue #71).
+is in docs/operations/replay-demo.md ("Market-data recovery").

@@ -71,7 +71,8 @@ the market-data view. The matching book lives separately in the exchange.
 
 The opt-in event tap records trading observations for replay. The relay and
 browser viewer support live observation and recorded traces. The distributed
-session launcher adds saved-run evidence browsing and live Aeron position views. Keep the tap and relay outside baseline latency
+session launcher adds saved-run evidence browsing and live Aeron position views.
+Keep the tap and relay outside baseline latency
 measurements unless the experiment explicitly measures observation overhead.
 
 [Market-data protocol and recovery](market-data.md) · [Live replay](../operations/live-replay.md) ·
@@ -111,7 +112,7 @@ Local route binding assumes a trusted test environment.
   strategy and drain cap using matched workloads. Bounded search validates
   eligible candidates with fresh seeds. Recovery journals and baseline health
   runs handle failed or rejected trials. The rules-based diagnosis can submit
-  proposals through the same comparison gate. The December 19 research runner
+  proposals through the same comparison gate. The research runner
   adds frozen plans, trial manifests, evidence validation, and larger campaigns.
 
 [Workloads](../experiments/workload.md) · [Measurement definitions](../experiments/measurement.md) ·
@@ -127,7 +128,7 @@ Local route binding assumes a trusted test environment.
 | [cpp/exchange](../../cpp/exchange) | Gateway, in-memory matching, aggregate market-data publisher and feed-session state. |
 | [cpp/trader](../../cpp/trader) | Fixture runner, workload planning and response handling, and market-data consumer. |
 | [cpp/tools](../../cpp/tools) | Executable entry points including the exchange, traders, and observation tools. Ping/pong remains an IPC smoke check. |
-| [scripts](../../scripts) | Launchers and replay tools. |
+| [scripts](../../scripts/README.md) | Launchers and replay tools. |
 | [optimizer](../../optimizer) | Experiment controller and diagnosis. |
 | [research](../../research) | Campaigns, analysis and study data. |
 | [viewer](../../viewer) and [monitoring](../../monitoring) | Browser replay, Prometheus/Grafana, and out-of-process metrics collection. |

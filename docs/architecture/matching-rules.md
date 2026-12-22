@@ -1,21 +1,8 @@
 # Matching rules specification
 
-Issue #5. This document defines how the first order book chooses which orders
-trade, at what price, and what remains afterward. It is the matching-side
-counterpart of [protocol.md](protocol.md), which defines the wire messages.
-Decision IDs (D-n) and open questions (Q-n) refer to protocol.md.
+The order book determines which orders trade, the execution price and what remains after matching. The [wire protocol](protocol.md) defines the messages and the D and Q identifiers used below. Section 7 covers schema version 2 replacements, with worked examples in sections 8.4 and 8.5.
 
-> **Document status: Proposed - pending joint review.** Every rule below is a
-> proposal for the joint review required by protocol.md section 12. Most rules
-> match the defaults already implemented by the order book in PR #39 (issue #9),
-> so adopting this specification needs no engine change. Nothing here changes
-> the version 1 wire layout.
->
-> **Replace (issue #37, 2026-12-01).** Section 7, rules M-28 to M-37 and the
-> examples in section 8.4 and 8.5 add replace semantics. They are also
-> **Proposed - pending joint review**. The wire messages are in protocol.md
-> section 14 (schema version 2). Issue #38 (2026-12-07) implements them in
-> `OrderBook::replace`; implementing them does not approve them.
+These rules document the implemented behavior. The original fixture retains pending-review markers for shared protocol decisions.
 
 ## 1. Scope
 
@@ -113,18 +100,16 @@ Each order has an original `quantity` and an open (`leaves`) quantity.
 - **M-21. Order key.** An order is identified by (`clientId`,
   `clientOrderId`). Different clients may use the same `clientOrderId`.
 - **M-22. Uniqueness window (answers Q-5).** A `clientOrderId` is unique per
-  client for the life of the book. NewOrder and CancelOrder share one namespace
+  client for the life of the book. NewOrder, CancelOrder and ReplaceOrder share one namespace
   (D-1). IDs need not increase monotonically.
 - **M-23. ID consumption.** A command uses up its `clientOrderId` once it passes
   the duplicate check, whatever its outcome. A rejected cancel or an
-  overflow-rejected order still consumes its ID. This answers the question
-  raised in PR #39.
+  overflow-rejected order still consumes its ID.
 - **M-24. Duplicate NewOrder (answers Q-15).** Rejected with
   DuplicateClientOrderId, whether the original is live or terminal (D-12,
   D-13). No idempotent replay. The original order is unaffected.
 - **M-25. Cancel target (Q-9, B-2).** CancelOrder targets the sender's own order
-  by `origClientOrderId`. The proposal is to keep this for version 1, because
-  it needs no wire change.
+  by `origClientOrderId`.
 - **M-26. Ownership.** Only the owner can cancel or replace an order. Because
   the key includes the sender's `clientId`, a cancel or replace can never reach
   another client's order. It is rejected as UnknownOrder and that order is
@@ -232,7 +217,7 @@ Each example starts with an empty book for symbol 1. `C1`, `C2`, `C3` are
 client IDs 1, 2 and 3. Events are listed in emission order. Event fields are
 abbreviated: `coid` is clientOrderId, `oid` is orderId, `tid` is tradeId.
 
-### 8.1 Partial fill, then cancel (the Week 3 acceptance scenario)
+### 8.1 Partial fill, then cancel (acceptance scenario)
 
 | # | Command | Events |
 | --- | --- | --- |
@@ -393,8 +378,7 @@ the replace lowered oid 2's total to 4 (M-10, M-29).
 ## 9. Engine interface
 
 The engine takes validated domain structs, never SBE frames or Aeron buffers
-(D-10). The interface below is the one implemented in PR #39
-(`cpp/exchange/include/hft/order_book.hpp`). This specification adopts it.
+(D-10). The [order book interface](../../cpp/exchange/include/hft/order_book.hpp) exposes these commands.
 
 ```cpp
 namespace hft {
@@ -407,6 +391,7 @@ class OrderBook {
     explicit OrderBook(std::uint32_t symbol_id);
     void submit(const NewOrder& order, std::vector<OrderEvent>& events);
     void cancel(const CancelOrder& request, std::vector<OrderEvent>& events);
+    void replace(const ReplaceOrder& request, std::vector<OrderEvent>& events);
     // Read-only inspection: best_bid, best_ask, level_quantity,
     // side_quantity, resting, live_order, live_order_count.
 };
@@ -427,30 +412,12 @@ class OrderBook {
   never forward such a command.
 - A command that throws consumes no `clientOrderId`.
 - Schema version 2 adds `OrderReplaced` to `OrderEvent` and `ReplaceOrder` to
-  `OrderCommand` in `hft/protocol.hpp`. Issue #38 adds
-  `void replace(const ReplaceOrder& request, std::vector<OrderEvent>& events);`
-  to the book with the same append-only, throw-without-change contract.
+  `OrderCommand` in `hft/protocol.hpp`. Replace has the same append-only, throw-without-change contract.
   `RestingOrder::quantity` is the order's current total (M-10, M-29).
 
-## 10. Open decisions for the protocol owner
+## 10. Related protocol decisions
 
-The matching rules answer Q-5, Q-6, Q-7, Q-8, Q-10, Q-15 and Q-17 above. The
-following stay with the protocol owner and the joint review:
-
-| Item | Matching-side recommendation |
-| --- | --- |
-| B-1 version 1 sign-off | No layout change is needed for these rules. |
-| B-2 / Q-9 cancel target | Keep `origClientOrderId` for version 1 (M-25). |
-| B-3 / Q-12 uncorrelatable commands | No matching impact. Keep count-and-close (D-26, D-27). |
-| B-4 / Q-13 exchange-initiated cancels | Out of scope for version 1. Self-trade is allowed (M-19), so none are needed. |
-| Q-2 tick and lot size | Wire prices are already ticks. Propose tick 1 and lot 1 for symbol 1 until a catalog exists. |
-| Q-3 / Q-4 quantity cap, price band | No cap needed for correctness; D-28 keeps aggregates safe. |
-| Q-11 client identity | Gateway concern; no matching impact. |
-| Q-14 Throttled | Gateway concern; no matching impact. |
-| Q-16 sequencing and timestamps | Defer to roadmap task 4; the book is deterministic without them. |
-
-After the joint review, record each outcome with its date and participants in
-protocol.md section 12, then remove the "Proposed" status here.
+[Protocol sections 11 and 12](protocol.md#11-design-assumptions) map the fixture assumptions to current gateway and engine behavior. The matching engine receives validated domain objects. Session binding, wire compatibility and admission policy belong to the gateway.
 
 ## 11. Known limits
 
@@ -459,4 +426,4 @@ protocol.md section 12, then remove the "Proposed" status here.
   Q-5.
 - No market orders, time-in-force or exchange-initiated cancels. A replace
   cannot change side or symbol (D-30).
-- No durability, restart or replay semantics. Those are roadmap task 4.
+- No durability, restart or replay semantics.

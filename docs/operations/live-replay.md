@@ -1,17 +1,10 @@
-# Local live replay viewing (issue #72)
+# Local live replay viewing
 
 Watch the exchange's commands and replies in a browser while it runs locally,
 pause or rewind recent history, and return to live. The same files open offline.
 Nothing is hosted: everything runs on the local machine and binds to loopback.
 
-The prerequisite replay issues (#64 trace format, #65 capture, #66–#69 viewer,
-#70 packaged demo) were not merged when this was implemented. The record, gap
-and status lines below use the acceptance-fixture vocabulary
-(`tests/fixtures/acceptance/README.md`). They are now the body lines of replay
-trace format version 1 (issue #64, [replay-format.md](../architecture/replay-format.md)). A
-live stream is a trace without its header line. The packaged demo (#70, [replay-demo.md](replay-demo.md)) adds
-minimal order-flow, book, trade and order-lifecycle panels to the same viewer,
-plus a verified bundled recording; the full #66–#69 views remain open.
+The live stream uses the record, gap and status lines of [replay format version 1](../architecture/replay-format.md) without the file header. The [offline demo](replay-demo.md) uses the same viewer with a verified recording.
 
 ## Pieces
 
@@ -124,7 +117,7 @@ build/debug/bin/event_tap_reader --tap /dev/shm/hft-tap/exchange.tap --follow --
   the slider move through the buffered history (rewind and forward). Play
   replays the buffer from the position and returns to live when it catches up.
   **Return to live** follows the stream again. The controls are described in
-  [replay-demo.md](replay-demo.md) ("Playback", issue #66).
+  [replay-demo.md](replay-demo.md) ("Playback").
 - Duplicate and break accounting is per observer, because each observer
   numbers its own events (replay-format.md).
 - The browser's history is bounded (5000 entries). Trimming is counted and shown.

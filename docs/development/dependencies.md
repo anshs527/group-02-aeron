@@ -17,13 +17,13 @@ The UDP integration launcher uses Python 3 from the OS for ephemeral port
 selection and `flock` from util-linux to coordinate runs. The optional fault
 runner additionally uses `unshare`, iproute2 with `netem` support, and an
 isolated network namespace. See [UDP private trading routes](../operations/local-trading.md#udp-private-trading-routes).
-CTest also runs the experiment controller and diagnosis tests (#30–#32, #35)
+CTest also runs the experiment controller and diagnosis tests
 with that same OS Python 3, standard library only (verified with 3.12.3); no
 Python packages are installed.
 The services and native driver have no Python runtime dependency. Native driver
 optional BSD/UUID libraries are discovered by upstream and their fallbacks suffice.
 
-Local live replay viewing (issue #72, [live-replay.md](../operations/live-replay.md)) adds no
+Local live replay viewing ([live-replay.md](../operations/live-replay.md)) adds no
 pinned dependency. Its relay, `scripts/replay_live.py`, and its tests use only
 the Python 3 standard library from the OS. CMake now finds a Python 3
 interpreter when tests are enabled, to run the relay test. The viewer is plain
@@ -32,7 +32,7 @@ renders it. Its model test (`replay_viewer_model`) runs only when Node.js is
 installed, uses only Node built-ins, and was run with Node 24.18.1. Node.js is
 not required or installed by `requirements-ubuntu.txt`.
 
-The packaged replay demo (issue #70, [replay-demo.md](../operations/replay-demo.md)) adds no
+The packaged replay demo ([replay-demo.md](../operations/replay-demo.md)) adds no
 pinned dependency either. `scripts/replay_package.py` and its test use only the
 Python 3 standard library. The optional real-browser check,
 `tests/replay_browser_check.py` (`replay_browser`), runs only when CMake finds
@@ -40,11 +40,11 @@ an existing Chrome or Chromium; it was run with Google Chrome 158.0.8127.108 on
 macOS. No browser is installed, pinned or required by this project, and
 presenting the bundled recording needs only a browser.
 
-The replay contract and playback controls (issues #64 and #66) add no
+The replay contract and playback controls add no
 dependency. `scripts/replay_contract.py` uses only the Python 3 standard
 library. The viewer's `replay_contract.js` and `replay_playback.js` are plain
 scripts with no build step, so the offline demo still opens from `file://`.
-Issue #66 asked for a TypeScript viewer. Instead, `replay_playback.js` carries
+`replay_playback.js` carries
 JSDoc types under `// @ts-check`, so TypeScript can check it
 (`tsc --noEmit --allowJs --checkJs`) without compiling anything. TypeScript is
 neither installed nor pinned, and that check has not been run.
@@ -117,7 +117,7 @@ Repeat configure/build/test with `release` and `asan` for the full CI matrix.
 CTest includes unit and native-driver IPC integration tests. CMake fetches the
 pinned dependencies below and generates codecs in the build tree automatically;
 do not install these libraries globally or hand-edit generated codecs. See the
-[README](../../README.md#clean-checkout-build-and-tests) for additional build
+[build guide](build.md#clean-checkout-build-and-tests) for additional build
 commands and the [verification record](verification.md) for results and limits.
 
 ## Docker test toolchain
@@ -194,8 +194,8 @@ Aeron Java/Gradle build is needed. Generated application codecs need Java 17+.
 GoogleTest is acquired only when `BUILD_TESTING=ON`. Upstream targets are system
 includes and excluded from the default build unless needed by our targets.
 
-HdrHistogram_c is used by the open-loop workload trader (issue #23); see
-[HdrHistogram](#hdrhistogram-issue-23). The Aeron ping smoke test still reports
+HdrHistogram_c is used by the open-loop workload trader; see
+[HdrHistogram](#hdrhistogram). The Aeron ping smoke test still reports
 only count/min/mean/max. Prometheus/Grafana, Vagrant/VirtualBox, Terraform/GCP and Python orchestration
 versions will be chosen when those components are implemented. They are not
 build prerequisites and no unverified version promises are made for them.
@@ -234,7 +234,7 @@ Aeron and SBE retain their upstream licenses; GoogleTest retains its upstream
 license; HdrHistogram_c is released to the public domain (CC0 1.0) with a
 BSD-2-Clause alternative, per its `LICENSE.txt` and `COPYING.txt`. These do not choose a license for the team's own code.
 
-## Trading loop and market-data contract (issues #16 and #19)
+## Trading loop and market-data contract
 
 These additions reuse the pins above without adding dependencies. CMake generates
 schema 421 trading codecs and schema 422 market-data codecs separately under
@@ -263,7 +263,7 @@ Guest OS packages follow the Ubuntu 24.04 repositories. The host runtime
 versions and guest resource settings belong in each acceptance result.
 See [the VM runbook](../../infra/vagrant/README.md).
 
-## HdrHistogram (issue #23)
+## HdrHistogram
 
 - **Pin.** HdrHistogram_c **0.12.1**, commit
   `30e9ce6ef5dcdc60f9270e1ca03c0966eaaf71d0` (release commit, 2026-10-16),

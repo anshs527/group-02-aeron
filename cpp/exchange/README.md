@@ -1,14 +1,13 @@
 # Exchange
 
 The exchange contains the single-symbol order book and gateway validation.
-Issue #16 connects them in the `local_exchange` process over separate client IPC
-routes. See [local trading](../../docs/operations/local-trading.md) for the launch command,
+The [exchange process](../tools/local_exchange/main.cpp) connects them over separate client IPC or UDP routes and delivers replies to each client. See [local trading](../../docs/operations/local-trading.md) for the launch command,
 routing, deadlines, and failure behavior. With `--md-session-state`,
 `local_exchange` also publishes market data (`src/market_data_publisher.cpp`,
 `src/feed_session.cpp`); the wire contract is in
 [market data](../../docs/architecture/market-data.md). A live recovery service is future work.
 
-## Order book (issue #9)
+## Order book
 
 `hft::OrderBook` in `include/hft/order_book.hpp` is a transport-independent
 limit order book for one symbol. It builds as the static library `hft_matching`,
@@ -20,7 +19,7 @@ hft::OrderBook book(symbol_id);
 std::vector<hft::OrderEvent> events;
 book.submit(new_order, events);
 book.cancel(cancel_order, events);
-book.replace(replace_order, events); // issue #38
+book.replace(replace_order, events);
 ```
 
 Commands are the `NewOrder`, `CancelOrder` and `ReplaceOrder` structs from
@@ -71,7 +70,7 @@ The same clientOrderId may be used by different clients. Ownership comes from
 the (clientId, clientOrderId) key, so one client can never see or touch
 another's order.
 
-### Replace (issue #38)
+### Replace
 
 `replace` implements matching-rules.md section 7. `quantity` is the new total
 including filled quantity, so the open quantity becomes `quantity − filled`.
@@ -88,7 +87,7 @@ are allocated before any state changes and rolled back if allocation fails.
 The book implements [docs/architecture/matching-rules.md](../../docs/architecture/matching-rules.md),
 which defines priority, execution price, events, ID handling and worked
 examples. That specification is still pending joint review. It answers the
-open questions of docs/architecture/protocol.md section 11 that the book depends on:
+design questions in [protocol section 11](../../docs/architecture/protocol.md#11-design-assumptions) that the book depends on:
 
 | Question | Behavior | Rule |
 | --- | --- | --- |
@@ -163,7 +162,7 @@ conservation, trade and replay checks apply, with each order's quantity being
 its current total. Examples 8.4 and 8.5 of the matching rules are checked
 event for event.
 
-## Gateway validation (issue #10)
+## Gateway validation
 
 `hft::GatewaySession` in `include/hft/gateway.hpp` validates the command frames
 of one client session and forwards only valid commands to the engine. It builds
@@ -177,7 +176,7 @@ hft::GatewayResult result = session.on_frame(frame);
 
 `engine` is any `hft::CommandSink`, with `submit(NewOrder)`,
 `cancel(CancelOrder)` and `replace(ReplaceOrder)`. `OrderBook` also takes an events vector, so a small
-adapter that owns that vector connects the two (issue #16). `on_frame` returns
+adapter that owns that vector connects the two. `on_frame` returns
 one of three actions:
 
 | Action | Meaning | Caller's job |
@@ -236,7 +235,6 @@ in 1..2^64−2 (InvalidQuantity). Its rejects carry RequestType ReplaceOrder.
 - D-26 asks for the event to be recorded on an asynchronous diagnostic path.
   None exists yet, so the counters are the only record.
 - No admission control (Throttled, Q-14).
-- Nothing connects the gateway to Aeron or to an engine yet. That is issue #16.
 
 ### Tests
 
